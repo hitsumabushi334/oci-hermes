@@ -37,6 +37,8 @@ def test_cursor_proxy_launch_modes_are_exclusive() -> None:
     assert "After=network.target cursor-api-proxy.service" not in adapter
     assert "alternate-only" in proxy
     assert "cursor-proxy-supervisor" in proxy
+    assert "ExecStart=/usr/bin/python3 /opt/hermes-secretary/scripts/hermes_cursor_adapter.py" in adapter
+    assert "ReadOnlyPaths=/etc/hermes-secretary /etc/hermes-secrets" in adapter
     assert "Do not enable" in runbook
     assert "cursor-proxy-supervisor" in runbook
 

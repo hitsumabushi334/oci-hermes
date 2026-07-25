@@ -29,6 +29,16 @@ cursor/
 Providerは`api_mode=chat_completions`、Base URLはAdapter、Credentialは
 `HERMES_CURSOR_ADAPTER_KEY`である。実Cursor API KeyはProxyだけが保持する。
 
+## Hermes Cursor Adapter
+
+Adapter本体は`adapter.py`、実行Entry Pointは
+`scripts/hermes_cursor_adapter.py`である。`cursor-adapter.env.example`を
+`/etc/hermes-secretary/cursor-adapter.env`へ配置し、Key Fileとして
+`/etc/hermes-secrets/cursor-adapter.key`を設定する。
+Adapterは`127.0.0.1:8764`だけでListenし、Provider PluginからのBearer認証、
+Model Alias/Classification、Idempotency、Tool Protocol検証を担当する。
+Tool実行は行わず、Cursor ProxyへForwardする。
+
 ## Gateway startup hook
 
 `hooks/cursor-proxy-supervisor/`を`$HERMES_HOME/hooks/cursor-proxy-supervisor/`へ配置する。

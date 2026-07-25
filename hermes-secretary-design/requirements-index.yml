@@ -83,7 +83,7 @@ requirements:
   - id: FR-016
     title: Model Provider
     design_refs: [config/models.yml, cursor/README.md, cursor/provider-plugin/cursor/, cursor/hooks/cursor-proxy-supervisor/]
-    verification_refs: [tests/test_cursor_contracts.py, tests/test_cursor_proxy_runtime.py, testing/acceptance.md#cursor-adapter]
+    verification_refs: [tests/test_cursor_contracts.py, tests/test_cursor_adapter.py, tests/test_cursor_proxy_runtime.py, testing/acceptance.md#cursor-adapter]
     status: designed
   - id: FR-017
     title: Shared Reference Registry

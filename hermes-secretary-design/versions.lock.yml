@@ -36,4 +36,6 @@ cursor_adapter:
   version: "1.0.0"
   protocol_version: 1
   api_path: api/cursor-adapter.openapi.yaml
+  artifact_path: cursor/adapter.py
+  entrypoint: scripts/hermes_cursor_adapter.py
   update_gate: canary_contract_suite
