@@ -1,0 +1,181 @@
+openapi: 3.1.0
+info:
+  title: Hermes Secretary Shared Reference API
+  version: 1.0.0
+  description: Typed Referenceだけを公開し、DB Fileや任意SQLを公開しない。
+servers:
+  - url: http://127.0.0.1:8644
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      operationId: getReferenceHealth
+      responses:
+        "200": {description: Healthy}
+
+  /v1/references:
+    post:
+      operationId: createSharedReference
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/CallerProfile"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/shared-reference.schema.json"
+      responses:
+        "201":
+          description: Reference created
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/shared-reference.schema.json"
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {description: External identity or idempotency conflict}
+
+  /v1/references/{reference_id}:
+    parameters:
+      - $ref: "#/components/parameters/ReferenceId"
+      - $ref: "#/components/parameters/CallerProfile"
+    get:
+      operationId: describeSharedReference
+      description: CallerのNeed-to-knowに縮約したSnapshotを返す。
+      responses:
+        "200":
+          description: Sanitized reference
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/shared-reference.schema.json"
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {description: Reference not found or not visible}
+    patch:
+      operationId: updateSharedReferenceState
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state, last_operation_type, last_operation_at]
+              properties:
+                state:
+                  enum: [ACTIVE, DELETED, STALE, UNKNOWN, UNAVAILABLE, ARCHIVED]
+                last_operation_type:
+                  enum: [CREATE, UPDATE, DELETE, SEND, CAPTURE, REFERENCE]
+                last_operation_at: {type: string, format: date-time}
+      responses:
+        "200":
+          description: State updated
+        "403": {$ref: "#/components/responses/Forbidden"}
+
+  /v1/references/resolve:
+    post:
+      operationId: resolveSharedReference
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/CallerProfile"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveRequest"
+      responses:
+        "200":
+          description: One resolved result or up to five candidates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolveResult"
+        "403": {$ref: "#/components/responses/Forbidden"}
+
+  /v1/evidence-bundles:
+    post:
+      operationId: registerEvidenceBundle
+      description: discussionだけがImmutable Bundleを登録できる。
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/CallerProfile"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/evidence-bundle.schema.json"
+      responses:
+        "201":
+          description: Immutable bundle registered
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {description: Hash exists with different canonical payload}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    RequestId:
+      name: X-Request-ID
+      in: header
+      required: true
+      schema: {type: string}
+    CallerProfile:
+      name: X-Hermes-Caller-Profile
+      in: header
+      required: true
+      description: Gateway/Tool Contextが署名付き内部Requestへ設定する。LLM入力から取得しない。
+      schema:
+        type: string
+        pattern: "^[a-z][a-z0-9_]{0,47}$"
+    ReferenceId:
+      name: reference_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^ref_[A-Za-z0-9_-]+$"
+  schemas:
+    ResolveRequest:
+      type: object
+      additionalProperties: false
+      required: [owner_user_id, expression, resource_types, source_channel_id, source_thread_id, now]
+      properties:
+        owner_user_id: {type: string}
+        expression: {type: string, minLength: 1}
+        resource_types:
+          type: array
+          items:
+            enum: [CALENDAR_EVENT, GMAIL_DRAFT, GMAIL_THREAD, ARTIFACT, OBSIDIAN_NOTE, DISCUSSION_WORKING_ARTIFACT, DECISION_RECORD]
+        source_channel_id: {type: string}
+        source_thread_id: {type: [string, "null"]}
+        now: {type: string, format: date-time}
+    ResolveResult:
+      type: object
+      additionalProperties: false
+      required: [status, candidates]
+      properties:
+        status: {enum: [resolved, ambiguous, not_found, unavailable]}
+        selected_reference_id: {type: [string, "null"]}
+        candidates:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [reference_id, display_label, resource_type, state, last_operation_at]
+            properties:
+              reference_id: {type: string}
+              display_label: {type: string}
+              resource_type: {type: string}
+              state: {type: string}
+              last_operation_at: {type: string, format: date-time}
+  responses:
+    Forbidden:
+      description: Caller、Resource Type、Classification、OwnershipのPolicy違反

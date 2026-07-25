@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Fail-closed static validator for the Hermes Secretary design package."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+from typing import Any
+
+import yaml
+
+
+EXPECTED_PROFILES = {
+    "general",
+    "calendar",
+    "mail",
+    "researcher",
+    "discussion",
+    "discussion_moa",
+    "analysis",
+    "librarian",
+    "briefing",
+    "ops",
+}
+PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
+
+
+def load_yaml(path: Path) -> Any:
+    with path.open("r", encoding="utf-8") as stream:
+        return yaml.safe_load(stream)
+
+
+def load_json(path: Path) -> Any:
+    with path.open("r", encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def add_error(errors: list[str], path: str, message: str) -> None:
+    errors.append(f"{path}: {message}")
+
+
+def validate_parseable_files(root: Path, errors: list[str]) -> None:
+    for path in sorted(root.rglob("*.json")):
+        try:
+            load_json(path)
+        except (OSError, json.JSONDecodeError) as exc:
+            add_error(errors, str(path.relative_to(root)), f"invalid JSON: {exc}")
+
+    for pattern in ("*.yml", "*.yaml"):
+        for path in sorted(root.rglob(pattern)):
+            try:
+                load_yaml(path)
+            except (OSError, yaml.YAMLError) as exc:
+                add_error(errors, str(path.relative_to(root)), f"invalid YAML: {exc}")
+
+
+def validate_schemas(root: Path, errors: list[str]) -> None:
+    for path in sorted((root / "schemas").glob("*.json")):
+        schema = load_json(path)
+        if schema.get("$schema") != SCHEMA_DIALECT:
+            add_error(errors, str(path.relative_to(root)), "must use JSON Schema 2020-12")
+        if schema.get("type") != "object":
+            add_error(errors, str(path.relative_to(root)), "root schema type must be object")
+        if not schema.get("$id"):
+            add_error(errors, str(path.relative_to(root)), "schema must declare $id")
+
+
+def validate_profiles(
+    root: Path, profiles_doc: dict[str, Any], errors: list[str]
+) -> set[str]:
+    profiles = profiles_doc.get("profiles", {})
+    profile_ids = set(profiles)
+    if profile_ids != EXPECTED_PROFILES:
+        add_error(
+            errors,
+            "config/profiles.yml",
+            f"profile set must be {sorted(EXPECTED_PROFILES)}, got {sorted(profile_ids)}",
+        )
+
+    api = profiles_doc.get("api", {})
+    if api.get("base_url") != "http://127.0.0.1:8642":
+        add_error(errors, "config/profiles.yml.api.base_url", "must be fixed loopback URL")
+    if api.get("profile_prefix_template") != "/p/{profile_id}":
+        add_error(
+            errors,
+            "config/profiles.yml.api.profile_prefix_template",
+            "must be /p/{profile_id}",
+        )
+
+    defaults = profiles_doc.get("profile_defaults", {})
+    default_providers = set(defaults.get("allowed_model_providers", []))
+    if "cursor" not in default_providers:
+        add_error(
+            errors,
+            "config/profiles.yml.profile_defaults.allowed_model_providers",
+            "cursor must be selectable by every profile",
+        )
+
+    binding_names: set[str] = set()
+    binding_routes: dict[tuple[str, str, str | None], str] = {}
+    for profile_id, profile in profiles.items():
+        if not PROFILE_ID_RE.fullmatch(profile_id):
+            add_error(errors, f"profiles.{profile_id}", "unsafe profile id")
+        api_profile = profile.get("api_profile")
+        if api_profile is not None and not PROFILE_ID_RE.fullmatch(str(api_profile)):
+            add_error(errors, f"profiles.{profile_id}.api_profile", "unsafe api profile")
+        for field in ("allowed_callers", "allowed_targets"):
+            unknown = set(profile.get(field, [])) - profile_ids
+            if unknown:
+                add_error(
+                    errors,
+                    f"profiles.{profile_id}.{field}",
+                    f"unknown profile references: {sorted(unknown)}",
+                )
+        for binding in profile.get("discord_bindings", []):
+            name = binding.get("name")
+            if name in binding_names:
+                add_error(errors, f"profiles.{profile_id}.discord_bindings", f"duplicate binding {name}")
+            binding_names.add(name)
+            route_key = (binding.get("guild_id"), binding.get("chat_id"), binding.get("thread_id"))
+            if route_key in binding_routes:
+                add_error(
+                    errors,
+                    f"profiles.{profile_id}.discord_bindings",
+                    f"route collision with {binding_routes[route_key]} at {route_key!r}",
+                )
+            else:
+                binding_routes[route_key] = f"{profile_id}:{name}"
+        profile_dir = root / "profiles" / profile_id
+        if not (profile_dir / "SOUL.md").is_file():
+            add_error(errors, f"profiles/{profile_id}", "missing SOUL.md")
+        if not (profile_dir / "system-prompt.md").is_file():
+            add_error(errors, f"profiles/{profile_id}", "missing system-prompt.md")
+
+    moa = profiles.get("discussion_moa", {})
+    moa_invariants = {
+        "exposure": "internal_only",
+        "allowed_callers": ["discussion"],
+        "allowed_targets": [],
+        "toolset_policy": "moa_only",
+        "moa_recursion": "disabled",
+        "business_credentials": "none",
+        "discord_bindings": [],
+    }
+    for field, expected in moa_invariants.items():
+        if moa.get(field) != expected:
+            add_error(
+                errors,
+                f"profiles.discussion_moa.{field}",
+                f"must equal {expected!r}",
+            )
+    return profile_ids
+
+
+def validate_models(
+    models_doc: dict[str, Any], profile_ids: set[str], errors: list[str]
+) -> None:
+    providers = models_doc.get("providers", {})
+    aliases = models_doc.get("model_aliases", {})
+    policies = models_doc.get("profile_model_policies", {})
+
+    cursor = providers.get("cursor", {})
+    if cursor.get("base_url") != "http://127.0.0.1:8764/v1":
+        add_error(errors, "config/models.yml.providers.cursor", "must point to loopback adapter")
+    if cursor.get("supports_vision") is not False:
+        add_error(errors, "config/models.yml.providers.cursor", "vision must be false")
+
+    if set(policies) != profile_ids:
+        add_error(errors, "config/models.yml.profile_model_policies", "must cover every profile")
+
+    for alias, model in aliases.items():
+        if model.get("provider_id") not in providers:
+            add_error(errors, f"model_aliases.{alias}", "references unknown provider")
+        if "RESTRICTED" in model.get("allowed_classifications", []):
+            add_error(errors, f"model_aliases.{alias}", "RESTRICTED model egress is forbidden")
+        if (
+            model.get("provider_id") == "cursor"
+            and "CONFIDENTIAL" in model.get("allowed_classifications", [])
+            and not model.get("certification_scope")
+        ):
+            add_error(
+                errors,
+                f"model_aliases.{alias}.certification_scope",
+                "confidential Cursor alias requires explicit certification scope",
+            )
+
+    for profile_id, policy in policies.items():
+        selectable = policy.get("selectable_aliases", [])
+        unknown = set(selectable) - set(aliases)
+        if unknown:
+            add_error(
+                errors,
+                f"profile_model_policies.{profile_id}",
+                f"unknown aliases: {sorted(unknown)}",
+            )
+        if policy.get("default_alias") not in selectable:
+            add_error(errors, f"profile_model_policies.{profile_id}", "default must be selectable")
+        if not any(aliases.get(alias, {}).get("provider_id") == "cursor" for alias in selectable):
+            add_error(errors, f"profile_model_policies.{profile_id}", "must expose a Cursor alias")
+
+    for policy_id, policy in models_doc.get("moa_policies", {}).items():
+        refs = policy.get("reference_model_aliases", [])
+        if not 2 <= len(refs) <= 4:
+            add_error(errors, f"moa_policies.{policy_id}", "must use 2 to 4 reference aliases")
+        unknown = (set(refs) | {policy.get("aggregator_alias")}) - set(aliases)
+        if unknown:
+            add_error(errors, f"moa_policies.{policy_id}", f"unknown aliases: {sorted(unknown)}")
+
+
+def validate_toolsets(
+    toolsets_doc: dict[str, Any], profile_ids: set[str], errors: list[str]
+) -> None:
+    catalog = set(toolsets_doc.get("toolset_catalog", {}))
+    policies = toolsets_doc.get("profile_toolsets", {})
+    if set(policies) != profile_ids:
+        add_error(errors, "config/toolsets.yml.profile_toolsets", "must cover every profile")
+
+    for profile_id, policy in policies.items():
+        allowed = set(policy.get("allow", []))
+        disabled = set(policy.get("disabled_tools", []))
+        unknown = allowed - catalog
+        if unknown:
+            add_error(errors, f"profile_toolsets.{profile_id}.allow", f"unknown toolsets: {sorted(unknown)}")
+        overlap = allowed & disabled
+        if overlap:
+            add_error(errors, f"profile_toolsets.{profile_id}", f"allowed tools are also disabled: {sorted(overlap)}")
+
+    moa = policies.get("discussion_moa", {})
+    if moa.get("allow") != ["moa"]:
+        add_error(errors, "profile_toolsets.discussion_moa.allow", "must contain only moa")
+    for field in ("plugins", "mcp_servers", "skills"):
+        if moa.get(field) != []:
+            add_error(errors, f"profile_toolsets.discussion_moa.{field}", "must be empty")
+    if moa.get("credential_scopes") != ["model-provider-only"]:
+        add_error(errors, "profile_toolsets.discussion_moa.credential_scopes", "must be model-provider-only")
+
+
+def validate_openapi(root: Path, errors: list[str]) -> None:
+    for path in sorted((root / "api").glob("*.yaml")):
+        document = load_yaml(path)
+        if not str(document.get("openapi", "")).startswith("3.1."):
+            add_error(errors, str(path.relative_to(root)), "must use OpenAPI 3.1")
+        if not document.get("paths"):
+            add_error(errors, str(path.relative_to(root)), "must declare paths")
+
+
+def validate_secret_material(documents: dict[str, Any], errors: list[str]) -> None:
+    sensitive_key = re.compile(r"(^|_)(api_key|access_token|refresh_token|password|client_secret|private_key)($|_)", re.IGNORECASE)
+    safe_suffixes = ("_env", "_file", "_ref", "_reference")
+
+    def walk(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                key_text = str(key)
+                child_path = f"{path}.{key_text}"
+                if sensitive_key.search(key_text) and not key_text.lower().endswith(safe_suffixes):
+                    if child not in (None, "", "<secret-reference>"):
+                        add_error(errors, child_path, "secret material must be stored as an env/file/reference")
+                walk(child, child_path)
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                walk(child, f"{path}[{index}]")
+
+    for name, document in documents.items():
+        walk(document, name)
+
+
+def validate_package(root: Path) -> list[str]:
+    errors: list[str] = []
+    validate_parseable_files(root, errors)
+    if errors:
+        return errors
+
+    profiles_doc = load_yaml(root / "config" / "profiles.yml")
+    models_doc = load_yaml(root / "config" / "models.yml")
+    toolsets_doc = load_yaml(root / "config" / "toolsets.yml")
+    permissions_doc = load_yaml(root / "config" / "permissions.yml")
+
+    validate_secret_material(
+        {
+            "config/profiles.yml": profiles_doc,
+            "config/models.yml": models_doc,
+            "config/toolsets.yml": toolsets_doc,
+            "config/permissions.yml": permissions_doc,
+        },
+        errors,
+    )
+    validate_schemas(root, errors)
+    profile_ids = validate_profiles(root, profiles_doc, errors)
+    validate_models(models_doc, profile_ids, errors)
+    validate_toolsets(toolsets_doc, profile_ids, errors)
+    validate_openapi(root, errors)
+
+    permission_profiles = set(permissions_doc.get("profile_permissions", {}))
+    if permission_profiles != profile_ids:
+        add_error(errors, "config/permissions.yml.profile_permissions", "must cover every profile")
+    if permissions_doc.get("data_policy", {}).get("cursor", {}).get("RESTRICTED") != "deny":
+        add_error(errors, "config/permissions.yml.data_policy.cursor.RESTRICTED", "must be deny")
+
+    return errors
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("root", type=Path)
+    args = parser.parse_args()
+    root = args.root.resolve()
+
+    errors = validate_package(root)
+    if errors:
+        print(f"validation failed: {len(errors)} issue(s)")
+        for error in errors:
+            print(f"- {error}")
+        return 1
+
+    print("validation passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

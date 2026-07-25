@@ -1,0 +1,316 @@
+openapi: 3.1.0
+info:
+  title: Hermes Secretary Control Plane API
+  version: 1.0.0
+  description: LoopbackまたはUnix Socket専用。LLMへ直接公開しない。
+servers:
+  - url: http://127.0.0.1:8643
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      operationId: getControlPlaneHealth
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /v1/config/validate:
+    post:
+      operationId: validateConfigCandidate
+      description: Schema、相互参照、Security Policyを検証する。状態変更は行わない。
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigCandidate"
+      responses:
+        "200":
+          description: Validation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationResult"
+        "422":
+          $ref: "#/components/responses/PolicyError"
+
+  /v1/config/plan:
+    post:
+      operationId: planConfigApply
+      description: Immutable Candidateから生成物、差分、承認要否を計算する。
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigCandidate"
+      responses:
+        "200":
+          description: Apply plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplyPlan"
+        "422":
+          $ref: "#/components/responses/PolicyError"
+
+  /v1/config/apply:
+    post:
+      operationId: applyConfigPlan
+      description: 承認済みPlanをAtomic適用し、PreflightとE2E検証を行う。
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [plan_id, expected_current_hash]
+              properties:
+                plan_id: {type: string}
+                expected_current_hash:
+                  type: string
+                  pattern: "^sha256:[a-f0-9]{64}$"
+                approval_id:
+                  type: [string, "null"]
+      responses:
+        "200":
+          description: Applied and verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplyResult"
+        "409":
+          description: SnapshotまたはIdempotency競合
+        "422":
+          $ref: "#/components/responses/PolicyError"
+
+  /v1/config/rollback:
+    post:
+      operationId: rollbackConfig
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target_version, reason, approval_id]
+              properties:
+                target_version: {type: integer, minimum: 1}
+                reason: {type: string, minLength: 1}
+                approval_id: {type: string, minLength: 1}
+      responses:
+        "200":
+          description: Rollback completed and verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplyResult"
+        "422":
+          $ref: "#/components/responses/PolicyError"
+
+  /v1/profiles:
+    get:
+      operationId: listProfiles
+      responses:
+        "200":
+          description: Profile summary list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProfileSummary"
+    post:
+      operationId: createProfileDraft
+      description: Credentialを複製せずDraftを作成する。Routeはまだ有効化しない。
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileMutation"
+      responses:
+        "201":
+          description: Draft created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileSummary"
+        "422":
+          $ref: "#/components/responses/PolicyError"
+
+  /v1/profiles/{profile_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProfileId"
+    get:
+      operationId: getProfile
+      responses:
+        "200":
+          description: Profile detail without secrets
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileSummary"
+        "404": {description: Profile not found}
+    patch:
+      operationId: updateProfileDraft
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileMutation"
+      responses:
+        "200":
+          description: Candidate updated; explicit apply is still required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileSummary"
+        "422":
+          $ref: "#/components/responses/PolicyError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    RequestId:
+      name: X-Request-ID
+      in: header
+      required: true
+      schema: {type: string, minLength: 8, maxLength: 128}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 8, maxLength: 128}
+    ProfileId:
+      name: profile_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-z][a-z0-9_]{0,47}$"
+  schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, active_config_version, active_config_hash]
+      properties:
+        status: {enum: [ok, degraded, error]}
+        active_config_version: {type: integer, minimum: 0}
+        active_config_hash:
+          type: [string, "null"]
+          pattern: "^sha256:[a-f0-9]{64}$"
+    ConfigCandidate:
+      type: object
+      additionalProperties: false
+      required: [base_version, profiles, permissions, models]
+      properties:
+        base_version: {type: integer, minimum: 0}
+        profiles: {type: object}
+        permissions: {type: object}
+        models: {type: object}
+    ValidationIssue:
+      type: object
+      additionalProperties: false
+      required: [severity, code, path, message_ja]
+      properties:
+        severity: {enum: [error, warning]}
+        code: {type: string, pattern: "^[A-Z][A-Z0-9_]+$"}
+        path: {type: string}
+        message_ja: {type: string}
+    ValidationResult:
+      type: object
+      additionalProperties: false
+      required: [valid, candidate_hash, issues]
+      properties:
+        valid: {type: boolean}
+        candidate_hash: {type: string, pattern: "^sha256:[a-f0-9]{64}$"}
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValidationIssue"
+    ApplyPlan:
+      type: object
+      additionalProperties: false
+      required: [plan_id, base_version, candidate_hash, generated_gateway_hash, diff, approvals]
+      properties:
+        plan_id: {type: string}
+        base_version: {type: integer}
+        candidate_hash: {type: string}
+        generated_gateway_hash: {type: string}
+        diff: {type: array, items: {type: object}}
+        approvals: {type: array, items: {type: string}}
+    ApplyResult:
+      type: object
+      additionalProperties: false
+      required: [success, version, content_hash, generated_gateway_hash, verification, rollback_from]
+      properties:
+        success: {type: boolean}
+        version: {type: integer}
+        content_hash: {type: string}
+        generated_gateway_hash: {type: string}
+        verification: {enum: [passed, failed, rolled_back]}
+        rollback_from: {type: [integer, "null"]}
+    ProfileSummary:
+      type: object
+      required: [profile_id, state, enabled, config_version, health]
+      properties:
+        profile_id: {type: string}
+        state: {enum: [CREATING, CONFIGURING, VALIDATING, ACTIVE, DISABLED, QUARANTINED, ARCHIVED, DELETING]}
+        enabled: {type: boolean}
+        config_version: {type: integer}
+        health: {enum: [healthy, unhealthy, unknown]}
+    ProfileMutation:
+      type: object
+      additionalProperties: false
+      required: [display_name, purpose, toolset_policy, requested_capabilities]
+      properties:
+        display_name: {type: string}
+        purpose: {type: string}
+        toolset_policy: {type: string}
+        requested_capabilities: {type: array, items: {type: string}}
+        secret_references: {type: array, items: {type: string}}
+        clone_credentials_from:
+          type: "null"
+          description: Credential clone is intentionally unsupported.
+  responses:
+    PolicyError:
+      description: Schema or policy validation failed
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, message_ja, issues]
+            properties:
+              code: {type: string}
+              message_ja: {type: string}
+              issues:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationIssue"

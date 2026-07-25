@@ -1,0 +1,191 @@
+registry_version: 2
+schema_version: "2.3.0"
+hermes:
+  version: "0.19.0"
+  commit: "3ef6bbd201263d354fd83ec55b3c306ded2eb72a"
+
+api:
+  base_url: "http://127.0.0.1:8642"
+  profile_prefix_template: "/p/{profile_id}"
+  run_path: "/v1/runs"
+  health_path: "/health"
+
+profile_defaults:
+  enabled: true
+  state: ACTIVE
+  timeout_seconds: 300
+  max_concurrency: 1
+  invocation_mode: multiplex_api
+  exposure: discord
+  session_mode: child
+  default_classification: CONFIDENTIAL
+  allowed_model_providers: [primary, cursor]
+
+profiles:
+  general:
+    display_name: "General Agent"
+    hermes_profile: default
+    api_profile: null
+    toolset_policy: general
+    capabilities:
+      - conversation
+      - profile.invoke
+      - control_plane.manage
+      - shared_reference.resolve
+    allowed_callers: []
+    allowed_targets:
+      - calendar
+      - mail
+      - researcher
+      - discussion
+      - analysis
+      - librarian
+      - briefing
+      - ops
+    discord_bindings: []
+
+  calendar:
+    display_name: "Calendar Agent"
+    hermes_profile: calendar
+    api_profile: calendar
+    toolset_policy: calendar
+    timeout_seconds: 120
+    capabilities:
+      - schedule.read
+      - schedule.create
+      - schedule.update
+      - schedule.delete
+      - shared_reference.calendar_write
+    allowed_callers: [general, briefing]
+    allowed_targets: []
+    discord_bindings:
+      - name: calendar-channel
+        platform: discord
+        guild_id: "<discord-guild-id>"
+        chat_id: "<calendar-channel-id>"
+        thread_id: null
+
+  mail:
+    display_name: "Mail Agent"
+    hermes_profile: mail
+    api_profile: mail
+    toolset_policy: mail
+    timeout_seconds: 180
+    capabilities:
+      - mail.read
+      - mail.draft
+      - mail.send
+      - shared_reference.mail_write
+    allowed_callers: [general, briefing]
+    allowed_targets: []
+    discord_bindings:
+      - name: mail-channel
+        platform: discord
+        guild_id: "<discord-guild-id>"
+        chat_id: "<mail-channel-id>"
+        thread_id: null
+
+  researcher:
+    display_name: "Research Agent"
+    hermes_profile: researcher
+    api_profile: researcher
+    toolset_policy: researcher
+    max_concurrency: 2
+    capabilities:
+      - research.web
+      - research.document
+      - shared_reference.research_write
+    allowed_callers: [general, discussion, briefing]
+    allowed_targets: []
+    discord_bindings: []
+
+  discussion:
+    display_name: "Discussion Agent"
+    hermes_profile: discussion
+    api_profile: discussion
+    toolset_policy: discussion
+    capabilities:
+      - discussion.reason
+      - discussion.collect_evidence
+      - discussion.activate_moa
+      - profile.invoke
+      - shared_reference.discussion_write
+    allowed_callers: [general]
+    allowed_targets: [researcher, analysis, librarian, discussion_moa]
+    discord_bindings:
+      - name: discussion-channel
+        platform: discord
+        guild_id: "<discord-guild-id>"
+        chat_id: "<discussion-channel-id>"
+        thread_id: null
+
+  discussion_moa:
+    display_name: "Discussion MoA"
+    hermes_profile: discussion_moa
+    api_profile: discussion_moa
+    toolset_policy: moa_only
+    exposure: internal_only
+    timeout_seconds: 900
+    max_concurrency: 1
+    default_classification: INTERNAL
+    capabilities: [discussion.moa]
+    allowed_callers: [discussion]
+    allowed_targets: []
+    moa_recursion: disabled
+    business_credentials: none
+    discord_bindings: []
+
+  analysis:
+    display_name: "Analysis Agent"
+    hermes_profile: analysis
+    api_profile: analysis
+    toolset_policy: analysis
+    timeout_seconds: 600
+    capabilities:
+      - analysis.execute
+      - artifact.write
+      - shared_reference.analysis_write
+    allowed_callers: [general, discussion]
+    allowed_targets: []
+    discord_bindings: []
+
+  librarian:
+    display_name: "Librarian Agent"
+    hermes_profile: librarian
+    api_profile: librarian
+    toolset_policy: librarian
+    timeout_seconds: 300
+    capabilities:
+      - knowledge.read
+      - knowledge.write
+      - git.sync
+      - shared_reference.note_write
+    allowed_callers: [general, discussion]
+    allowed_targets: []
+    discord_bindings: []
+
+  briefing:
+    display_name: "Briefing Agent"
+    hermes_profile: briefing
+    api_profile: briefing
+    toolset_policy: briefing
+    capabilities:
+      - briefing.compose
+      - profile.invoke
+      - delivery.fixed
+    allowed_callers: [general]
+    allowed_targets: [calendar, mail, researcher]
+    discord_bindings: []
+
+  ops:
+    display_name: "Ops Agent"
+    hermes_profile: ops
+    api_profile: ops
+    toolset_policy: ops
+    capabilities:
+      - operations.observe
+      - operations.runbook
+      - operations.restart_request
+    allowed_callers: [general]
+    allowed_targets: []
+    discord_bindings: []

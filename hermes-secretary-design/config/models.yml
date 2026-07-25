@@ -1,0 +1,86 @@
+schema_version: "2.3.0"
+
+providers:
+  primary:
+    type: hermes_builtin
+    enabled: true
+  cursor:
+    type: hermes_model_provider_plugin
+    enabled: true
+    plugin_name: cursor
+    api_mode: chat_completions
+    base_url: "http://127.0.0.1:8764/v1"
+    api_key_env: HERMES_CURSOR_ADAPTER_KEY
+    supports_vision: false
+    supports_native_tools: true
+    native_tools_via: hermes_cursor_adapter
+    model_catalog_path: "/v1/models"
+
+model_aliases:
+  primary-default@1:
+    provider_id: primary
+    upstream_model: "<certified-primary-model>"
+    allowed_classifications: [PUBLIC, INTERNAL, CONFIDENTIAL]
+    capabilities: [text, tools]
+    certified: true
+
+  primary-reasoning@1:
+    provider_id: primary
+    upstream_model: "<certified-reasoning-model>"
+    allowed_classifications: [PUBLIC, INTERNAL, CONFIDENTIAL]
+    capabilities: [text, tools]
+    certified: true
+
+  cursor-auto@1:
+    provider_id: cursor
+    upstream_model: cursor-auto@1
+    allowed_classifications: [PUBLIC, INTERNAL]
+    capabilities: [text, tools]
+    certified: true
+
+  cursor-confidential@1:
+    provider_id: cursor
+    upstream_model: cursor-confidential@1
+    allowed_classifications: [PUBLIC, INTERNAL, CONFIDENTIAL]
+    capabilities: [text, tools]
+    certified: true
+    certification_scope: confidential-approved-cursor-account
+
+profile_model_policies:
+  general: &default_profile_models
+    default_alias: primary-default@1
+    selectable_aliases: [primary-default@1, primary-reasoning@1, cursor-auto@1, cursor-confidential@1]
+    interactive_fallback: explicit_user_confirmation
+  calendar: *default_profile_models
+  mail: *default_profile_models
+  researcher: *default_profile_models
+  analysis: *default_profile_models
+  librarian: *default_profile_models
+  ops: *default_profile_models
+  discussion:
+    default_alias: primary-reasoning@1
+    selectable_aliases: [primary-reasoning@1, cursor-auto@1, cursor-confidential@1]
+    interactive_fallback: explicit_user_confirmation
+  briefing:
+    default_alias: primary-default@1
+    selectable_aliases: [primary-default@1, cursor-auto@1, cursor-confidential@1]
+    scheduled_fallback_chain: [primary-default@1]
+    fallback_audit_required: true
+  discussion_moa:
+    default_alias: primary-reasoning@1
+    selectable_aliases: [primary-reasoning@1, cursor-auto@1, cursor-confidential@1]
+    interactive_fallback: disabled
+
+moa_policies:
+  discussion_moa:
+    profile_id: discussion_moa
+    standard_moa: true
+    min_reference_models: 2
+    max_reference_models: 4
+    reference_model_aliases:
+      - primary-reasoning@1
+      - cursor-auto@1
+    aggregator_alias: primary-reasoning@1
+    max_turn_seconds: 900
+    allowed_classifications: [PUBLIC, INTERNAL, CONFIDENTIAL]
+    restricted_external_models: true

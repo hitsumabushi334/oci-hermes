@@ -1,0 +1,11 @@
+foreground = yes
+client = yes
+verifyChain = yes
+CAfile = /etc/hermes-secrets/tunnel-ca.pem
+cert = /etc/hermes-secrets/a1-tunnel-client.pem
+key = /etc/hermes-secrets/a1-tunnel-client.key
+
+[cursor-proxy]
+accept = 127.0.0.1:8766
+connect = <x86-private-dns>:8766
+checkHost = <x86-private-dns>

@@ -1,0 +1,221 @@
+index_version: 1
+requirements_source: hermes_secretary_requirements_v2_3.md
+baseline:
+  hermes_version: "0.19.0"
+  hermes_commit: "3ef6bbd201263d354fd83ec55b3c306ded2eb72a"
+
+requirements:
+  - id: FR-001
+    title: Discord Channel Routing
+    design_refs: [architecture/architecture.md, extensions/extensions.md#ext-0204-configroute]
+    verification_refs: [testing/acceptance.md#multiplex-routing]
+    status: designed
+  - id: FR-002
+    title: Profile separation
+    design_refs: [architecture/architecture.md, config/profiles.yml, profiles/]
+    verification_refs: [testing/acceptance.md#tool-isolation]
+    status: designed
+  - id: FR-003
+    title: Tool restriction
+    design_refs: [config/toolsets.yml, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#tool-isolation]
+    status: designed
+  - id: FR-004
+    title: General Profile
+    design_refs: [profiles/general/system-prompt.md, config/permissions.yml]
+    verification_refs: [testing/acceptance.md#invocation]
+    status: designed
+  - id: FR-005
+    title: invoke_profile
+    design_refs: [extensions/extensions.md#ext-01-invoke_profile, schemas/profile-invocation.schema.json]
+    verification_refs: [testing/acceptance.md#invocation]
+    status: designed
+  - id: FR-006
+    title: Config-driven Profile Registry
+    design_refs: [config/profiles.yml, schemas/profiles.schema.json, api/control-plane.openapi.yaml]
+    verification_refs: [tests/test_validator.py, tests/test_validator_policies.py]
+    status: designed
+  - id: FR-007
+    title: Dynamic Profile and Channel creation
+    design_refs: [extensions/extensions.md#ext-0509-管理typed-tools, api/control-plane.openapi.yaml]
+    verification_refs: [testing/acceptance.md#side-effects]
+    status: designed
+  - id: FR-008
+    title: Profile Lifecycle
+    design_refs: [extensions/extensions.md#profile-state-machine, api/control-plane.openapi.yaml]
+    verification_refs: [testing/acceptance.md#multiplex-routing]
+    status: designed
+  - id: FR-009
+    title: Cron
+    design_refs: [extensions/extensions.md#ext-07-cron, config/permissions.yml]
+    verification_refs: [testing/acceptance.md#side-effects]
+    status: designed
+  - id: FR-010
+    title: Skill management
+    design_refs: [extensions/extensions.md#ext-0509-管理typed-tools, config/permissions.yml]
+    verification_refs: [testing/acceptance.md#static-gates]
+    status: designed
+  - id: FR-011
+    title: Tool addition
+    design_refs: [extensions/extensions.md#ext-0509-管理typed-tools, config/toolsets.yml]
+    verification_refs: [testing/acceptance.md#static-gates]
+    status: designed
+  - id: FR-012
+    title: Tool installation policy
+    design_refs: [config/permissions.yml, extensions/extensions.md#ext-0509-管理typed-tools]
+    verification_refs: [tests/test_validator_security.py]
+    status: designed
+  - id: FR-013
+    title: Standard Progress and Streaming
+    design_refs: [schemas/runtime-event.schema.json, extensions/extensions.md#ext-01-invoke_profile]
+    verification_refs: [testing/acceptance.md#invocation]
+    status: designed
+  - id: FR-014
+    title: Session
+    design_refs: [profiles/common/ephemeral-contract.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#invocation]
+    status: designed
+  - id: FR-015
+    title: Attachment
+    design_refs: [extensions/extensions.md#ext-11-attachment-relay, schemas/shared-reference.schema.json]
+    verification_refs: [testing/acceptance.md#side-effects]
+    status: designed
+  - id: FR-016
+    title: Model Provider
+    design_refs: [config/models.yml, cursor/README.md, cursor/provider-plugin/cursor/, cursor/hooks/cursor-proxy-supervisor/]
+    verification_refs: [tests/test_cursor_contracts.py, tests/test_cursor_proxy_runtime.py, testing/acceptance.md#cursor-adapter]
+    status: designed
+  - id: FR-017
+    title: Shared Reference Registry
+    design_refs: [api/shared-reference.openapi.yaml, schemas/shared-reference.schema.json, extensions/extensions.md#ext-12-shared-reference]
+    verification_refs: [testing/acceptance.md#shared-reference]
+    status: designed
+  - id: FR-018
+    title: Discussion and MoA separation
+    design_refs: [profiles/discussion/, profiles/discussion_moa/, schemas/evidence-bundle.schema.json, schemas/aggregated-discussion.schema.json]
+    verification_refs: [testing/acceptance.md#discussionmoa, tests/test_validator.py]
+    status: designed
+  - id: FR-019
+    title: Fail-closed Route Guard
+    design_refs: [extensions/extensions.md#ext-0204-configroute, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#multiplex-routing, tests/test_validator_policies.py]
+    status: designed
+
+  - id: SEC-12.1
+    title: Logical Profile isolation
+    design_refs: [architecture/threat-model.md, config/toolsets.yml]
+    verification_refs: [testing/acceptance.md#tool-isolation]
+    status: designed
+  - id: SEC-12.2
+    title: Multiplex Process boundary
+    design_refs: [architecture/threat-model.md, profiles/discussion_moa/system-prompt.md]
+    verification_refs: [testing/acceptance.md#discussionmoa]
+    status: designed
+  - id: SEC-12.3
+    title: Network
+    design_refs: [deployment/runbook.md, deployment/systemd/]
+    verification_refs: [testing/acceptance.md#ocisystemd]
+    status: designed
+  - id: SEC-12.4
+    title: Secrets
+    design_refs: [architecture/threat-model.md, deployment/runbook.md]
+    verification_refs: [tests/test_validator_security.py]
+    status: designed
+  - id: SEC-12.5
+    title: SSRF and Path Injection
+    design_refs: [schemas/profiles.schema.json, schemas/profile-invocation.schema.json]
+    verification_refs: [tests/test_runtime_contracts.py, testing/acceptance.md#invocation]
+    status: designed
+  - id: SEC-12.6
+    title: Privilege escalation
+    design_refs: [config/permissions.yml, extensions/extensions.md#ext-0509-管理typed-tools]
+    verification_refs: [testing/acceptance.md#side-effects]
+    status: designed
+  - id: OPS-13
+    title: Availability and operations
+    design_refs: [deployment/runbook.md, deployment/systemd/]
+    verification_refs: [testing/acceptance.md#ocisystemd]
+    status: designed
+  - id: PERF-14
+    title: Performance
+    design_refs: [architecture/architecture.md, cursor/README.md]
+    verification_refs: [testing/acceptance.md#cursor-adapter]
+    status: designed
+  - id: AUDIT-15
+    title: Audit
+    design_refs: [schemas/audit-event.schema.json, extensions/extensions.md#ext-16-audit]
+    verification_refs: [testing/acceptance.md#release-verdict]
+    status: designed
+
+  - id: AC-16.1
+    title: Standard Multiplex Routing
+    design_refs: [architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#multiplex-routing]
+    status: designed
+  - id: AC-16.2
+    title: Fail-closed Routing
+    design_refs: [extensions/extensions.md#ext-0204-configroute]
+    verification_refs: [testing/acceptance.md#multiplex-routing]
+    status: designed
+  - id: AC-16.3
+    title: Tool separation
+    design_refs: [config/toolsets.yml]
+    verification_refs: [testing/acceptance.md#tool-isolation]
+    status: designed
+  - id: AC-16.4
+    title: General Invocation
+    design_refs: [schemas/profile-invocation.schema.json]
+    verification_refs: [testing/acceptance.md#invocation]
+    status: designed
+  - id: AC-16.5
+    title: Config-driven addition
+    design_refs: [api/control-plane.openapi.yaml]
+    verification_refs: [tests/test_validator.py]
+    status: designed
+  - id: AC-16.6
+    title: Dynamic Profile
+    design_refs: [extensions/extensions.md#profile-state-machine]
+    verification_refs: [testing/acceptance.md#side-effects]
+    status: designed
+  - id: AC-16.7
+    title: Cron
+    design_refs: [extensions/extensions.md#ext-07-cron]
+    verification_refs: [testing/acceptance.md#side-effects]
+    status: designed
+  - id: AC-16.8
+    title: Skill and Tool
+    design_refs: [config/permissions.yml]
+    verification_refs: [testing/acceptance.md#static-gates]
+    status: designed
+  - id: AC-16.9
+    title: Progress
+    design_refs: [schemas/runtime-event.schema.json]
+    verification_refs: [testing/acceptance.md#invocation]
+    status: designed
+  - id: AC-16.10
+    title: Security
+    design_refs: [architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#release-verdict]
+    status: designed
+  - id: AC-16.11
+    title: Shared Reference
+    design_refs: [api/shared-reference.openapi.yaml]
+    verification_refs: [testing/acceptance.md#shared-reference]
+    status: designed
+  - id: AC-16.12
+    title: Discussion and MoA
+    design_refs: [schemas/evidence-bundle.schema.json, schemas/aggregated-discussion.schema.json]
+    verification_refs: [testing/acceptance.md#discussionmoa]
+    status: designed
+
+deprecated_v2_1:
+  - id: DEP-ROUTER
+    replacement: Hermes Multiplex Profile Routes
+  - id: DEP-PER-PROFILE-PORT
+    replacement: Shared Listener with profile prefix
+  - id: DEP-TRUSTED-ROUTING-METADATA
+    replacement: Tool Context and Registry
+  - id: DEP-CUSTOM-SSE
+    replacement: Hermes standard Progress and SSE
+  - id: DEP-CUSTOM-MOA
+    replacement: Hermes standard MoA in discussion_moa

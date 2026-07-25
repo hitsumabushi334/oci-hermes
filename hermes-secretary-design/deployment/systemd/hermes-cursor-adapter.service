@@ -1,0 +1,33 @@
+[Unit]
+Description=Hermes Cursor Tool-call Adapter
+After=network.target
+# Cursor proxy startup is owned by the Hermes gateway hook.
+
+[Service]
+Type=simple
+User=hermes-cursor
+Group=hermes-cursor
+EnvironmentFile=/etc/hermes-secretary/cursor-adapter.env
+ExecStart=/opt/hermes-secretary/bin/hermes-cursor-adapter --listen 127.0.0.1:8764
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+StateDirectory=hermes-cursor
+LogsDirectory=hermes-cursor
+ReadOnlyPaths=/etc/hermes-secretary
+ReadWritePaths=/var/lib/hermes-cursor /var/log/hermes-cursor
+MemoryMax=1G
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/profile-invocation.schema.json",
+  "title": "Profile Invocation Contract v1",
+  "type": "object",
+  "oneOf": [
+    {"$ref": "#/$defs/request"},
+    {"$ref": "#/$defs/result"}
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile_id", "task", "mode", "session_mode", "reference_ids"],
+      "properties": {
+        "profile_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,47}$",
+          "not": {"pattern": "(\\.\\.|/|\\\\|://)"}
+        },
+        "task": {"type": "string", "minLength": 1, "maxLength": 32768},
+        "mode": {"enum": ["sync", "async"]},
+        "session_mode": {"const": "child"},
+        "reference_ids": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^ref_[A-Za-z0-9_-]+$"
+          }
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["success", "profile_id", "run_id", "status", "output", "references", "error"],
+      "properties": {
+        "success": {"type": "boolean"},
+        "profile_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,47}$"
+        },
+        "run_id": {"type": "string", "minLength": 1},
+        "status": {
+          "enum": ["queued", "running", "completed", "failed", "cancelled", "timed_out"]
+        },
+        "output": {
+          "oneOf": [
+            {"type": "string"},
+            {"$ref": "profile-result.schema.json"}
+          ]
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^ref_[A-Za-z0-9_-]+$"
+          }
+        },
+        "error": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code", "message_ja", "retryable"],
+              "properties": {
+                "code": {
+                  "enum": ["PROFILE_NOT_FOUND", "PROFILE_DISABLED", "FORBIDDEN", "ROUTE_DENIED", "DEPTH_EXCEEDED", "CONCURRENCY_LIMIT", "TIMEOUT", "RUN_FAILED", "CANCELLED", "INVALID_RESPONSE", "PROFILE_ROUTE_UNAVAILABLE"]
+                },
+                "message_ja": {"type": "string", "minLength": 1},
+                "retryable": {"type": "boolean"}
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

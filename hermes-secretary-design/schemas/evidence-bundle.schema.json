@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/evidence-bundle.schema.json",
+  "title": "Discussion Evidence Bundle v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["question_frame", "constraints", "known_facts", "assumptions", "unknowns", "candidate_options", "evidence_items", "evidence_references", "evidence_bundle_hash", "classification", "model_policy"],
+  "properties": {
+    "question_frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question", "goal", "decision_owner"],
+      "properties": {
+        "question": {"type": "string", "minLength": 1},
+        "goal": {"type": "string", "minLength": 1},
+        "decision_owner": {"const": "user"}
+      }
+    },
+    "constraints": {"type": "array", "items": {"type": "string"}},
+    "known_facts": {"type": "array", "items": {"type": "string"}},
+    "assumptions": {"type": "array", "items": {"type": "string"}},
+    "unknowns": {"type": "array", "items": {"type": "string"}},
+    "candidate_options": {"type": "array", "items": {"type": "string"}},
+    "evidence_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "content", "source_reference_id", "source_label"],
+        "properties": {
+          "claim": {"type": "string", "minLength": 1},
+          "content": {"type": "string", "minLength": 1},
+          "source_reference_id": {"type": ["string", "null"], "pattern": "^ref_[A-Za-z0-9_-]+$"},
+          "source_label": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "evidence_references": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^ref_[A-Za-z0-9_-]+$"}
+    },
+    "evidence_bundle_hash": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "classification": {"enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]},
+    "model_policy": {"const": "discussion_moa"}
+  }
+}

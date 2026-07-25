@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/profiles.schema.json",
+  "title": "Hermes Secretary Profile Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["registry_version", "schema_version", "hermes", "api", "profile_defaults", "profiles"],
+  "properties": {
+    "registry_version": {"const": 2},
+    "schema_version": {"type": "string", "pattern": "^2\\.3\\.[0-9]+$"},
+    "hermes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "commit"],
+      "properties": {
+        "version": {"const": "0.19.0"},
+        "commit": {"const": "3ef6bbd201263d354fd83ec55b3c306ded2eb72a"}
+      }
+    },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_url", "profile_prefix_template", "run_path", "health_path"],
+      "properties": {
+        "base_url": {"const": "http://127.0.0.1:8642"},
+        "profile_prefix_template": {"const": "/p/{profile_id}"},
+        "run_path": {"const": "/v1/runs"},
+        "health_path": {"const": "/health"}
+      }
+    },
+    "profile_defaults": {"$ref": "#/$defs/profileDefaults"},
+    "profiles": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/profileId"},
+      "additionalProperties": {"$ref": "#/$defs/profile"}
+    }
+  },
+  "$defs": {
+    "profileId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,47}$",
+      "not": {"pattern": "(\\.\\.|/|\\\\|://)"}
+    },
+    "classification": {
+      "enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]
+    },
+    "profileDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "state", "timeout_seconds", "max_concurrency", "invocation_mode", "exposure", "session_mode", "default_classification", "allowed_model_providers"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "state": {"enum": ["CREATING", "CONFIGURING", "VALIDATING", "ACTIVE", "DISABLED", "QUARANTINED", "ARCHIVED", "DELETING"]},
+        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 1800},
+        "max_concurrency": {"type": "integer", "minimum": 1, "maximum": 16},
+        "invocation_mode": {"const": "multiplex_api"},
+        "exposure": {"enum": ["discord", "internal_only"]},
+        "session_mode": {"const": "child"},
+        "default_classification": {"$ref": "#/$defs/classification"},
+        "allowed_model_providers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"}
+        }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "platform", "guild_id", "chat_id", "thread_id"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
+        "platform": {"const": "discord"},
+        "guild_id": {"type": "string", "pattern": "^(<[^>]+>|[0-9]{5,25})$"},
+        "chat_id": {"type": "string", "pattern": "^(<[^>]+>|[0-9]{5,25})$"},
+        "thread_id": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "string", "pattern": "^(<[^>]+>|[0-9]{5,25})$"}
+          ]
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["display_name", "hermes_profile", "api_profile", "toolset_policy", "capabilities", "allowed_callers", "allowed_targets", "discord_bindings"],
+      "properties": {
+        "display_name": {"type": "string", "minLength": 1, "maxLength": 100},
+        "hermes_profile": {"type": "string", "pattern": "^(default|[a-z][a-z0-9_]{0,47})$"},
+        "api_profile": {
+          "oneOf": [{"type": "null"}, {"$ref": "#/$defs/profileId"}]
+        },
+        "toolset_policy": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$"},
+        "enabled": {"type": "boolean"},
+        "state": {"enum": ["CREATING", "CONFIGURING", "VALIDATING", "ACTIVE", "DISABLED", "QUARANTINED", "ARCHIVED", "DELETING"]},
+        "exposure": {"enum": ["discord", "internal_only"]},
+        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 1800},
+        "max_concurrency": {"type": "integer", "minimum": 1, "maximum": 16},
+        "default_classification": {"$ref": "#/$defs/classification"},
+        "allowed_model_providers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"}
+        },
+        "capabilities": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,95}$"}
+        },
+        "allowed_callers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/profileId"}
+        },
+        "allowed_targets": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/profileId"}
+        },
+        "moa_recursion": {"enum": ["disabled"]},
+        "business_credentials": {"enum": ["none"]},
+        "discord_bindings": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/binding"}
+        }
+      }
+    }
+  }
+}

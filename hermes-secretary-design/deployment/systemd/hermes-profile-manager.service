@@ -1,0 +1,32 @@
+[Unit]
+Description=Hermes Secretary Profile Manager
+After=network.target
+
+[Service]
+Type=simple
+User=hermes-control
+Group=hermes-control
+EnvironmentFile=/etc/hermes-secretary/profile-manager.env
+ExecStart=/opt/hermes-secretary/bin/profile-manager --listen 127.0.0.1:8643
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+StateDirectory=hermes-control
+LogsDirectory=hermes-control
+ReadOnlyPaths=/etc/hermes-secretary
+ReadWritePaths=/etc/hermes-secretary/generated /var/lib/hermes-control /var/log/hermes-control
+MemoryMax=512M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

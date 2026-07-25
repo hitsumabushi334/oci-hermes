@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/shared-reference.schema.json",
+  "title": "Shared Reference v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reference_id", "owner_user_id", "resource_type", "source_profile_id", "source_channel_id", "source_thread_id", "source_session_id", "source_message_id", "external_system", "external_resource_id", "display_label", "registered_at", "last_operation_at", "last_operation_type", "state", "classification", "created_at", "updated_at"],
+  "properties": {
+    "reference_id": {"type": "string", "pattern": "^ref_[A-Za-z0-9_-]+$"},
+    "owner_user_id": {"type": "string", "minLength": 1},
+    "resource_type": {
+      "enum": ["CALENDAR_EVENT", "GMAIL_DRAFT", "GMAIL_THREAD", "ARTIFACT", "OBSIDIAN_NOTE", "DISCUSSION_WORKING_ARTIFACT", "DECISION_RECORD"]
+    },
+    "source_profile_id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$"},
+    "source_channel_id": {"type": "string", "minLength": 1},
+    "source_thread_id": {"type": ["string", "null"]},
+    "source_session_id": {"type": "string", "minLength": 1},
+    "source_message_id": {"type": "string", "minLength": 1},
+    "external_system": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]+$"},
+    "external_resource_id": {"type": "string", "minLength": 1},
+    "display_label": {"type": "string", "minLength": 1, "maxLength": 200},
+    "registered_at": {"type": "string", "format": "date-time"},
+    "last_operation_at": {"type": "string", "format": "date-time"},
+    "last_operation_type": {"enum": ["CREATE", "UPDATE", "DELETE", "SEND", "CAPTURE", "REFERENCE"]},
+    "state": {"enum": ["ACTIVE", "DELETED", "STALE", "UNKNOWN", "UNAVAILABLE", "ARCHIVED"]},
+    "classification": {"enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]},
+    "created_at": {"type": "string", "format": "date-time"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "detail": {
+      "oneOf": [
+        {"$ref": "#/$defs/scheduleDetail"},
+        {"$ref": "#/$defs/mailDetail"},
+        {"$ref": "#/$defs/artifactDetail"},
+        {"$ref": "#/$defs/discussionDetail"}
+      ]
+    }
+  },
+  "$defs": {
+    "scheduleDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["calendar_id", "event_id", "summary_snapshot", "start_at_snapshot", "end_at_snapshot", "timezone"],
+      "properties": {
+        "calendar_id": {"type": "string"},
+        "event_id": {"type": "string"},
+        "summary_snapshot": {"type": "string"},
+        "start_at_snapshot": {"type": "string", "format": "date-time"},
+        "end_at_snapshot": {"type": "string", "format": "date-time"},
+        "timezone": {"type": "string"}
+      }
+    },
+    "mailDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draft_id", "thread_id", "subject_snapshot", "recipient_labels"],
+      "properties": {
+        "draft_id": {"type": ["string", "null"]},
+        "thread_id": {"type": ["string", "null"]},
+        "subject_snapshot": {"type": "string"},
+        "recipient_labels": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "artifactDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "storage_uri", "content_hash", "mime_type", "size_bytes"],
+      "properties": {
+        "artifact_id": {"type": "string"},
+        "storage_uri": {"type": "string", "pattern": "^artifact-store://"},
+        "content_hash": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "mime_type": {"type": "string"},
+        "size_bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "discussionDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["discussion_id", "discussion_mode", "question_snapshot", "working_artifact_id", "decision_record_id", "decision_state"],
+      "properties": {
+        "discussion_id": {"type": "string"},
+        "discussion_mode": {"enum": ["explore", "compare", "challenge", "decide", "retrospective"]},
+        "question_snapshot": {"type": "string"},
+        "working_artifact_id": {"type": ["string", "null"]},
+        "decision_record_id": {"type": ["string", "null"]},
+        "decision_state": {"enum": ["OPEN", "DECIDED", "ARCHIVED"]}
+      }
+    }
+  }
+}

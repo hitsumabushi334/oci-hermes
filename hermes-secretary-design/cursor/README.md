@@ -1,0 +1,130 @@
+# Cursor共通Model Provider
+
+## 採用構成
+
+```text
+Hermes chat_completions transport
+  -> Hermes user model-provider plugin "cursor"
+  -> hermes-cursor-adapter 127.0.0.1:8764
+  -> pinned cursor-api-proxy 127.0.0.1:8765
+  -> Cursor Agent CLI (Ask / chat-only)
+```
+
+全Profileは`models.yml`の通常のModel Alias選択でCursorを利用できる。Channel Routeと
+`invoke_profile`はModelを選択しない。Cursorは特殊なFallbackではなく、他Providerと
+同じProvider Registryへ登録する。分類とAliasの強制境界は
+[Cursor Model Policy Guard](model-policy.md)を参照する。
+
+## Hermes Provider Plugin
+
+`provider-plugin/cursor/`を
+`$HERMES_HOME/plugins/model-providers/cursor/`へ配置する。Hermes本体を変更しない。
+
+```text
+cursor/
+├─ __init__.py
+└─ plugin.yaml
+```
+
+Providerは`api_mode=chat_completions`、Base URLはAdapter、Credentialは
+`HERMES_CURSOR_ADAPTER_KEY`である。実Cursor API KeyはProxyだけが保持する。
+
+## Gateway startup hook
+
+`hooks/cursor-proxy-supervisor/`を`$HERMES_HOME/hooks/cursor-proxy-supervisor/`へ配置する。
+`gateway:startup`で、健全な`127.0.0.1:8765`が無ければ、SHA-512検証済みの
+`cursor-api-proxy-runtime-1.2.0.tgz`をDigest別CacheへAtomic展開し、
+`node package/dist/cli.js`を起動して`/v1/models`のReadyを確認する。
+
+Runtime Bundleには`chrome-launcher`を含む静的依存Treeが同梱されるため、
+起動時のnpm/ネットワークは不要である。`archive.sha512`の対象はRuntime Bundleであり、
+隣接する`cursor-api-proxy-1.2.0.tgz`はUpstream Provenance専用で直接起動しない。
+既存の健全なProxy Listenerは再利用するが、別のProxyを同じPortへ重複起動しない。
+詳細は[Proxy Startup Hook](hooks/cursor-proxy-supervisor/README.md)を参照する。
+
+## なぜAdapterが必要か
+
+`cursor-api-proxy`はOpenAI Tool定義をSystem Textへ変換できるが、現在の応答は通常の
+Assistant `content`と`finish_reason: stop`であり、Hermes標準Tool Loopが必要とする
+`tool_calls`を返さない。Adapterが厳格なText ProtocolをOpenAI互換Tool Callへ戻す。
+
+Adapter自身はToolを実行しない。実行、Approval、Progress、Cancel、Tool Resultの
+再投入はHermes標準Agent Loopが行う。
+
+## Request処理
+
+1. Bearer KeyとIdempotency-Keyを検証する。
+2. Request本文の`model`を正本として、署名済みCertification CatalogのPolicy Aliasと照合する。
+3. 任意のAlias/Class Headerがある場合は一致・縮小方向だけを検証し、欠落時も許可を拡張しない。
+4. Guard済みAliasをCatalog内でだけRaw Cursor model IDへ変換する。
+5. Tool名、説明、JSON Schemaを正規化し、Turn Nonceを生成する。
+6. 過去のTool Call/Resultを[Adapter Protocol](adapter-protocol.md)へ直列化する。
+7. Proxyへ送信し、応答を厳格Parserで検証する。
+8. Tool EnvelopeならOpenAI `tool_calls`へ変換し、通常文なら`content`として返す。
+9. Adapter ErrorをOpenAI互換Error Envelopeへ正規化する。
+
+## Streaming
+
+- ToolなしRequestはProxy SSEを互換確認後に透過する。
+- ToolありRequestは上流をBufferし、Protocol全体を検証してからSSE
+  `delta.tool_calls`を生成する。
+- ToolありRequestで検証前のTextをClientへ送らない。
+- SSE Keepaliveは15秒以内に送る。
+- 初期版は1 Assistant Turnにつき最大1 Tool Call。
+
+## Idempotency
+
+Idempotency-KeyとCanonical RequestのHMAC-SHA256 Fingerprintを対応付ける。同一Key・
+同一Fingerprintは10分間、最大128件のメモリCacheから再応答する。同一Key・異なる
+Fingerprintは409 `IDEMPOTENCY_CONFLICT`。Cache本文をDiskへ書かない。
+
+Tool Call IDは `call_` + Request Fingerprint先頭16 byte + ordinal から決定的に
+生成する。Retryで同じTool Callが二重実行されないよう、Hermes側でもCall IDを
+重複排除する。
+
+## Capability
+
+| Capability | Status |
+|---|---|
+| Text | certified |
+| Multi-turn | certified |
+| OpenAI Tool Calls | Adapter経由でcertified |
+| SSE | Text透過、Toolは検証後再生成 |
+| Vision | unsupported |
+| Parallel Tool Calls | unsupported in v1 |
+| Exact token billing | unsupported、推定値のみ |
+
+画像はHermes `vision_analyze`または認定Vision ProviderでText化し、その結果を
+Cursorへ渡す。Adapterは画像入力を黙ってText Markerへ変換しない。
+
+## Failures
+
+| Adapter code | HTTP | Retry |
+|---|---:|---|
+| `INVALID_REQUEST` | 400 | no |
+| `AUTH_FAILED` | 401 | no |
+| `CLASSIFICATION_DENIED` | 403 | no |
+| `MODEL_NOT_FOUND` | 404 | after catalog refresh |
+| `IDEMPOTENCY_CONFLICT` | 409 | new key only |
+| `RATE_LIMITED` | 429 | `Retry-After` |
+| `TOOL_PROTOCOL_VIOLATION` | 422 | no automatic tool execution |
+| `UPSTREAM_UNAVAILABLE` | 502 | yes |
+| `UPSTREAM_TIMEOUT` | 504 | yes |
+
+対話Runは別Providerへ黙って切り替えない。定期Jobだけが設定済みFallback Chainを
+使用でき、Provider変更をAuditとUser向けWarningへ残す。
+
+## Version gate
+
+- Hermes commit
+- Provider Plugin version
+- Adapter version
+- `cursor-api-proxy` commit/package version
+- Cursor CLI build
+- Protocol version
+
+上記を一組のCertification Recordとして保存する。いずれかを更新した場合、
+通常会話、SSE、Tool Choice、Tool Result往復、Sanitize、Classification、ARM64を
+Stagingで再検証する。固定Hermes commitについて、RequestのPolicy AliasがAdapterまで
+byte一致することと、動的Policy Headerの対応有無も契約試験する。Headerが未対応でも
+Alias正本の経路を使用し、Core Forkへ切り替えない。

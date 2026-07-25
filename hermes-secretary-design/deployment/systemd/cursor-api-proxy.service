@@ -1,0 +1,35 @@
+[Unit]
+Description=Pinned cursor-api-proxy for Hermes (alternate-only; do not enable with cursor-proxy-supervisor)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cursor-proxy
+Group=cursor-proxy
+Environment=HOME=/var/lib/cursor-proxy
+EnvironmentFile=/etc/hermes-secretary/cursor-proxy.env
+WorkingDirectory=/var/lib/cursor-proxy/workspace
+ExecStart=/usr/bin/node /opt/cursor-api-proxy/dist/server.js
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StateDirectory=cursor-proxy
+LogsDirectory=cursor-proxy
+ReadWritePaths=/var/lib/cursor-proxy /var/log/cursor-proxy
+MemoryMax=4G
+TasksMax=512
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

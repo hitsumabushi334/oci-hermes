@@ -1,0 +1,11 @@
+foreground = yes
+client = no
+verifyChain = yes
+requireCert = yes
+CAfile = /etc/hermes-secrets/tunnel-ca.pem
+cert = /etc/hermes-secrets/x86-tunnel-server.pem
+key = /etc/hermes-secrets/x86-tunnel-server.key
+
+[cursor-proxy]
+accept = <x86-private-ip>:8766
+connect = 127.0.0.1:8765

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/profile-result.schema.json",
+  "title": "Profile Result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary_ja", "facts", "actions", "artifacts", "evidence_refs", "warnings", "error"],
+  "properties": {
+    "status": {"enum": ["ok", "needs_clarification", "needs_approval", "denied", "partial", "error"]},
+    "summary_ja": {"type": "string", "minLength": 1},
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["statement"],
+        "properties": {
+          "statement": {"type": "string", "minLength": 1},
+          "evidence_ref": {"type": ["string", "null"], "pattern": "^ref_[A-Za-z0-9_-]+$"}
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "result"],
+        "properties": {
+          "type": {"type": "string", "minLength": 1},
+          "result": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "media_type"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "media_type": {"type": "string", "pattern": "^[a-z0-9.+-]+/[a-zA-Z0-9.+-]+$"}
+        }
+      }
+    },
+    "evidence_refs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^ref_[A-Za-z0-9_-]+$"}
+    },
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "error": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message_ja", "retryable"],
+          "properties": {
+            "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]+$"},
+            "message_ja": {"type": "string", "minLength": 1},
+            "retryable": {"type": "boolean"}
+          }
+        }
+      ]
+    }
+  }
+}

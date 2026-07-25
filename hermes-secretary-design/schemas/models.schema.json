@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/models.schema.json",
+  "title": "Hermes Secretary Model Policies",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "providers", "model_aliases", "profile_model_policies", "moa_policies"],
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^2\\.3\\.[0-9]+$"},
+    "providers": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+      "additionalProperties": {"type": "object"}
+    },
+    "model_aliases": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$"},
+      "additionalProperties": {"$ref": "#/$defs/modelAlias"}
+    },
+    "profile_model_policies": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"$ref": "#/$defs/profilePolicy"}
+    },
+    "moa_policies": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/moaPolicy"}
+    }
+  },
+  "$defs": {
+    "classification": {"enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]},
+    "aliasName": {"type": "string", "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$"},
+    "modelAlias": {
+      "type": "object",
+      "required": ["provider_id", "upstream_model", "allowed_classifications", "capabilities", "certified"],
+      "properties": {
+        "provider_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+        "upstream_model": {"type": "string", "minLength": 1},
+        "allowed_classifications": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/classification"}
+        },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"enum": ["text", "tools", "vision"]}
+        },
+        "certified": {"type": "boolean"},
+        "certification_scope": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "profilePolicy": {
+      "type": "object",
+      "required": ["default_alias", "selectable_aliases"],
+      "properties": {
+        "default_alias": {"$ref": "#/$defs/aliasName"},
+        "selectable_aliases": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/aliasName"}
+        },
+        "interactive_fallback": {"enum": ["explicit_user_confirmation", "disabled"]},
+        "scheduled_fallback_chain": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/aliasName"}
+        },
+        "fallback_audit_required": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "moaPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile_id", "standard_moa", "min_reference_models", "max_reference_models", "reference_model_aliases", "aggregator_alias", "max_turn_seconds", "allowed_classifications", "restricted_external_models"],
+      "properties": {
+        "profile_id": {"type": "string"},
+        "standard_moa": {"const": true},
+        "min_reference_models": {"type": "integer", "minimum": 2, "maximum": 4},
+        "max_reference_models": {"type": "integer", "minimum": 2, "maximum": 4},
+        "reference_model_aliases": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/aliasName"}
+        },
+        "aggregator_alias": {"$ref": "#/$defs/aliasName"},
+        "max_turn_seconds": {"type": "integer", "minimum": 1, "maximum": 900},
+        "allowed_classifications": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/classification"}
+        },
+        "restricted_external_models": {"const": true}
+      }
+    }
+  }
+}

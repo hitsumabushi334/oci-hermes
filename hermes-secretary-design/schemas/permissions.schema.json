@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/permissions.schema.json",
+  "title": "Hermes Secretary Permission Policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "invocation", "data_policy", "profile_permissions", "tool_install_policy"],
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^2\\.3\\.[0-9]+$"},
+    "invocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_depth", "global_max_concurrency", "require_child_session", "caller_source", "allow_arbitrary_url", "snapshot_consistency"],
+      "properties": {
+        "max_depth": {"type": "integer", "minimum": 1, "maximum": 4},
+        "global_max_concurrency": {"type": "integer", "minimum": 1, "maximum": 16},
+        "require_child_session": {"const": true},
+        "caller_source": {"const": "tool_context"},
+        "allow_arbitrary_url": {"const": false},
+        "snapshot_consistency": {"const": "run_start"}
+      }
+    },
+    "data_policy": {
+      "type": "object",
+      "required": ["default_unstructured_input", "cursor", "external_moa"],
+      "properties": {
+        "default_unstructured_input": {"enum": ["CONFIDENTIAL", "RESTRICTED"]},
+        "cursor": {"$ref": "#/$defs/classificationPolicy"},
+        "external_moa": {"$ref": "#/$defs/classificationPolicy"}
+      },
+      "additionalProperties": false
+    },
+    "profile_permissions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {"$ref": "#/$defs/permission"}
+      }
+    },
+    "tool_install_policy": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "enum": ["auto", "explicit_user_scope", "conditional", "approval_required", "deny"]
+      }
+    }
+  },
+  "$defs": {
+    "classificationPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"],
+      "properties": {
+        "PUBLIC": {"enum": ["allow", "certified_alias_only", "deny"]},
+        "INTERNAL": {"enum": ["allow", "certified_alias_only", "deny"]},
+        "CONFIDENTIAL": {"enum": ["allow", "certified_alias_only", "deny"]},
+        "RESTRICTED": {"const": "deny"}
+      }
+    },
+    "permission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "effect": {"enum": ["allow", "deny"]},
+        "approval_required": {
+          "oneOf": [
+            {"type": "boolean"},
+            {"enum": ["policy_dependent"]}
+          ]
+        },
+        "preview_required": {"type": "boolean"},
+        "policy_guard": {"type": "string"},
+        "workspace_guard": {"type": "string"},
+        "destination_source": {"type": "string"},
+        "executor": {"type": "string"}
+      },
+      "anyOf": [
+        {"required": ["effect"]},
+        {"required": ["approval_required"]}
+      ]
+    }
+  }
+}

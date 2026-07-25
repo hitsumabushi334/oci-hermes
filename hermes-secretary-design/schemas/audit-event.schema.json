@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/audit-event.schema.json",
+  "title": "Control Plane Audit Event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "event_version", "occurred_at", "request_id", "actor", "action", "target", "decision", "config_version", "config_hash", "metadata"],
+  "properties": {
+    "event_id": {"type": "string", "pattern": "^aud_[A-Za-z0-9_-]+$"},
+    "event_version": {"const": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "request_id": {"type": "string", "minLength": 1},
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": {"enum": ["user", "profile", "system"]},
+        "id": {"type": "string", "minLength": 1}
+      }
+    },
+    "action": {
+      "enum": ["PROFILE_CREATE", "PROFILE_UPDATE", "PROFILE_ENABLE", "PROFILE_DISABLE", "PROFILE_DELETE", "CHANNEL_CHANGE", "BINDING_CHANGE", "CONFIG_PREVIEW", "CONFIG_APPLY", "CONFIG_ROLLBACK", "GATEWAY_RESTART", "CRON_CHANGE", "SKILL_CHANGE", "PLUGIN_REQUEST", "MCP_REQUEST", "TOOLSET_CHANGE", "PROFILE_INVOKE", "REFERENCE_CHANGE", "MOA_ACTIVATION", "MOA_RESULT", "POLICY_DENY", "ROUTE_GUARD"]
+    },
+    "target": {"type": "string", "minLength": 1},
+    "decision": {"enum": ["ALLOW", "DENY", "REQUIRE_APPROVAL", "SUCCESS", "FAILURE", "CANCELLED"]},
+    "config_version": {"type": ["integer", "null"], "minimum": 0},
+    "config_hash": {"type": ["string", "null"], "pattern": "^sha256:[a-f0-9]{64}$"},
+    "rollback_id": {"type": ["string", "null"]},
+    "metadata": {
+      "type": "object",
+      "description": "Allowlisted scalar metadata only; no prompt, mail body, secret, cookie, or chain-of-thought.",
+      "additionalProperties": {
+        "type": ["string", "number", "integer", "boolean", "null"]
+      }
+    }
+  }
+}
