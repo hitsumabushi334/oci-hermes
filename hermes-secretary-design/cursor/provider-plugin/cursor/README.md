@@ -32,7 +32,9 @@ Hermes discovers the plugin on the next provider load. No Hermes core edits are 
 The real Cursor API key stays on `cursor-api-proxy` only. Hermes never receives it.
 
 Set the adapter key in the environment or via your secret manager before selecting a Cursor
-alias in `models.yml`.
+alias in `models.yml`. To use the CLI without `hermes gateway`, set
+`HERMES_CURSOR_CLI_AUTOSTART=true`; the plugin starts the installed supervisor before it
+requests the live Cursor model catalog.
 
 ## Certified policy aliases
 

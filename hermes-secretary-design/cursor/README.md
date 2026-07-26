@@ -145,8 +145,10 @@ Alias正本の経路を使用し、Core Forkへ切り替えない。
 
 `GET /v1/models` keeps the two certified `auto` aliases and adds a readable alias for every
 other model advertised by the Cursor proxy. The alias format is
-`cursor-model-<slug>@1` (for example `cursor-model-anthropic-claude-4-1-opus@1`). The
-model ID never crosses the Hermes policy boundary. For example, select the alias returned by
+`cursor-model-<slug>@1` (for example `cursor-model-cursor-grok-4-5-low@1`). When the proxy
+returns separate display `name` and wire `id` fields, the alias is built from the display value
+and resolves to the wire value, matching OMP's `displayModelId`/`requestModelId` contract. The
+wire model ID never crosses the Hermes policy boundary. Select the alias returned by
 `hermes --provider cursor --model <alias> ...`. The Adapter refreshes the proxy catalog before
 resolving an alias and rejects aliases missing from that catalog. Dynamic aliases are
 `CONFIDENTIAL`-floor only; `PUBLIC` and `RESTRICTED` requests are denied.
@@ -155,10 +157,11 @@ resolving an alias and rejects aliases missing from that catalog. Dynamic aliase
 
 The pinned CLI runtime has no `--no-tools` switch. The supervisor therefore forces the ACP
 route, whose initialize capabilities disable filesystem and terminal access. It also patches the
-chat-only workspace config with deny rules for `Read(**)`, `Write(**)`, and `Shell(*)` before
-launching the runtime. If the pinned runtime changes its config shape, startup fails closed
+chat-only workspace config with deny rules for `Read(**)`, `Glob(**)`, `Grep(**)`, `Write(**)`, and `Shell(*)` before
+launching the runtime. ACP model resolution keeps Cursor wire `modelId` separate from the
+display name, matching the OMP provider contract. If the pinned runtime changes its config shape, startup fails closed
 instead of starting an unguarded Cursor Agent. Hermes remains the only Tool executor; the
 Adapter only validates the nonce/schema/allowlist envelope and converts it to OpenAI
 `tool_calls`.
 
-Startup coupling: configure HERMES_CURSOR_ADAPTER_KEY_FILE and the Gateway hook starts or reuses the Adapter after the proxy is healthy. Set HERMES_CURSOR_ADAPTER_AUTOSTART=false to opt out.
+Startup coupling: configure HERMES_CURSOR_ADAPTER_KEY_FILE and the Gateway hook starts or reuses the Adapter after the proxy is healthy. Set HERMES_CURSOR_ADAPTER_AUTOSTART=false to opt out. For CLI-only use, set HERMES_CURSOR_CLI_AUTOSTART=true; the provider starts the detached runtime supervisor during model discovery.

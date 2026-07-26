@@ -80,6 +80,18 @@ def _build_minimal_proxy_archive() -> bytes:
         {
             "package/dist/cli.js": b"ok",
             "package/dist/lib/workspace.js": b"const minimalConfig = { permissions: { allow: [], deny: [] }, };",
+            "package/dist/lib/acp-client.js": (
+                b"export function resolveAcpModelConfigValue(displayName, availableModels) {\n"
+                b"    if (!availableModels?.length)\n"
+                b"        return displayName;\n"
+                b"    const hit = availableModels.find((m) => m.name === displayName);\n"
+                b"    if (!hit) {\n"
+                b"        debugAcp(\"ACP model: no catalog match for display name %j; falling back to default[]\", displayName);\n"
+                b"        return \"default[]\";\n"
+                b"    }\n"
+                b"    return hit.modelId;\n"
+                b"}\n"
+            ),
             "package/node_modules/chrome-launcher/package.json": b"{}",
         }
     )
@@ -200,6 +212,7 @@ def test_runtime_archive_contains_cli_and_chrome_launcher() -> None:
     assert "package/dist/cli.js" in names
     assert "package/node_modules/chrome-launcher/package.json" in names
     assert "package/dist/lib/workspace.js" in names
+    assert "package/dist/lib/acp-client.js" in names
     assert DIGEST_FILE.read_text(encoding="utf-8").split()[1] == ARCHIVE_NAME
 
 
@@ -283,6 +296,8 @@ def test_native_tool_policy_patches_runtime_workspace_config(
     text = patched.read_text(encoding="utf-8")
     assert runtime_module.NATIVE_TOOL_POLICY_MARKER in text
     assert '"Read(**)"' in text
+    assert '"Glob(**)"' in text
+    assert '"Grep(**)"' in text
     assert '"Write(**)"' in text
     assert '"Shell(*)"' in text
     assert runtime_module.enforce_native_tool_deny_policy(tmp_path) == patched
@@ -440,6 +455,35 @@ def test_bridge_timeout_allowlist_forwards_valid_value(
     source = _source_env_with_key(tmp_path, CURSOR_BRIDGE_TIMEOUT_MS="900000")
     env = runtime_module.build_proxy_env(source)
     assert env["CURSOR_BRIDGE_TIMEOUT_MS"] == "900000"
+
+
+def test_acp_model_policy_preserves_requested_wire_model_id(
+    runtime_module: ModuleType, tmp_path: Path
+) -> None:
+    """The ACP resolver must match Cursor wire IDs, not only display names."""
+    module_path = tmp_path / "package" / "dist" / "lib" / "acp-client.js"
+    module_path.parent.mkdir(parents=True)
+    module_path.write_text(
+        "export function resolveAcpModelConfigValue(displayName, availableModels) {\n"
+        "    if (!availableModels?.length)\n"
+        "        return displayName;\n"
+        "    const hit = availableModels.find((m) => m.name === displayName);\n"
+        "    if (!hit) {\n"
+        "        debugAcp(\"ACP model: no catalog match for display name %j; falling back to default[]\", displayName);\n"
+        "        return \"default[]\";\n"
+        "    }\n"
+        "    return hit.modelId;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    patched = runtime_module.enforce_acp_model_id_policy(tmp_path)
+    source = patched.read_text(encoding="utf-8")
+
+    assert runtime_module.ACP_MODEL_POLICY_MARKER in source
+    assert "m.modelId === requested" in source
+    assert "m.displayModelId === requested" in source
+    assert "return displayName;" in source
 
 
 @pytest.mark.parametrize(

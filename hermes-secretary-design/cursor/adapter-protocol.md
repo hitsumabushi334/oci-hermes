@@ -134,3 +134,5 @@ This boundary is enforced in `adapter.py` itself and does not depend on the Herm
 | Toolあり (`stream=true`) | 上流をBufferし、Protocol検証後にSSE `delta.tool_calls`を一括生成。 |
 
 JSON Schema検証はDraft 2020-12（`jsonschema`）を使用する。Prototype Key、Schema/Argumentsサイズ上限、Remote `$ref`禁止を維持する。
+
+Tool-enabled Cursor text may surround the single nonce-bound envelope with prose; the Adapter extracts only that envelope and ignores surrounding prose.

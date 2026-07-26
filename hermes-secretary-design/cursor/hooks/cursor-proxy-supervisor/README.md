@@ -87,7 +87,17 @@ is tracked together with the proxy for shutdown. A failed adapter bootstrap mark
 unavailable without blocking the Gateway.
 
 The child proxy is forced through ACP (`CURSOR_BRIDGE_USE_ACP=true`) and the extracted pinned
-runtime receives a fail-closed native-tool deny policy. This is the CLI equivalent of OMP's
-provider-side tool boundary: Cursor never becomes the Hermes Tool executor.
+runtime receives a fail-closed native-tool deny policy. The supervisor also patches ACP model
+resolution so Cursor's wire `modelId` is matched independently from its display name, following
+OMP's model contract. This is the CLI equivalent of OMP's provider-side tool boundary: Cursor
+never becomes the Hermes Tool executor.
 
 Startup coupling: the hook starts or reuses the Adapter when HERMES_CURSOR_ADAPTER_KEY_FILE is configured. Set HERMES_CURSOR_ADAPTER_AUTOSTART=false to opt out.
+
+## CLI without Gateway
+
+Set `HERMES_CURSOR_CLI_AUTOSTART=true` and install the provider plugin.
+Keep this separate from `HERMES_CURSOR_ADAPTER_AUTOSTART`; the latter controls only the Gateway hook. During provider discovery, the plugin starts
+`runtime_supervisor.py` as a detached foreground child, waits for Adapter `/health`, and then
+continues model discovery. `HERMES_CURSOR_RUNTIME_SUPERVISOR_SCRIPT` may override the script
+path; by default it is resolved under `$HERMES_HOME/hooks/cursor-proxy-supervisor/`.

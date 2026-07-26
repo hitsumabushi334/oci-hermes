@@ -32,6 +32,7 @@ REQUIRED_RUNTIME_ENTRIES = (
     CLI_RELATIVE_PATH,
     Path("package/node_modules/chrome-launcher/package.json"),
     Path("package/dist/lib/workspace.js"),
+    Path("package/dist/lib/acp-client.js"),
 )
 
 DEFAULT_HOST = "127.0.0.1"
@@ -309,8 +310,70 @@ def extract_archive_atomically(
 
 
 WORKSPACE_MODULE_RELATIVE = Path("package/dist/lib/workspace.js")
-NATIVE_TOOL_POLICY_MARKER = "HERMES_NATIVE_TOOL_DENY_V1"
-NATIVE_TOOL_DENY_RULES = ("Read(**)", "Write(**)", "Shell(*)")
+ACP_MODULE_RELATIVE = Path("package/dist/lib/acp-client.js")
+NATIVE_TOOL_POLICY_MARKER = "HERMES_NATIVE_TOOL_DENY_V2"
+LEGACY_NATIVE_TOOL_POLICY_MARKER = "HERMES_NATIVE_TOOL_DENY_V1"
+ACP_MODEL_POLICY_MARKER = "HERMES_ACP_MODEL_ID_MAP_V1"
+NATIVE_TOOL_DENY_RULES = ("Read(**)", "Glob(**)", "Grep(**)", "Write(**)", "Shell(*)")
+
+
+def enforce_acp_model_id_policy(extract_dir: Path) -> Path:
+    """Patch ACP model resolution to preserve Cursor's wire model ID.
+
+    OMP keeps the display name and Cursor request model ID as separate fields.
+    The pinned text proxy receives the latter, while ACP exposes both a display
+    name and a modelId. Matching only ``name`` silently selected ``default[]``
+    and caused the wrong Cursor model to run.
+    """
+    acp_module = extract_dir / ACP_MODULE_RELATIVE
+    try:
+        source = acp_module.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise UnsafeArchiveError("runtime is missing ACP model policy module") from exc
+    if len(source.encode("utf-8")) > 4 * 1024 * 1024:
+        raise UnsafeArchiveError("runtime ACP model policy module is too large")
+    if ACP_MODEL_POLICY_MARKER in source:
+        return acp_module
+    old = """export function resolveAcpModelConfigValue(displayName, availableModels) {
+    if (!availableModels?.length)
+        return displayName;
+    const hit = availableModels.find((m) => m.name === displayName);
+    if (!hit) {
+        debugAcp("ACP model: no catalog match for display name %j; falling back to default[]", displayName);
+        return "default[]";
+    }
+    return hit.modelId;
+}
+"""
+    replacement = """/* HERMES_ACP_MODEL_ID_MAP_V1 */
+export function resolveAcpModelConfigValue(displayName, availableModels) {
+    if (!availableModels?.length)
+        return displayName;
+    const requested = String(displayName ?? "").trim();
+    const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const comparable = (value) => {
+        const normalized = normalize(value);
+        return normalized.startsWith("cursor") ? [normalized, normalized.slice(6)] : [normalized];
+    };
+    const candidatesFor = (model) => [model.modelId, model.displayModelId, model.name, model.id];
+    const exact = availableModels.find((m) =>
+        m.name === requested || m.modelId === requested || m.displayModelId === requested || m.id === requested);
+    const requestKeys = new Set(comparable(requested));
+    const normalized = exact ?? availableModels.find((model) => candidatesFor(model).some((candidate) => comparable(candidate).some((key) => requestKeys.has(key))));
+    if (!normalized) {
+        debugAcp("ACP model: no catalog match for requested model %j; preserving requested ID", requested);
+        return requested || displayName;
+    }
+    return normalized.modelId ?? normalized.displayModelId ?? normalized.name ?? requested;
+}
+"""
+    if old not in source:
+        raise UnsafeArchiveError("runtime ACP model resolver shape is unsupported")
+    updated = source.replace(old, replacement, 1)
+    staging = acp_module.with_suffix(acp_module.suffix + ".hermes-tmp")
+    staging.write_text(updated, encoding="utf-8")
+    staging.replace(acp_module)
+    return acp_module
 
 
 def enforce_native_tool_deny_policy(extract_dir: Path) -> Path:
@@ -329,12 +392,20 @@ def enforce_native_tool_deny_policy(extract_dir: Path) -> Path:
         raise UnsafeArchiveError("runtime workspace policy module is too large")
     if NATIVE_TOOL_POLICY_MARKER in source:
         return workspace_module
-    old = "permissions: { allow: [], deny: [] },"
     denied = json.dumps({"allow": [], "deny": list(NATIVE_TOOL_DENY_RULES)}, separators=(",", ":"))
     replacement = f"/* {NATIVE_TOOL_POLICY_MARKER} */ permissions: {denied},"
-    if old not in source:
-        raise UnsafeArchiveError("runtime workspace policy shape is unsupported")
-    updated = source.replace(old, replacement, 1)
+    legacy = (
+        f"/* {LEGACY_NATIVE_TOOL_POLICY_MARKER} */ permissions: "
+        + json.dumps({"allow": [], "deny": ["Read(**)", "Write(**)", "Shell(*)"]}, separators=(",", ":"))
+        + ","
+    )
+    if legacy in source:
+        updated = source.replace(legacy, replacement, 1)
+    else:
+        old = "permissions: { allow: [], deny: [] },"
+        if old not in source:
+            raise UnsafeArchiveError("runtime workspace policy shape is unsupported")
+        updated = source.replace(old, replacement, 1)
     staging = workspace_module.with_suffix(workspace_module.suffix + ".hermes-tmp")
     staging.write_text(updated, encoding="utf-8")
     staging.replace(workspace_module)
@@ -630,6 +701,7 @@ def ensure_proxy_running(
         cache_root=cache_root,
     )
     enforce_native_tool_deny_policy(extract_dir)
+    enforce_acp_model_id_policy(extract_dir)
     child = launch_proxy_process(
         extract_dir=extract_dir,
         env=build_proxy_env(source_env),

@@ -135,6 +135,25 @@ def _build_cursor_model_alias_map(model_ids: Iterable[str]) -> dict[str, str]:
     return aliases
 
 
+def _build_cursor_model_alias_map_from_entries(entries: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Map proxy display IDs/names to the corresponding wire model IDs."""
+    aliases: dict[str, str] = {}
+    normalized_entries = []
+    for display_model, wire_model in entries:
+        display = _validate_cursor_model_id(display_model)
+        wire = _validate_cursor_model_id(wire_model)
+        normalized_entries.append((display, wire))
+    for display_model, wire_model in sorted(set(normalized_entries)):
+        base = encode_cursor_model_alias(display_model)
+        alias = base
+        suffix = 2
+        while alias in aliases:
+            alias = f"{base[:-2]}-{suffix}@1"
+            suffix += 1
+        aliases[alias] = wire_model
+    return aliases
+
+
 def decode_cursor_model_alias(alias: str, alias_map: Mapping[str, str] | None = None) -> str:
     """Resolve a readable alias, while accepting the legacy hex format."""
     if not isinstance(alias, str) or not _is_dynamic_cursor_model_alias(alias):
@@ -385,16 +404,23 @@ def parse_upstream_text(
     allowed = set(allowed_tools)
     start_tokens = re.findall(r"<<<HERMES_TOOL_CALL:([^>]+)>>>", text)
     end_tokens = re.findall(r"<<<END_HERMES_TOOL_CALL:([^>]+)>>>", text)
-    start = f"<<<HERMES_TOOL_CALL:{re.escape(turn_nonce)}>>>"
-    end = f"<<<END_HERMES_TOOL_CALL:{re.escape(turn_nonce)}>>>"
-    envelope = re.fullmatch(rf"{start}\s*(?P<body>.*?)\s*{end}", text, flags=re.DOTALL)
-    if envelope is None:
-        if start_tokens or end_tokens:
-            if start_tokens.count(turn_nonce) != 1 or end_tokens.count(turn_nonce) != 1:
-                return _tool_error("nonce_mismatch", "tool envelope nonce mismatch")
-            if len(start_tokens) != 1 or len(end_tokens) != 1:
-                return _tool_error("multiple_envelopes", "multiple tool envelopes are not allowed")
-            return _tool_error("content_outside_envelope", "text exists outside the tool envelope")
+    start_token = f"<<<HERMES_TOOL_CALL:{turn_nonce}>>>"
+    end_token = f"<<<END_HERMES_TOOL_CALL:{turn_nonce}>>>"
+    start_index = text.find(start_token)
+    end_index = text.find(end_token)
+
+    if start_tokens or end_tokens:
+        if start_tokens.count(turn_nonce) != 1 or end_tokens.count(turn_nonce) != 1:
+            return _tool_error("nonce_mismatch", "tool envelope nonce mismatch")
+        if len(start_tokens) != 1 or len(end_tokens) != 1:
+            return _tool_error("multiple_envelopes", "multiple tool envelopes are not allowed")
+        if start_index < 0 or end_index < 0 or start_index >= end_index:
+            return _tool_error("content_outside_envelope", "malformed tool envelope")
+        outside = text[:start_index] + text[end_index + len(end_token):]
+        if "<<<HERMES_TOOL_CALL" in outside or "<<<END_HERMES_TOOL_CALL" in outside:
+            return _tool_error("content_outside_envelope", "malformed tool envelope")
+        body_text = text[start_index + len(start_token):end_index].strip()
+    else:
         if "<<<HERMES_TOOL_CALL" in text or "<<<END_HERMES_TOOL_CALL" in text:
             return _tool_error("content_outside_envelope", "malformed tool envelope")
         if tool_choice == "required":
@@ -404,7 +430,7 @@ def parse_upstream_text(
         return ProtocolResult(kind="text", content=output)
 
     try:
-        body = strict_json_loads(envelope.group("body"))
+        body = strict_json_loads(body_text)
     except (ValueError, json.JSONDecodeError) as exc:
         return _tool_error("invalid_json", str(exc))
     if not isinstance(body, dict) or set(body) != {"name", "arguments"}:
@@ -669,6 +695,7 @@ class CursorAdapter:
         if not isinstance(data, list) or not data:
             raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "Cursor model catalog is unavailable", retryable=True)
         model_ids: set[str] = set()
+        alias_entries: list[tuple[str, str]] = []
         for entry in data:
             if not isinstance(entry, dict):
                 continue
@@ -676,13 +703,33 @@ class CursorAdapter:
             if not isinstance(raw_model, str):
                 continue
             try:
-                model_ids.add(_validate_cursor_model_id(raw_model))
+                wire_model = _validate_cursor_model_id(raw_model)
             except ValueError:
                 continue
+            model_ids.add(wire_model)
+            # OMP keeps the user-facing model ID/name separate from the
+            # requestModelId sent on the wire.  The pinned proxy exposes the
+            # same distinction as ``name`` and ``id``.
+            display_model = (
+                entry.get("displayModelId")
+                or entry.get("display_model_id")
+                or entry.get("name")
+                or entry.get("displayName")
+                or wire_model
+            )
+            if not isinstance(display_model, str):
+                display_model = wire_model
+            try:
+                display_model = _validate_cursor_model_id(display_model)
+            except ValueError:
+                display_model = wire_model
+            alias_entries.append((display_model, wire_model))
         if not model_ids:
             raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "Cursor model catalog is invalid", retryable=True)
         catalog = frozenset(model_ids)
-        alias_catalog = _build_cursor_model_alias_map(raw for raw in catalog if raw != "auto")
+        alias_catalog = _build_cursor_model_alias_map_from_entries(
+            (display, wire) for display, wire in alias_entries if wire != "auto"
+        )
         with self._model_catalog_lock:
             self._model_catalog = catalog
             self._model_alias_catalog = alias_catalog

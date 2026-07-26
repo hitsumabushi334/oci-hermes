@@ -161,6 +161,32 @@ def test_protocol_fixtures_are_accepted_or_rejected_as_specified(adapter_module:
             assert result.reason == expected["reason"], fixture["id"]
 
 
+def test_tool_envelope_is_recognized_when_cursor_adds_prose(adapter_module: ModuleType) -> None:
+    """Cursor's text bridge may surround the structured Hermes envelope with prose."""
+    result = adapter_module.parse_upstream_text(
+        "I will inspect the files first.\n"
+        "<<<HERMES_TOOL_CALL:n_prose>>>\n"
+        '{"name":"read_file","arguments":{"path":"README.md"}}\n'
+        "<<<END_HERMES_TOOL_CALL:n_prose>>>\n"
+        "Done.",
+        turn_nonce="n_prose",
+        allowed_tools=["read_file"],
+        tool_schemas={
+            "read_file": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {"path": {"type": "string"}},
+                "additionalProperties": False,
+            }
+        },
+        tool_choice="auto",
+    )
+
+    assert result.kind == "tool_call"
+    assert result.name == "read_file"
+    assert result.arguments == {"path": "README.md"}
+
+
 def test_chat_completion_converts_valid_tool_envelope_to_openai_tool_call(
     adapter_module: ModuleType,
 ) -> None:
@@ -778,6 +804,44 @@ def test_dynamic_cursor_model_is_listed_and_sent_upstream(
     assert response.status == 200
     assert [call.get("method", "POST") for call in upstream.calls] == ["GET", "POST"]
     assert upstream.calls[-1]["model"] == raw_model
+
+
+def test_dynamic_cursor_model_alias_uses_display_name_but_sends_wire_id(
+    adapter_module: ModuleType,
+) -> None:
+    def upstream_response(request: dict) -> dict:
+        if request.get("method") == "GET":
+            return {
+                "object": "list",
+                "data": [
+                    {"id": "auto", "object": "model"},
+                    {
+                        "id": "cursor-grok-4.5-high-fast",
+                        "name": "cursor-grok-4.5-low",
+                        "object": "model",
+                    },
+                ],
+            }
+        return {
+            "object": "chat.completion",
+            "model": "cursor-grok-4.5-high-fast",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}],
+        }
+
+    upstream = FakeUpstream(upstream_response)
+    adapter = _adapter(adapter_module, upstream)
+    alias = "cursor-model-cursor-grok-4-5-low@1"
+
+    models = adapter.list_models(_headers(idem="display-wire-models"))
+    assert alias in [item["id"] for item in models.body["data"]]
+
+    response = adapter.process_chat(
+        {"model": alias, "messages": [{"role": "user", "content": "hi"}]},
+        _headers(idem="display-wire-request", classification="CONFIDENTIAL"),
+    )
+
+    assert response.status == 200
+    assert upstream.calls[-1]["model"] == "cursor-grok-4.5-high-fast"
 
 
 def test_dynamic_cursor_alias_rejects_catalog_miss_without_post(

@@ -168,3 +168,26 @@ def test_get_provider_profile_resolves_cursor_aliases(monkeypatch) -> None:
 
     assert get_provider_profile("cursor-proxy").name == "cursor"
     assert get_provider_profile("cursor-adapter").name == "cursor"
+
+
+def test_cli_autostart_starts_supervisor_before_model_discovery(monkeypatch, tmp_path) -> None:
+    module, _ = _load_plugin_module(monkeypatch)
+    script = tmp_path / "runtime_supervisor.py"
+    script.write_text("# supervisor\n", encoding="utf-8")
+    states = iter([False, True])
+    calls = []
+
+    monkeypatch.setattr(module, "_adapter_is_healthy", lambda env: next(states))
+    monkeypatch.setattr(module.subprocess, "Popen", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(module.time, "sleep", lambda _seconds: None)
+
+    assert module._start_cursor_runtime_for_cli(
+        {
+            "HERMES_CURSOR_CLI_AUTOSTART": "true",
+            "HERMES_CURSOR_RUNTIME_SUPERVISOR_SCRIPT": str(script),
+        }
+    ) is True
+    assert len(calls) == 1
+    assert calls[0]["shell"] is False
+    assert calls[0]["args"][1] == str(script)
+    assert calls[0]["env"]["HERMES_CURSOR_RUNTIME_SUPERVISOR_STARTED"] == "1"

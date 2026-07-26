@@ -126,9 +126,9 @@
     "allowed_tools": ["calendar_search"],
     "upstream_output": "実行します。\n<<<HERMES_TOOL_CALL:n_test_009>>>\n{\"name\":\"calendar_search\",\"arguments\":{\"date\":\"2026-07-26\"}}\n<<<END_HERMES_TOOL_CALL:n_test_009>>>",
     "expected": {
-      "kind": "error",
-      "code": "TOOL_PROTOCOL_VIOLATION",
-      "reason": "content_outside_envelope"
+      "kind": "tool_call",
+      "name": "calendar_search",
+      "arguments": {"date": "2026-07-26"}
     }
   },
   {
