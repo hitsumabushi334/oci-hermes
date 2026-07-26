@@ -440,6 +440,12 @@ export class CursorRunSession {
     const updateCase = update.message.case;
     if (
       this.run?.state === "AWAITING_HERMES"
+      && updateCase === "turnEnded"
+    ) {
+      return;
+    }
+    if (
+      this.run?.state === "AWAITING_HERMES"
       && ["textDelta", "thinkingDelta", "turnEnded"].includes(updateCase)
     ) {
       throw errorWithCode("CURSOR_DETACHED_MODEL_OUTPUT");
@@ -1010,7 +1016,14 @@ export class CursorBridgeServer {
     ) {
       throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
     }
-    this.pending.delete(openAIToolCallId);
+    if (pending.inFlight) {
+      throw new CursorBridgeError(
+        "CURSOR_PENDING_RESULT_IN_PROGRESS",
+        503,
+      );
+    }
+    pending.inFlight = true;
+    pending.expiresAt = Number.POSITIVE_INFINITY;
     this.diagnostics?.emit("tool_result_received", {
       correlation_id: pending.correlationId,
       model_alias: pending.modelAlias,
@@ -1026,6 +1039,7 @@ export class CursorBridgeServer {
         modelAlias: pending.modelAlias,
         historyFingerprint: pending.ledgerHistoryFingerprint,
       });
+      this.pending.delete(openAIToolCallId);
       if (phase.status === "tool_pending") {
         this.diagnostics?.emit("tool_requested", {
           correlation_id: pending.correlationId,
@@ -1044,6 +1058,8 @@ export class CursorBridgeServer {
         this.activeSessions.delete(pending.session);
       }
     } catch (error) {
+      pending.inFlight = false;
+      pending.expiresAt = Date.now() + this.pendingTtlMs;
       this.activeSessions.delete(pending.session);
       streamWriter.failBeforeHeaders(
         error?.code ?? "CURSOR_RUN_FAILED",

@@ -418,6 +418,281 @@ test("suspends for a Hermes tool result and resumes the same Cursor stream", asy
 });
 
 
+test("ignores a trailing turn end while Hermes is still executing a tool", async () => {
+  const agent = await startAgentServer((message, channel) => {
+    if (message.message.case === "runRequest") {
+      channel.send(serverMessage("execServerMessage", {
+        id: 10,
+        execId: "exec-slow-read",
+        message: {
+          case: "readArgs",
+          value: { path: "README.md", toolCallId: "cursor-slow-read-1" },
+        },
+      }));
+      channel.send(interaction("turnEnded"));
+      return;
+    }
+    if (message.message.case === "execClientMessage"
+      && message.message.value.message.case === "readResult") {
+      channel.send(interaction("textDelta", { text: "SLOW_TOOL_OK" }));
+      channel.send(interaction("turnEnded"));
+      channel.endClean();
+    }
+  });
+
+  try {
+    const session = makeSession(agent.authority, { closeGraceMs: 20 });
+    const firstPhase = await session.start(startRequest(writer(new FakeResponse()), {
+      tools: [{
+        type: "function",
+        function: {
+          name: "read_file",
+          description: "Read a file",
+          parameters: {
+            type: "object",
+            properties: { path: { type: "string" } },
+            required: ["path"],
+          },
+        },
+      }],
+    }));
+    assert.equal(firstPhase.status, "tool_pending");
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const secondResponse = new FakeResponse();
+    const secondPhase = await session.resume({
+      writer: writer(secondResponse),
+      openAIToolCallId: firstPhase.openAIToolCallId,
+      toolName: "read_file",
+      toolMessage: {
+        role: "tool",
+        tool_call_id: firstPhase.openAIToolCallId,
+        content: JSON.stringify({ content: "# Hermes" }),
+      },
+      hermesSessionId: "hermes-session-a",
+      modelAlias: "cursor-model-composer-2-5@1",
+      historyFingerprint: "history-a",
+    });
+
+    assert.equal(secondPhase.status, "complete");
+    assert.match(secondResponse.text(), /SLOW_TOOL_OK/);
+  } finally {
+    await agent.close();
+  }
+});
+
+test("keeps a failed pending result retryable instead of changing it to unknown", async () => {
+  const agent = await startAgentServer((message, channel) => {
+    if (message.message.case === "runRequest") {
+      channel.send(serverMessage("execServerMessage", {
+        id: 11,
+        execId: "exec-disconnected-read",
+        message: {
+          case: "readArgs",
+          value: { path: "README.md", toolCallId: "cursor-disconnected-read-1" },
+        },
+      }));
+      channel.endClean();
+    }
+  });
+  const bridge = new CursorBridgeServer(bridgeOptions({
+    client: new CursorConnectClient({
+      authority: agent.authority,
+      accessToken: "cursor-test-token",
+      clientVersion: "cli-test",
+      timeoutMs: 1_000,
+    }),
+  }));
+  await bridge.listen();
+
+  try {
+    const firstMessages = [{ role: "user", content: "Read README.md" }];
+    const tool = {
+      type: "function",
+      function: {
+        name: "read_file",
+        description: "Read a file through Hermes",
+        parameters: {
+          type: "object",
+          properties: { path: { type: "string" } },
+          required: ["path"],
+        },
+      },
+    };
+    const firstResponse = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        hermes_session_id: "hermes-disconnected-session",
+        model: "cursor-model-composer-2-5@1",
+        messages: firstMessages,
+        tools: [tool],
+        stream: true,
+      }),
+    });
+    const toolCall = parseSse(await firstResponse.text())
+      .flatMap((event) => event.choices ?? [])
+      .map((choice) => choice.delta?.tool_calls?.[0])
+      .find(Boolean);
+    assert.ok(toolCall);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const continuationBody = JSON.stringify({
+      hermes_session_id: "hermes-disconnected-session",
+      model: "cursor-model-composer-2-5@1",
+      messages: [
+        ...firstMessages,
+        { role: "assistant", content: null, tool_calls: [toolCall] },
+        {
+          role: "tool",
+          tool_call_id: toolCall.id,
+          content: JSON.stringify({ content: "# Hermes" }),
+        },
+      ],
+      tools: [tool],
+      stream: true,
+    });
+    const firstRetry = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: continuationBody,
+    });
+    const secondRetry = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: continuationBody,
+    });
+
+    assert.equal(firstRetry.status, 502);
+    assert.equal(secondRetry.status, 502);
+    assert.equal(
+      (await secondRetry.json()).error.code,
+      "CURSOR_RUN_NOT_RESUMABLE",
+    );
+  } finally {
+    await bridge.close();
+    await agent.close();
+  }
+});
+
+test("protects an in-flight resume from duplicate requests and pending expiry", async () => {
+  let releaseCompletion;
+  let markResultReceived;
+  const completionReleased = new Promise((resolve) => {
+    releaseCompletion = resolve;
+  });
+  const resultReceived = new Promise((resolve) => {
+    markResultReceived = resolve;
+  });
+  const agent = await startAgentServer((message, channel) => {
+    if (message.message.case === "runRequest") {
+      channel.send(serverMessage("execServerMessage", {
+        id: 12,
+        execId: "exec-in-flight-read",
+        message: {
+          case: "readArgs",
+          value: { path: "README.md", toolCallId: "cursor-in-flight-read-1" },
+        },
+      }));
+      return;
+    }
+    if (message.message.case === "execClientMessage"
+      && message.message.value.message.case === "readResult") {
+      markResultReceived();
+      void completionReleased.then(() => {
+        channel.send(interaction("textDelta", { text: "IN_FLIGHT_OK" }));
+        channel.send(interaction("turnEnded"));
+        channel.endClean();
+      });
+    }
+  });
+  const bridge = new CursorBridgeServer(bridgeOptions({
+    client: new CursorConnectClient({
+      authority: agent.authority,
+      accessToken: "cursor-test-token",
+      clientVersion: "cli-test",
+      timeoutMs: 1_000,
+    }),
+    pendingTtlMs: 20,
+  }));
+  await bridge.listen();
+
+  try {
+    const firstMessages = [{ role: "user", content: "Read README.md" }];
+    const tool = {
+      type: "function",
+      function: {
+        name: "read_file",
+        description: "Read a file through Hermes",
+        parameters: {
+          type: "object",
+          properties: { path: { type: "string" } },
+          required: ["path"],
+        },
+      },
+    };
+    const firstResponse = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        hermes_session_id: "hermes-in-flight-session",
+        model: "cursor-model-composer-2-5@1",
+        messages: firstMessages,
+        tools: [tool],
+        stream: true,
+      }),
+    });
+    const toolCall = parseSse(await firstResponse.text())
+      .flatMap((event) => event.choices ?? [])
+      .map((choice) => choice.delta?.tool_calls?.[0])
+      .find(Boolean);
+    assert.ok(toolCall);
+    const continuationBody = JSON.stringify({
+      hermes_session_id: "hermes-in-flight-session",
+      model: "cursor-model-composer-2-5@1",
+      messages: [
+        ...firstMessages,
+        { role: "assistant", content: null, tool_calls: [toolCall] },
+        {
+          role: "tool",
+          tool_call_id: toolCall.id,
+          content: JSON.stringify({ content: "# Hermes" }),
+        },
+      ],
+      tools: [tool],
+      stream: true,
+    });
+    const ownerResponsePromise = fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: continuationBody,
+    });
+    await resultReceived;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const duplicateResponse = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: continuationBody,
+    });
+    assert.equal(duplicateResponse.status, 503);
+    assert.equal(
+      (await duplicateResponse.json()).error.code,
+      "CURSOR_PENDING_RESULT_IN_PROGRESS",
+    );
+
+    releaseCompletion();
+    const ownerResponse = await ownerResponsePromise;
+    assert.equal(ownerResponse.status, 200);
+    assert.match(await ownerResponse.text(), /IN_FLIGHT_OK/);
+  } finally {
+    releaseCompletion();
+    await bridge.close();
+    await agent.close();
+  }
+});
+
 function fakeCatalog() {
   const record = Object.freeze({
     alias: "cursor-model-composer-2-5@1",
