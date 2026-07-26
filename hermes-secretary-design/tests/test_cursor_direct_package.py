@@ -92,6 +92,8 @@ def test_live_install_and_noninteractive_acceptance_are_reproducible() -> None:
     assert "cursor-direct-bridge.mjs" in installer
     assert "Stop-Process" in installer
     assert "Refusing to stop a foreign listener" in installer
+    assert "[Threading.Mutex]" in installer
+    assert "cursor-direct-$timestamp-$([guid]::NewGuid().ToString('N'))" in installer
     assert '"chat",' in acceptance
     assert '"-q",' in acceptance
     assert '"--cli",' in acceptance

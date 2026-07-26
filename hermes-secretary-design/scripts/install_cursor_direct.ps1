@@ -9,16 +9,108 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Split-WindowsCommandLine {
+    param([string]$CommandLine)
+    $arguments = @()
+    foreach ($match in [regex]::Matches($CommandLine, '"([^"]*)"|(\S+)')) {
+        if ($match.Groups[1].Success) {
+            $arguments += $match.Groups[1].Value
+        }
+        else {
+            $arguments += $match.Groups[2].Value
+        }
+    }
+    return $arguments
+}
+
+function Test-LegacyPythonCommand {
+    param(
+        [string]$ProcessName,
+        [string]$CommandLine,
+        [string]$ScriptPath
+    )
+    if (
+        -not $ScriptPath -or
+        $ProcessName -notmatch '^python(?:w)?\.exe$'
+    ) {
+        return $false
+    }
+    $arguments = @(Split-WindowsCommandLine -CommandLine $CommandLine)
+    if ($arguments.Count -lt 2) {
+        return $false
+    }
+    $index = 1
+    $singleFlags = @('-B', '-E', '-I', '-O', '-OO', '-P', '-q', '-s', '-S', '-u', '-v')
+    while ($index -lt $arguments.Count) {
+        $argument = $arguments[$index]
+        if ($argument -in $singleFlags) {
+            $index += 1
+            continue
+        }
+        if ($argument -in @('-W', '-X')) {
+            $index += 2
+            continue
+        }
+        if ($argument -match '^-(?:W|X).+') {
+            $index += 1
+            continue
+        }
+        if ($argument.StartsWith('-')) {
+            return $false
+        }
+        break
+    }
+    if ($index -ge $arguments.Count) {
+        return $false
+    }
+    try {
+        $candidate = [IO.Path]::GetFullPath($arguments[$index])
+    }
+    catch {
+        return $false
+    }
+    return $candidate.Equals($ScriptPath, [StringComparison]::OrdinalIgnoreCase)
+}
+
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $homeResolved = (Resolve-Path -LiteralPath $HermesHome).Path.TrimEnd('\')
 $sourceResolved = (Resolve-Path -LiteralPath $SourcePlugin).Path.TrimEnd('\')
 $pluginParent = Join-Path $homeResolved 'plugins\model-providers'
 $target = Join-Path $pluginParent 'cursor'
 $temporary = Join-Path $pluginParent "cursor.installing.$([guid]::NewGuid().ToString('N'))"
-$snapshot = Join-Path $homeResolved "state-snapshots\cursor-direct-$timestamp"
+$snapshot = Join-Path $homeResolved (
+    "state-snapshots\cursor-direct-$timestamp-$([guid]::NewGuid().ToString('N'))"
+)
 $envPath = Join-Path $homeResolved '.env'
 $configPath = Join-Path $homeResolved 'config.yaml'
+$sha256 = [Security.Cryptography.SHA256]::Create()
+try {
+    $homeHashBytes = $sha256.ComputeHash(
+        [Text.Encoding]::UTF8.GetBytes($homeResolved.ToLowerInvariant())
+    )
+}
+finally {
+    $sha256.Dispose()
+}
+$homeHash = [BitConverter]::ToString($homeHashBytes).Replace('-', '')
+$installMutex = [Threading.Mutex]::new(
+    $false,
+    "Local\HermesCursorDirectInstall-$homeHash"
+)
+$installMutexAcquired = $false
+try {
+    $installMutexAcquired = $installMutex.WaitOne(0)
+}
+catch [Threading.AbandonedMutexException] {
+    $installMutexAcquired = $true
+}
+if (-not $installMutexAcquired) {
+    $installMutex.Dispose()
+    throw 'Another Cursor Direct installation is already running'
+}
 
+try {
 if (-not $target.StartsWith($homeResolved + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Refusing plugin target outside Hermes home'
 }
@@ -160,14 +252,10 @@ foreach ($listener in $currentListeners) {
             [StringComparison]::OrdinalIgnoreCase
         ) -ge 0
     )
-    $isOwnedLegacy = (
-        $legacyScriptPath -and
-        $process.Name -match '^python(?:w)?\.exe$' -and
-        $commandLine.IndexOf(
-            $legacyScriptPath,
-            [StringComparison]::OrdinalIgnoreCase
-        ) -ge 0
-    )
+    $isOwnedLegacy = Test-LegacyPythonCommand `
+        -ProcessName $process.Name `
+        -CommandLine $commandLine `
+        -ScriptPath $legacyScriptPath
     if (-not $isOwnedDirect -and -not $isOwnedLegacy) {
         throw "Refusing to stop a foreign listener on port $directPort"
     }
@@ -355,3 +443,10 @@ catch {
     CredentialsMigratedByPath = $true
     Snapshot = $snapshot
 } | ConvertTo-Json
+}
+finally {
+    if ($installMutexAcquired) {
+        $installMutex.ReleaseMutex()
+    }
+    $installMutex.Dispose()
+}
