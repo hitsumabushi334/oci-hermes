@@ -135,7 +135,7 @@ def run_canary(base_url: str, key_file: Path, model: str, timeout: float) -> dic
     health = _json_request(base_url, "/health", token=token, timeout=timeout)
     expected_health = {
         "service": "hermes-cursor-direct",
-        "protocol_version": "1",
+        "protocol_version": 1,
         "status": "healthy",
     }
     for field, expected in expected_health.items():
