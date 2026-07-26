@@ -1,5 +1,7 @@
 export const BRIDGE_PROTOCOL_VERSION = 1;
 
+export { CursorConnectClient } from "./connect-client.mjs";
+export { CursorModelCatalog } from "./model-catalog.mjs";
 export {
   generateCursorAuthParams,
   isTokenExpiringSoon,
