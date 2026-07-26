@@ -59,7 +59,7 @@ paths:
           description: Optional defense-in-depth copy; when present it MUST equal body.model.
           schema:
             type: string
-            pattern: "^[a-z][a-z0-9-]*@[1-9][0-9]*$"
+            pattern: "^(?:[a-z][a-z0-9-]*@[1-9][0-9]*|cursor-model-[0-9a-f]{2,1024}@1)$"
         - name: X-Hermes-Data-Classification
           in: header
           required: false
@@ -162,7 +162,7 @@ components:
       properties:
         model:
           type: string
-          pattern: "^[a-z][a-z0-9-]*@[1-9][0-9]*$"
+          pattern: "^(?:[a-z][a-z0-9-]*@[1-9][0-9]*|cursor-model-[0-9a-f]{2,1024}@1)$"
           description: Authoritative certified policy alias; raw Cursor model IDs are rejected.
         messages:
           type: array

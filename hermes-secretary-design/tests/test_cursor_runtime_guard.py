@@ -209,6 +209,56 @@ def test_same_guard_classification_logic_across_profiles(
     assert general.reason_code == briefing.reason_code == guard_module.REASON_ALLOWED
 
 
+def test_dynamic_cursor_model_alias_is_allowed_only_for_confidential_turns(
+    guard_module: ModuleType,
+    models_policy,
+) -> None:
+    alias = "cursor-model-anthropic-claude-4-1-opus@1"
+    allowed = guard_module.evaluate_cursor_access(
+        _input(
+            guard_module,
+            selected_model_alias=alias,
+            context_classifications=("CONFIDENTIAL",),
+            user_input_classification="PUBLIC",
+        ),
+        models_policy=models_policy,
+        provider_available=True,
+    )
+    public = guard_module.evaluate_cursor_access(
+        _input(
+            guard_module,
+            selected_model_alias=alias,
+            context_classifications=("PUBLIC",),
+            user_input_classification="PUBLIC",
+        ),
+        models_policy=models_policy,
+        provider_available=True,
+    )
+
+    assert allowed.allowed is True
+    assert public.allowed is False
+    assert public.reason_code == guard_module.REASON_CLASSIFICATION_DENIED
+
+
+def test_legacy_hex_dynamic_cursor_model_alias_remains_allowed(
+    guard_module: ModuleType,
+    models_policy,
+) -> None:
+    alias = "cursor-model-616e7468726f7069632f636c617564652d342e312d6f707573@1"
+    decision = guard_module.evaluate_cursor_access(
+        _input(
+            guard_module,
+            selected_model_alias=alias,
+            context_classifications=("CONFIDENTIAL",),
+            user_input_classification="PUBLIC",
+        ),
+        models_policy=models_policy,
+        provider_available=True,
+    )
+
+    assert decision.allowed is True
+
+
 @pytest.mark.parametrize(
     "raw_alias",
     ["auto", "cursor-auto", "gpt-4", "cursor-restricted@1"],

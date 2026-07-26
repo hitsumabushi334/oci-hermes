@@ -80,6 +80,79 @@ CERTIFIED_MODELS: dict[str, dict[str, Any]] = {
     },
 }
 CLASSIFICATIONS = frozenset({"PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"})
+DYNAMIC_MODEL_ALIAS_PREFIX = "cursor-model-"
+LEGACY_DYNAMIC_MODEL_ALIAS_PATTERN = re.compile(r"^cursor-model-[0-9a-f]{2,1024}@1$")
+READABLE_DYNAMIC_MODEL_ALIAS_PATTERN = re.compile(r"^cursor-model-[a-z0-9]+(?:-[a-z0-9]+)*@1$")
+DYNAMIC_MODEL_ALIAS_PATTERN = READABLE_DYNAMIC_MODEL_ALIAS_PATTERN
+MAX_CURSOR_MODEL_ID_BYTES = 512
+MAX_READABLE_MODEL_ALIAS_SLUG_CHARS = 96
+
+
+def _validate_cursor_model_id(raw_model: str) -> str:
+    if not isinstance(raw_model, str) or not raw_model:
+        raise ValueError("Cursor model id must be a non-empty string")
+    encoded = raw_model.encode("utf-8")
+    if len(encoded) > MAX_CURSOR_MODEL_ID_BYTES:
+        raise ValueError("Cursor model id exceeds the limit")
+    if any(ord(char) < 0x21 or ord(char) > 0x7E for char in raw_model):
+        raise ValueError("Cursor model id contains unsupported characters")
+    return raw_model
+
+
+def _readable_cursor_model_slug(raw_model: str) -> str:
+    normalized = _validate_cursor_model_id(raw_model)
+    slug = re.sub(r"[^a-z0-9]+", "-", normalized.lower()).strip("-")
+    slug = slug[:MAX_READABLE_MODEL_ALIAS_SLUG_CHARS].rstrip("-")
+    return slug or "model"
+
+
+def encode_cursor_model_alias(raw_model: str) -> str:
+    """Return the human-readable Hermes alias for a Cursor catalog id."""
+    return f"{DYNAMIC_MODEL_ALIAS_PREFIX}{_readable_cursor_model_slug(raw_model)}@1"
+
+
+def _is_dynamic_cursor_model_alias(alias: str) -> bool:
+    return bool(
+        isinstance(alias, str)
+        and (
+            READABLE_DYNAMIC_MODEL_ALIAS_PATTERN.fullmatch(alias)
+            or LEGACY_DYNAMIC_MODEL_ALIAS_PATTERN.fullmatch(alias)
+        )
+    )
+
+
+def _build_cursor_model_alias_map(model_ids: Iterable[str]) -> dict[str, str]:
+    """Build deterministic readable aliases, suffixing slug collisions."""
+    aliases: dict[str, str] = {}
+    for raw_model in sorted({_validate_cursor_model_id(model) for model in model_ids}):
+        base = encode_cursor_model_alias(raw_model)
+        alias = base
+        suffix = 2
+        while alias in aliases:
+            alias = f"{base[:-2]}-{suffix}@1"
+            suffix += 1
+        aliases[alias] = raw_model
+    return aliases
+
+
+def decode_cursor_model_alias(alias: str, alias_map: Mapping[str, str] | None = None) -> str:
+    """Resolve a readable alias, while accepting the legacy hex format."""
+    if not isinstance(alias, str) or not _is_dynamic_cursor_model_alias(alias):
+        raise ValueError("invalid dynamic Cursor model alias")
+    if alias_map is not None and alias in alias_map:
+        return _validate_cursor_model_id(alias_map[alias])
+    if not LEGACY_DYNAMIC_MODEL_ALIAS_PATTERN.fullmatch(alias):
+        if READABLE_DYNAMIC_MODEL_ALIAS_PATTERN.fullmatch(alias):
+            raise ValueError("readable dynamic Cursor model alias is not in the catalog")
+        raise ValueError("invalid dynamic Cursor model alias")
+    encoded = alias[len(DYNAMIC_MODEL_ALIAS_PREFIX) : -2]
+    try:
+        raw_model = bytes.fromhex(encoded).decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("invalid dynamic Cursor model alias") from exc
+    if raw_model.encode("utf-8").hex() != encoded:
+        raise ValueError("invalid dynamic Cursor model alias")
+    return _validate_cursor_model_id(raw_model)
 
 
 class AdapterError(Exception):
@@ -503,6 +576,35 @@ def _iter_http_sse_chunks(response: Any) -> Iterable[bytes]:
             buffer = b""
 
 
+def _consume_upstream_tool_stream(stream: UpstreamStream) -> str:
+    """Collect an upstream SSE response before validating the Hermes tool envelope.
+
+    Cursor receives the tool protocol as ordinary text, so the adapter cannot
+    expose those bytes directly: Hermes would render the envelope instead of
+    executing the tool. Tool-enabled streamed requests therefore use a bounded
+    buffering phase, then return a synthesized OpenAI-compatible SSE response.
+    """
+
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        for chunk in stream.iterator:
+            if not isinstance(chunk, (bytes, bytearray)):
+                raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "upstream stream returned invalid bytes", retryable=True)
+            size += len(chunk)
+            if size > MAX_UPSTREAM_OUTPUT_BYTES:
+                raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "upstream response exceeds the protocol limit", retryable=True)
+            chunks.append(bytes(chunk))
+    finally:
+        if stream.close is not None:
+            stream.close()
+    try:
+        text = b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "upstream stream was not valid UTF-8", retryable=True) from exc
+    return _parse_sse_content(text)
+
+
 class CursorAdapter:
     def __init__(
         self,
@@ -515,6 +617,9 @@ class CursorAdapter:
         self._semaphore = threading.BoundedSemaphore(config.max_concurrency)
         self._idempotency: OrderedDict[str, tuple[float, str, AdapterResponse]] = OrderedDict()
         self._idempotency_lock = threading.Lock()
+        self._model_catalog: frozenset[str] | None = None
+        self._model_alias_catalog: dict[str, str] | None = None
+        self._model_catalog_lock = threading.Lock()
 
     def _authenticate(self, headers: dict[str, str]) -> None:
         provided = _extract_bearer(headers)
@@ -558,9 +663,74 @@ class CursorAdapter:
             while len(self._idempotency) > self.config.idempotency_max_entries:
                 self._idempotency.popitem(last=False)
 
+    def _fetch_model_catalog(self) -> frozenset[str]:
+        upstream = self._upstream_call({"method": "GET", "path": "/models"})
+        data = upstream.get("data") if isinstance(upstream, dict) else None
+        if not isinstance(data, list) or not data:
+            raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "Cursor model catalog is unavailable", retryable=True)
+        model_ids: set[str] = set()
+        for entry in data:
+            if not isinstance(entry, dict):
+                continue
+            raw_model = entry.get("id")
+            if not isinstance(raw_model, str):
+                continue
+            try:
+                model_ids.add(_validate_cursor_model_id(raw_model))
+            except ValueError:
+                continue
+        if not model_ids:
+            raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "Cursor model catalog is invalid", retryable=True)
+        catalog = frozenset(model_ids)
+        alias_catalog = _build_cursor_model_alias_map(raw for raw in catalog if raw != "auto")
+        with self._model_catalog_lock:
+            self._model_catalog = catalog
+            self._model_alias_catalog = alias_catalog
+        return catalog
+
+    def _model_catalog_for_validation(self) -> frozenset[str]:
+        with self._model_catalog_lock:
+            catalog = self._model_catalog
+        return catalog if catalog is not None else self._fetch_model_catalog()
+
+    def _model_alias_catalog_for_validation(self) -> dict[str, str]:
+        with self._model_catalog_lock:
+            alias_catalog = self._model_alias_catalog
+        if alias_catalog is None:
+            self._fetch_model_catalog()
+            with self._model_catalog_lock:
+                alias_catalog = self._model_alias_catalog
+        return dict(alias_catalog or {})
+
     def _validate_model(self, request: dict[str, Any], headers: dict[str, str]) -> tuple[str, str, set[str]]:
         model = request.get("model")
-        if not isinstance(model, str) or not MODEL_ALIAS_PATTERN.fullmatch(model) or model not in CERTIFIED_MODELS:
+        if not isinstance(model, str):
+            raise AdapterError(404, "MODEL_NOT_FOUND", "model alias is not certified", retryable=False)
+        if model in CERTIFIED_MODELS:
+            upstream_model = CERTIFIED_MODELS[model]["upstream_model"]
+            allowed = CERTIFIED_MODELS[model]["allowed_classifications"]
+        elif _is_dynamic_cursor_model_alias(model):
+            alias_catalog = self._model_alias_catalog_for_validation()
+            try:
+                upstream_model = decode_cursor_model_alias(model, alias_catalog)
+            except ValueError:
+                # A model can appear after the last /models call; refresh once before
+                # denying it, while still requiring authenticated catalog membership.
+                self._fetch_model_catalog()
+                alias_catalog = self._model_alias_catalog_for_validation()
+                try:
+                    upstream_model = decode_cursor_model_alias(model, alias_catalog)
+                except ValueError as exc:
+                    raise AdapterError(404, "MODEL_NOT_FOUND", "model alias is not certified", retryable=False) from exc
+            catalog = self._model_catalog_for_validation()
+            if upstream_model not in catalog:
+                # Legacy aliases decode locally, but still require authenticated catalog membership.
+                catalog = self._fetch_model_catalog()
+            if upstream_model not in catalog:
+                raise AdapterError(404, "MODEL_NOT_FOUND", "model alias is not present in the Cursor catalog", retryable=False)
+            # Dynamic aliases are never allowed to silently lower the data floor.
+            allowed = frozenset({"CONFIDENTIAL"})
+        else:
             raise AdapterError(404, "MODEL_NOT_FOUND", "model alias is not certified", retryable=False)
         alias_header = _header(headers, "X-Hermes-Model-Alias")
         if alias_header is not None and alias_header != model:
@@ -568,10 +738,9 @@ class CursorAdapter:
         classification = (_header(headers, "X-Hermes-Data-Classification") or "CONFIDENTIAL").upper()
         if classification not in CLASSIFICATIONS:
             raise AdapterError(400, "INVALID_REQUEST", "invalid data classification", retryable=False)
-        allowed = CERTIFIED_MODELS[model]["allowed_classifications"]
         if classification not in allowed:
             raise AdapterError(403, "CLASSIFICATION_DENIED", "model alias is not certified for this classification", retryable=False)
-        return model, CERTIFIED_MODELS[model]["upstream_model"], allowed
+        return model, upstream_model, set(allowed)
 
     def _validate_tool_choice(self, tool_choice: Any, tool_names: set[str]) -> Any:
         if tool_choice is None:
@@ -623,19 +792,21 @@ class CursorAdapter:
                 self._semaphore.release()
             stream_body = upstream_response.get("_stream")
             if isinstance(stream_body, UpstreamStream):
-                if not request.get("stream") or tools:
+                if not request.get("stream"):
                     if stream_body.close is not None:
                         stream_body.close()
                     raise AdapterError(400, "INVALID_REQUEST", "streaming is only supported for toolless requests", retryable=False)
-                response = AdapterResponse(
-                    200,
-                    "",
-                    {"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
-                    stream=stream_body,
-                )
-                if key is not None:
-                    self._put_cached(key, fingerprint, response)
-                return response
+                if not tools:
+                    response = AdapterResponse(
+                        200,
+                        "",
+                        {"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
+                        stream=stream_body,
+                    )
+                    if key is not None:
+                        self._put_cached(key, fingerprint, response)
+                    return response
+                upstream_response = {"content": _consume_upstream_tool_stream(stream_body)}
             content = _extract_upstream_content(upstream_response)
             parsed = parse_upstream_text(
                 content,
@@ -673,17 +844,18 @@ class CursorAdapter:
     def list_models(self, headers: dict[str, str]) -> AdapterResponse:
         try:
             self._authenticate(headers)
-            upstream = self._upstream_call({"method": "GET", "path": "/models"})
-            data = upstream.get("data") if isinstance(upstream, dict) else None
-            if not isinstance(data, list) or not data:
-                raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "Cursor model catalog is unavailable", retryable=True)
+            self._fetch_model_catalog()
+            with self._model_catalog_lock:
+                alias_catalog = dict(self._model_alias_catalog or {})
+            aliases = list(CERTIFIED_MODELS)
+            aliases.extend(sorted(alias_catalog))
             return AdapterResponse(
                 200,
                 {
                     "object": "list",
                     "data": [
                         {"id": alias, "object": "model", "owned_by": "cursor-adapter"}
-                        for alias in CERTIFIED_MODELS
+                        for alias in aliases
                     ],
                 },
             )
@@ -842,6 +1014,11 @@ def _stream_response(body: dict[str, Any]) -> AdapterResponse:
     message = choice["message"]
     events: list[str] = []
     if message.get("tool_calls"):
+        tool_calls = []
+        for index, tool_call in enumerate(message["tool_calls"]):
+            streamed_tool_call = dict(tool_call)
+            streamed_tool_call.setdefault("index", index)
+            tool_calls.append(streamed_tool_call)
         events.append(
             "data: "
             + json.dumps(
@@ -850,7 +1027,7 @@ def _stream_response(body: dict[str, Any]) -> AdapterResponse:
                     "object": "chat.completion.chunk",
                     "created": body["created"],
                     "model": body["model"],
-                    "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": message["tool_calls"]}, "finish_reason": None}],
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": tool_calls}, "finish_reason": None}],
                 },
                 ensure_ascii=False,
             )

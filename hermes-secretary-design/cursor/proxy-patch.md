@@ -45,6 +45,7 @@ CURSOR_BRIDGE_HOST=127.0.0.1
 CURSOR_BRIDGE_PORT=8765
 CURSOR_BRIDGE_CHAT_ONLY_WORKSPACE=true
 CURSOR_BRIDGE_MODE=ask
+CURSOR_BRIDGE_USE_ACP=true
 CURSOR_BRIDGE_FORCE=false
 CURSOR_BRIDGE_APPROVE_MCPS=false
 CURSOR_BRIDGE_VERBOSE=false
@@ -61,3 +62,5 @@ Prompt全文をCommand Line Argumentへ黙って切り替えない。
 - ProxyへHermes Approvalを実装しない。
 - Proxy ForkへProfile RegistryやData Classificationを移さない。
 - Usage推定値を課金情報として扱わない。
+
+Tool boundary: the supervisor forces ACP (filesystem/terminal capabilities false) and injects a deny policy into the CLI fallback workspace, because the Cursor CLI has no --no-tools option. Runtime shape changes fail closed.

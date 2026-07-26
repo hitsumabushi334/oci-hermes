@@ -26,6 +26,9 @@ from typing import Any, Mapping, Sequence
 import yaml
 
 MODEL_ALIAS_PATTERN = re.compile(r"^[a-z][a-z0-9-]*@[1-9][0-9]*$")
+LEGACY_DYNAMIC_MODEL_ALIAS_PATTERN = re.compile(r"^cursor-model-[0-9a-f]{2,1024}@1$")
+DYNAMIC_MODEL_ALIAS_PATTERN = re.compile(r"^cursor-model-[a-z0-9]+(?:-[a-z0-9]+)*@1$")
+DYNAMIC_MODEL_ALIAS_TOKEN = "cursor-model-*"
 
 CLASSIFICATIONS: tuple[str, ...] = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED")
 CLASSIFICATION_RANK: dict[str, int] = {name: index for index, name in enumerate(CLASSIFICATIONS)}
@@ -70,6 +73,8 @@ class ModelsPolicy:
 
     cursor_aliases: Mapping[str, frozenset[str]]
     profile_selectable_aliases: Mapping[str, frozenset[str]]
+    dynamic_cursor_models_enabled: bool = False
+    dynamic_cursor_model_classifications: frozenset[str] = frozenset({"CONFIDENTIAL"})
 
 
 def _normalize_classification(value: str | None) -> str | None:
@@ -143,7 +148,19 @@ def load_models_policy(models_path: Path | str = DEFAULT_MODELS_PATH) -> ModelsP
         selectable = policy.get("selectable_aliases", [])
         profile_selectable[str(profile_id)] = frozenset(str(item) for item in selectable)
 
-    return ModelsPolicy(cursor_aliases=cursor_aliases, profile_selectable_aliases=profile_selectable)
+    cursor_provider = raw.get("providers", {}).get(CURSOR_PROVIDER_ID, {})
+    dynamic_enabled = bool(cursor_provider.get("dynamic_models", False)) if isinstance(cursor_provider, Mapping) else False
+    dynamic_classes = frozenset(
+        str(item).upper()
+        for item in (cursor_provider.get("dynamic_model_classifications", ["CONFIDENTIAL"]) if isinstance(cursor_provider, Mapping) else ["CONFIDENTIAL"])
+        if str(item).upper() in CLASSIFICATION_RANK and str(item).upper() != "RESTRICTED"
+    ) or frozenset({"CONFIDENTIAL"})
+    return ModelsPolicy(
+        cursor_aliases=cursor_aliases,
+        profile_selectable_aliases=profile_selectable,
+        dynamic_cursor_models_enabled=dynamic_enabled,
+        dynamic_cursor_model_classifications=dynamic_classes,
+    )
 
 
 @lru_cache(maxsize=4)
@@ -164,7 +181,18 @@ def _resolve_models_policy(models_policy: ModelsPolicy | Mapping[str, Any] | Non
         str(profile): frozenset(str(item) for item in aliases)
         for profile, aliases in models_policy.get("profile_selectable_aliases", {}).items()
     }
-    return ModelsPolicy(cursor_aliases=cursor_aliases, profile_selectable_aliases=profile_selectable)
+    dynamic_enabled = bool(models_policy.get("dynamic_cursor_models_enabled", False))
+    dynamic_classes = frozenset(
+        str(item).upper()
+        for item in models_policy.get("dynamic_cursor_model_classifications", ["CONFIDENTIAL"])
+        if str(item).upper() in CLASSIFICATION_RANK and str(item).upper() != "RESTRICTED"
+    ) or frozenset({"CONFIDENTIAL"})
+    return ModelsPolicy(
+        cursor_aliases=cursor_aliases,
+        profile_selectable_aliases=profile_selectable,
+        dynamic_cursor_models_enabled=dynamic_enabled,
+        dynamic_cursor_model_classifications=dynamic_classes,
+    )
 
 
 def _provider_available(provider_id: str = CURSOR_PROVIDER_ID) -> tuple[bool, str | None]:
@@ -236,21 +264,36 @@ def evaluate_cursor_access(
     if provider_available is None and not available:
         return deny(unavailable_reason or REASON_PROVIDER_UNAVAILABLE)
 
-    if not isinstance(alias, str) or not MODEL_ALIAS_PATTERN.fullmatch(alias):
+    readable_dynamic = isinstance(alias, str) and DYNAMIC_MODEL_ALIAS_PATTERN.fullmatch(alias) is not None
+    legacy_dynamic = isinstance(alias, str) and LEGACY_DYNAMIC_MODEL_ALIAS_PATTERN.fullmatch(alias) is not None
+    if not isinstance(alias, str) or not (MODEL_ALIAS_PATTERN.fullmatch(alias) or readable_dynamic or legacy_dynamic):
         return deny(REASON_MODEL_NOT_FOUND)
 
     policy = _resolve_models_policy(models_policy)
-    if alias not in policy.cursor_aliases:
+    dynamic_alias = readable_dynamic or legacy_dynamic
+    if dynamic_alias:
+        if not policy.dynamic_cursor_models_enabled:
+            return deny(REASON_MODEL_NOT_FOUND)
+    elif alias not in policy.cursor_aliases:
         return deny(REASON_MODEL_NOT_FOUND)
 
     selectable = policy.profile_selectable_aliases.get(decision_input.profile_id)
-    if selectable is None or alias not in selectable:
+    if selectable is None:
+        return deny(REASON_PROFILE_POLICY_DENIED)
+    if dynamic_alias:
+        if DYNAMIC_MODEL_ALIAS_TOKEN not in selectable:
+            return deny(REASON_PROFILE_POLICY_DENIED)
+    elif alias not in selectable:
         return deny(REASON_PROFILE_POLICY_DENIED)
 
     if effective == "RESTRICTED":
         return deny(REASON_CLASSIFICATION_DENIED)
 
-    allowed_for_alias = policy.cursor_aliases[alias]
+    allowed_for_alias = (
+        policy.dynamic_cursor_model_classifications
+        if dynamic_alias
+        else policy.cursor_aliases[alias]
+    )
     if effective not in allowed_for_alias:
         return deny(REASON_CLASSIFICATION_DENIED)
 

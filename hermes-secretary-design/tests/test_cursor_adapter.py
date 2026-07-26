@@ -342,6 +342,78 @@ def test_toolless_stream_preserves_upstream_sse(adapter_module: ModuleType) -> N
     assert response.headers["Content-Type"] == "text/event-stream"
 
 
+def test_tool_stream_buffers_protocol_and_returns_streamed_tool_call(
+    adapter_module: ModuleType,
+) -> None:
+    """Tool protocol output must be parsed before it is exposed as streamed tool_calls."""
+    closed = threading.Event()
+
+    def upstream_response(request: dict) -> dict:
+        suffix = request["messages"][-1]["content"]
+        nonce = suffix.split("TURN_NONCE=", 1)[1].splitlines()[0]
+        output = (
+            f"<<<HERMES_TOOL_CALL:{nonce}>>>\n"
+            '{"name":"calendar_search","arguments":{"date":"2026-07-26"}}\n'
+            f"<<<END_HERMES_TOOL_CALL:{nonce}>>>"
+        )
+
+        def iterator():
+            yield (
+                "data: "
+                + json.dumps({"choices": [{"delta": {"content": output[:70]}}]})
+                + "\n\n"
+            ).encode()
+            yield (
+                "data: "
+                + json.dumps({"choices": [{"delta": {"content": output[70:]}}]})
+                + "\n\n"
+            ).encode()
+            yield b"data: [DONE]\n\n"
+
+        return {"_stream": adapter_module.UpstreamStream(iterator=iterator(), close=closed.set)}
+
+    upstream = FakeUpstream(upstream_response)
+    adapter = _adapter(adapter_module, upstream)
+    request = {
+        "model": "cursor-auto@1",
+        "messages": [{"role": "user", "content": "予定を調べて"}],
+        "stream": True,
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": "calendar_search",
+                    "description": "Search calendar",
+                    "parameters": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["date"],
+                        "properties": {"date": {"type": "string"}},
+                    },
+                },
+            }
+        ],
+        "tool_choice": "auto",
+    }
+
+    response = adapter.process_chat(request, _headers(idem=None))
+
+    assert response.status == 200
+    assert response.headers["Content-Type"] == "text/event-stream"
+    assert response.stream is None
+    events = [
+        json.loads(line[5:])
+        for line in response.body.splitlines()
+        if line.startswith("data:") and line[5:].strip() != "[DONE]"
+    ]
+    tool_chunk = events[0]["choices"][0]
+    assert tool_chunk["delta"]["tool_calls"][0]["function"]["name"] == "calendar_search"
+    assert tool_chunk["delta"]["tool_calls"][0]["index"] == 0
+    assert tool_chunk["finish_reason"] is None
+    assert events[1]["choices"][0]["finish_reason"] == "tool_calls"
+    assert closed.is_set()
+
+
 def test_adapter_request_handler_sse_omits_content_length_and_flushes(
     adapter_module: ModuleType,
 ) -> None:
@@ -631,6 +703,104 @@ def test_models_expose_only_certified_aliases(adapter_module: ModuleType) -> Non
         "cursor-confidential@1",
     ]
     assert all(item["owned_by"] == "cursor-adapter" for item in response.body["data"])
+
+
+def test_dynamic_cursor_model_alias_is_readable_without_hex_suffix(
+    adapter_module: ModuleType,
+) -> None:
+    """Cursor catalog models use readable Hermes aliases."""
+    raw_model = "anthropic/claude-4.1-opus"
+    alias = adapter_module.encode_cursor_model_alias(raw_model)
+
+    assert alias == "cursor-model-anthropic-claude-4-1-opus@1"
+    assert raw_model not in alias
+    legacy_alias = "cursor-model-" + raw_model.encode("utf-8").hex() + "@1"
+    assert adapter_module.decode_cursor_model_alias(legacy_alias) == raw_model
+
+
+def test_dynamic_cursor_model_aliases_disambiguate_slug_collisions(
+    adapter_module: ModuleType,
+) -> None:
+    upstream = FakeUpstream(
+        {
+            "object": "list",
+            "data": [
+                {"id": "vendor/foo.bar", "object": "model"},
+                {"id": "vendor/foo-bar", "object": "model"},
+            ],
+        }
+    )
+    adapter = _adapter(adapter_module, upstream)
+
+    response = adapter.list_models(_headers(idem="models-collision"))
+    ids = [item["id"] for item in response.body["data"]]
+
+    assert "cursor-model-vendor-foo-bar@1" in ids
+    assert "cursor-model-vendor-foo-bar-2@1" in ids
+
+
+def test_dynamic_cursor_model_is_listed_and_sent_upstream(
+    adapter_module: ModuleType,
+) -> None:
+    raw_model = "anthropic/claude-4.1-opus"
+
+    def upstream_response(request: dict) -> dict:
+        if request.get("method") == "GET":
+            return {
+                "object": "list",
+                "data": [
+                    {"id": "auto", "object": "model"},
+                    {"id": raw_model, "object": "model"},
+                ],
+            }
+        return {
+            "object": "chat.completion",
+            "model": raw_model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}],
+        }
+
+    upstream = FakeUpstream(upstream_response)
+    adapter = _adapter(adapter_module, upstream)
+    models = adapter.list_models(_headers(idem="models-dynamic"))
+    dynamic_alias = adapter_module.encode_cursor_model_alias(raw_model)
+
+    assert models.status == 200
+    model_ids = [item["id"] for item in models.body["data"]]
+    assert dynamic_alias in model_ids
+    legacy_alias = "cursor-model-" + raw_model.encode("utf-8").hex() + "@1"
+    assert legacy_alias not in model_ids
+
+    response = adapter.process_chat(
+        {"model": dynamic_alias, "messages": [{"role": "user", "content": "hi"}]},
+        _headers(idem="dynamic-model-1", classification="CONFIDENTIAL"),
+    )
+
+    assert response.status == 200
+    assert [call.get("method", "POST") for call in upstream.calls] == ["GET", "POST"]
+    assert upstream.calls[-1]["model"] == raw_model
+
+
+def test_dynamic_cursor_alias_rejects_catalog_miss_without_post(
+    adapter_module: ModuleType,
+) -> None:
+    raw_model = "openai/gpt-5"
+    alias = adapter_module.encode_cursor_model_alias(raw_model)
+    upstream = FakeUpstream(
+        {
+            "object": "list",
+            "data": [{"id": "auto", "object": "model"}],
+        }
+    )
+    adapter = _adapter(adapter_module, upstream)
+
+    response = adapter.process_chat(
+        {"model": alias, "messages": [{"role": "user", "content": "hi"}]},
+        _headers(idem="dynamic-model-miss"),
+    )
+
+    assert response.status == 404
+    assert response.body["error"]["code"] == "MODEL_NOT_FOUND"
+    assert len(upstream.calls) == 2
 
 
 def test_tool_choice_required_rejects_normal_text(adapter_module: ModuleType) -> None:

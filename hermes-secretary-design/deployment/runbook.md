@@ -216,3 +216,16 @@ Steps: proxy models → adapter models → sync completion → tool-less SSE →
 Japanese body → brand byte-preserving string
 `Claude Code、Anthropic、anthropic.com、claude.aiについて比較する。`
 
+
+### Cursor model catalog and startup
+
+Gateway startup `Wants=` and orders `hermes-cursor-adapter.service`; the adapter remains a
+separate fail-closed service, so a proxy outage never blocks Gateway startup. After the adapter
+is healthy, `GET /v1/models` returns the certified aliases plus opaque
+`cursor-model-<lowercase-hex>@1` aliases for every model in the Cursor proxy catalog. Pass that
+alias to Hermes; do not pass a raw Cursor model ID. Dynamic aliases are `CONFIDENTIAL` floor
+only.
+
+The Cursor proxy supervisor forces ACP and patches the pinned chat-only workspace with
+`Read(**)`, `Write(**)`, and `Shell(*)` deny rules. If the runtime's policy shape changes,
+startup fails closed and the Cursor provider is marked unavailable.

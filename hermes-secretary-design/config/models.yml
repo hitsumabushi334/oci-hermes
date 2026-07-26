@@ -15,6 +15,8 @@ providers:
     supports_native_tools: true
     native_tools_via: hermes_cursor_adapter
     model_catalog_path: "/v1/models"
+    dynamic_models: true
+    dynamic_model_classifications: [CONFIDENTIAL]
 
 model_aliases:
   primary-default@1:
@@ -49,7 +51,14 @@ model_aliases:
 profile_model_policies:
   general: &default_profile_models
     default_alias: primary-default@1
-    selectable_aliases: [primary-default@1, primary-reasoning@1, cursor-auto@1, cursor-confidential@1]
+    selectable_aliases:
+      [
+        primary-default@1,
+        primary-reasoning@1,
+        cursor-auto@1,
+        cursor-confidential@1,
+        cursor-model-*,
+      ]
     interactive_fallback: explicit_user_confirmation
   calendar: *default_profile_models
   mail: *default_profile_models
@@ -59,16 +68,29 @@ profile_model_policies:
   ops: *default_profile_models
   discussion:
     default_alias: primary-reasoning@1
-    selectable_aliases: [primary-reasoning@1, cursor-auto@1, cursor-confidential@1]
+    selectable_aliases:
+      [
+        primary-reasoning@1,
+        cursor-auto@1,
+        cursor-confidential@1,
+        cursor-model-*,
+      ]
     interactive_fallback: explicit_user_confirmation
   briefing:
     default_alias: primary-default@1
-    selectable_aliases: [primary-default@1, cursor-auto@1, cursor-confidential@1]
+    selectable_aliases:
+      [primary-default@1, cursor-auto@1, cursor-confidential@1, cursor-model-*]
     scheduled_fallback_chain: [primary-default@1]
     fallback_audit_required: true
   discussion_moa:
     default_alias: primary-reasoning@1
-    selectable_aliases: [primary-reasoning@1, cursor-auto@1, cursor-confidential@1]
+    selectable_aliases:
+      [
+        primary-reasoning@1,
+        cursor-auto@1,
+        cursor-confidential@1,
+        cursor-model-*,
+      ]
     interactive_fallback: disabled
 
 moa_policies:

@@ -22,7 +22,7 @@ def test_request_model_is_the_authoritative_certified_alias() -> None:
         "model"
     ]
 
-    assert model_schema["pattern"] == r"^[a-z][a-z0-9-]*@[1-9][0-9]*$"
+    assert model_schema["pattern"] == r"^(?:[a-z][a-z0-9-]*@[1-9][0-9]*|cursor-model-[0-9a-f]{2,1024}@1)$"
     assert "authoritative" in model_schema["description"].lower()
 
 

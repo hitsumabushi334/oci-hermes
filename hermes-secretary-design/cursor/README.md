@@ -140,3 +140,25 @@ Cursorへ渡す。Adapterは画像入力を黙ってText Markerへ変換しな�
 Stagingで再検証する。固定Hermes commitについて、RequestのPolicy AliasがAdapterまで
 byte一致することと、動的Policy Headerの対応有無も契約試験する。Headerが未対応でも
 Alias正本の経路を使用し、Core Forkへ切り替えない。
+
+## Dynamic Cursor models
+
+`GET /v1/models` keeps the two certified `auto` aliases and adds a readable alias for every
+other model advertised by the Cursor proxy. The alias format is
+`cursor-model-<slug>@1` (for example `cursor-model-anthropic-claude-4-1-opus@1`). The
+model ID never crosses the Hermes policy boundary. For example, select the alias returned by
+`hermes --provider cursor --model <alias> ...`. The Adapter refreshes the proxy catalog before
+resolving an alias and rejects aliases missing from that catalog. Dynamic aliases are
+`CONFIDENTIAL`-floor only; `PUBLIC` and `RESTRICTED` requests are denied.
+
+## Tool execution boundary
+
+The pinned CLI runtime has no `--no-tools` switch. The supervisor therefore forces the ACP
+route, whose initialize capabilities disable filesystem and terminal access. It also patches the
+chat-only workspace config with deny rules for `Read(**)`, `Write(**)`, and `Shell(*)` before
+launching the runtime. If the pinned runtime changes its config shape, startup fails closed
+instead of starting an unguarded Cursor Agent. Hermes remains the only Tool executor; the
+Adapter only validates the nonce/schema/allowlist envelope and converts it to OpenAI
+`tool_calls`.
+
+Startup coupling: configure HERMES_CURSOR_ADAPTER_KEY_FILE and the Gateway hook starts or reuses the Adapter after the proxy is healthy. Set HERMES_CURSOR_ADAPTER_AUTOSTART=false to opt out.

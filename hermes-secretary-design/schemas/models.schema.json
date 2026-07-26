@@ -63,7 +63,12 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": {"$ref": "#/$defs/aliasName"}
+          "items": {
+            "oneOf": [
+              {"$ref": "#/$defs/aliasName"},
+              {"const": "cursor-model-*"}
+            ]
+          }
         },
         "interactive_fallback": {"enum": ["explicit_user_confirmation", "disabled"]},
         "scheduled_fallback_chain": {

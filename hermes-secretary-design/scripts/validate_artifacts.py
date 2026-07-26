@@ -211,6 +211,8 @@ def validate_models(
     for profile_id, policy in policies.items():
         selectable = policy.get("selectable_aliases", [])
         unknown = set(selectable) - set(aliases)
+        if cursor.get("dynamic_models") is True:
+            unknown.discard("cursor-model-*")
         if unknown:
             add_error(
                 errors,

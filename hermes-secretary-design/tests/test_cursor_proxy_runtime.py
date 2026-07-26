@@ -79,6 +79,7 @@ def _build_minimal_proxy_archive() -> bytes:
     return _build_tar_bytes(
         {
             "package/dist/cli.js": b"ok",
+            "package/dist/lib/workspace.js": b"const minimalConfig = { permissions: { allow: [], deny: [] }, };",
             "package/node_modules/chrome-launcher/package.json": b"{}",
         }
     )
@@ -198,6 +199,7 @@ def test_runtime_archive_contains_cli_and_chrome_launcher() -> None:
 
     assert "package/dist/cli.js" in names
     assert "package/node_modules/chrome-launcher/package.json" in names
+    assert "package/dist/lib/workspace.js" in names
     assert DIGEST_FILE.read_text(encoding="utf-8").split()[1] == ARCHIVE_NAME
 
 
@@ -266,6 +268,62 @@ def test_extract_archive_is_atomic_and_rejects_unsafe_members(
         )
 
 
+def test_native_tool_policy_patches_runtime_workspace_config(
+    runtime_module: ModuleType, tmp_path: Path
+) -> None:
+    workspace_module = tmp_path / "package" / "dist" / "lib" / "workspace.js"
+    workspace_module.parent.mkdir(parents=True)
+    workspace_module.write_text(
+        "const minimalConfig = { permissions: { allow: [], deny: [] }, };",
+        encoding="utf-8",
+    )
+
+    patched = runtime_module.enforce_native_tool_deny_policy(tmp_path)
+
+    text = patched.read_text(encoding="utf-8")
+    assert runtime_module.NATIVE_TOOL_POLICY_MARKER in text
+    assert '"Read(**)"' in text
+    assert '"Write(**)"' in text
+    assert '"Shell(*)"' in text
+    assert runtime_module.enforce_native_tool_deny_policy(tmp_path) == patched
+
+
+def test_native_tool_policy_fails_closed_when_runtime_shape_changes(
+    runtime_module: ModuleType, tmp_path: Path
+) -> None:
+    workspace_module = tmp_path / "package" / "dist" / "lib" / "workspace.js"
+    workspace_module.parent.mkdir(parents=True)
+    workspace_module.write_text("const unsupported = true;", encoding="utf-8")
+
+    with pytest.raises(runtime_module.UnsafeArchiveError, match="policy shape"):
+        runtime_module.enforce_native_tool_deny_policy(tmp_path)
+
+
+def test_build_adapter_env_forwards_only_adapter_contract_and_scrubs_cursor_keys(
+    runtime_module: ModuleType, tmp_path: Path
+) -> None:
+    key_file = tmp_path / "adapter.key"
+    key_file.write_text("adapter-secret\\n", encoding="utf-8")
+    env = runtime_module.build_adapter_env(
+        {
+            "PATH": "C:\\\\Windows\\System32",
+            "HERMES_CURSOR_ADAPTER_KEY_FILE": str(key_file),
+            "HERMES_CURSOR_ADAPTER_PORT": "8764",
+            "CURSOR_API_KEY": "must-not-forward",
+            "CURSOR_AUTH_TOKEN": "must-not-forward",
+            "CURSOR_API_KEY_FILE": "must-not-forward",
+            "RANDOM_UNLISTED": "drop-me",
+        }
+    )
+
+    assert env["HERMES_CURSOR_ADAPTER_KEY_FILE"] == str(key_file)
+    assert env["HERMES_CURSOR_ADAPTER_PORT"] == "8764"
+    assert "CURSOR_API_KEY" not in env
+    assert "CURSOR_AUTH_TOKEN" not in env
+    assert "CURSOR_API_KEY_FILE" not in env
+    assert "RANDOM_UNLISTED" not in env
+
+
 def test_build_proxy_env_injects_child_auth_from_key_file(
     runtime_module: ModuleType, tmp_path: Path
 ) -> None:
@@ -286,6 +344,7 @@ def test_build_proxy_env_is_allowlisted_and_policy_locked(
         **{
             FORBIDDEN_ENV: "must-not-appear",
             "HERMES_CURSOR_ADAPTER_KEY_FILE": "/etc/hermes-secrets/cursor-adapter.key",
+            "CURSOR_AGENT_BIN": r"C:\Users\issho\AppData\Local\cursor-agent\agent.cmd",
             "CURSOR_BRIDGE_HOST": "127.0.0.1",
             "CURSOR_BRIDGE_MODE": "agent",
             "CURSOR_BRIDGE_CHAT_ONLY_WORKSPACE": "false",
@@ -305,6 +364,8 @@ def test_build_proxy_env_is_allowlisted_and_policy_locked(
     for key, value in REQUIRED_POLICY.items():
         assert env[key] == value
     assert env["CURSOR_BRIDGE_SANITIZE_POLICY"] == "telemetry-only"
+    assert env["CURSOR_BRIDGE_USE_ACP"] == "true"
+    assert env["CURSOR_AGENT_BIN"].endswith(r"cursor-agent\agent.cmd")
 
 
 @pytest.mark.parametrize(
@@ -498,6 +559,35 @@ def test_probe_loopback_health_can_require_expected_model(
         )
         is False
     )
+
+
+def test_adapter_autostart_is_enabled_by_contract_key_or_flag(runtime_module: ModuleType) -> None:
+    assert runtime_module.adapter_autostart_requested({"HERMES_CURSOR_ADAPTER_KEY_FILE": "key"}) is True
+    assert runtime_module.adapter_autostart_requested({"HERMES_CURSOR_ADAPTER_AUTOSTART": "true"}) is True
+    assert runtime_module.adapter_autostart_requested({"HERMES_CURSOR_ADAPTER_KEY_FILE": "key", "HERMES_CURSOR_ADAPTER_AUTOSTART": "false"}) is False
+
+
+def test_adapter_launch_uses_repository_entrypoint(runtime_module: ModuleType) -> None:
+    argv = runtime_module.adapter_launch_argv()
+    assert argv[0] == sys.executable
+    assert argv[1].endswith("scripts\\hermes_cursor_adapter.py")
+
+
+def test_adapter_launch_honors_explicit_entrypoint_override(runtime_module: ModuleType) -> None:
+    override = ROOT / "scripts" / "hermes_cursor_adapter.py"
+    argv = runtime_module.adapter_launch_argv({"HERMES_CURSOR_ADAPTER_SCRIPT": str(override)})
+    assert argv == [sys.executable, str(override)]
+
+
+def test_probe_adapter_health_requires_upstream_ok(runtime_module: ModuleType) -> None:
+    def opener(url, timeout=0):
+        return _FakeHealthResponse(
+            200,
+            {"Content-Type": "application/json"},
+            json.dumps({"status": "ok", "upstream": "ok"}).encode(),
+        )
+
+    assert runtime_module.probe_adapter_health("127.0.0.1", 8764, opener=opener) is True
 
 
 def test_proxy_launch_command_uses_node_without_shell(

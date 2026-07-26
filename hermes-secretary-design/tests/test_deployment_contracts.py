@@ -27,6 +27,14 @@ def test_all_primary_units_apply_baseline_hardening() -> None:
         assert "0.0.0.0" not in text
 
 
+def test_gateway_wants_adapter_at_startup_without_hard_dependency() -> None:
+    gateway = (SYSTEMD / "hermes-gateway.service").read_text(encoding="utf-8")
+
+    assert "After=network-online.target hermes-profile-manager.service hermes-shared-reference.service hermes-cursor-adapter.service" in gateway
+    assert "Wants=network-online.target hermes-cursor-adapter.service" in gateway
+    assert "Requires=hermes-cursor-adapter.service" not in gateway
+
+
 def test_cursor_proxy_launch_modes_are_exclusive() -> None:
     """Break caught: the adapter starts a second proxy path beside the gateway hook."""
     adapter = (SYSTEMD / "hermes-cursor-adapter.service").read_text(encoding="utf-8")

@@ -49,3 +49,10 @@ classification enforcement remain in the Hermes model-policy guard and adapter c
 - Transport: `chat_completions`
 - Vision: unsupported (`supports_vision=false`)
 - Model catalog: resolved from `{HERMES_CURSOR_ADAPTER_BASE_URL or base_url}/models`
+
+## 任意Cursorモデル
+
+Adapterの`/v1/models`は、Pinned Cursor Proxyが広告する全モデルを読みやすいaliasとして返します。
+`cursor-model-<slug>@1`（例: `cursor-model-anthropic-claude-4-1-opus@1`）をそのまま`--model`へ指定してください。
+HermesのProvider/Guardへ渡しません。動的Aliasは`CONFIDENTIAL` floorで、カタログにないAliasや
+`PUBLIC`/`RESTRICTED`分類はfail-closedで拒否されます。

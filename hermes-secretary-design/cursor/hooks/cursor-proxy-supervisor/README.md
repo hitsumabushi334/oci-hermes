@@ -78,3 +78,16 @@ The Cursor provider plugin and Adapter remain separate installables. Install
 and configure the adapter URL/key as documented in `cursor/provider-plugin/cursor/README.md`.
 Do not run a second proxy service on port `8765` unless it is the healthy listener this
 hook is intentionally configured to reuse.
+
+## Hermes startup coupling
+
+On Gateway startup the hook starts/reuses the proxy first, then starts/reuses
+`HERMES_CURSOR_ADAPTER_PORT` (default `8764`) when `HERMES_CURSOR_ADAPTER_KEY_FILE is configured unless HERMES_CURSOR_ADAPTER_AUTOSTART=false`. The adapter process is health-checked against `/health` and
+is tracked together with the proxy for shutdown. A failed adapter bootstrap marks Cursor
+unavailable without blocking the Gateway.
+
+The child proxy is forced through ACP (`CURSOR_BRIDGE_USE_ACP=true`) and the extracted pinned
+runtime receives a fail-closed native-tool deny policy. This is the CLI equivalent of OMP's
+provider-side tool boundary: Cursor never becomes the Hermes Tool executor.
+
+Startup coupling: the hook starts or reuses the Adapter when HERMES_CURSOR_ADAPTER_KEY_FILE is configured. Set HERMES_CURSOR_ADAPTER_AUTOSTART=false to opt out.

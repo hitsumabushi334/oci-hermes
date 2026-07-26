@@ -79,3 +79,12 @@ CatalogはProfile Model設定と同じ`validate → render → plan → apply �
 - 分類欠落の自由入力は`CONFIDENTIAL`として扱われる。
 - Hermes固定commitでAlias文字列がAdapterまでbyte一致する。
 - 動的Header未対応でも通常会話、SSE、Tool Result往復が動作する。
+
+## Dynamic model catalog
+
+`cursor-model-<slug>@1` is the listed dynamic alias form (for example,
+`cursor-model-anthropic-claude-4-1-opus@1`). The Adapter emits it from the authenticated proxy
+`/models` catalog, resolves it through a deterministic alias map, and checks catalog membership
+before forwarding the raw ID upstream. Legacy lowercase-hex aliases remain accepted but are no
+longer listed. Runtime Guard allows the dynamic token `cursor-model-*` only for profiles that
+explicitly list it and only at `CONFIDENTIAL` or stricter (never `RESTRICTED`) classification.
