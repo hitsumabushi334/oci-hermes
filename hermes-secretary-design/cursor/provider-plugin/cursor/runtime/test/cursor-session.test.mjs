@@ -11,6 +11,7 @@ import {
 } from "../gen/agent_pb.js";
 import {
   ConnectEnvelopeDecoder,
+  CursorBridgeServer,
   CursorConnectClient,
   CursorRunSession,
   encodeConnectEnvelope,
@@ -411,6 +412,235 @@ test("suspends for a Hermes tool result and resumes the same Cursor stream", asy
     assert.equal(receivedReadResult.result.case, "success");
     assert.match(secondResponse.text(), /HERMES_TOOL_OK/);
   } finally {
+    await agent.close();
+  }
+});
+
+
+function fakeCatalog() {
+  const record = Object.freeze({
+    alias: "cursor-model-composer-2-5@1",
+    requestModelId: "wire-composer-2-5-202607",
+    displayModelId: "composer-2.5",
+    displayName: "Composer 2.5",
+    maxMode: false,
+  });
+  return {
+    generation: 7,
+    async refresh() {
+      return this.listOpenAIModels();
+    },
+    async resolve(alias) {
+      if (alias !== record.alias) {
+        const error = new Error("CURSOR_MODEL_NOT_FOUND");
+        error.code = "CURSOR_MODEL_NOT_FOUND";
+        throw error;
+      }
+      return record;
+    },
+    listOpenAIModels() {
+      return [{
+        id: record.alias,
+        object: "model",
+        created: 0,
+        owned_by: "cursor-direct",
+        display_name: record.displayName,
+      }];
+    },
+  };
+}
+
+
+function bridgeOptions(overrides = {}) {
+  return {
+    host: "127.0.0.1",
+    port: 0,
+    localKey: "local-test-key",
+    build: `sha256:${"a".repeat(64)}`,
+    catalog: fakeCatalog(),
+    client: {},
+    ledger: new PendingRunLedger(),
+    ...overrides,
+  };
+}
+
+
+function authHeaders(key = "local-test-key") {
+  return {
+    authorization: `Bearer ${key}`,
+    "content-type": "application/json",
+  };
+}
+
+
+function parseSse(text) {
+  return text.split("\n")
+    .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+    .map((line) => JSON.parse(line.slice("data: ".length)));
+}
+
+
+test("loopback API rejects unsafe binds, bad auth, non-streaming, and large bodies", async () => {
+  const unsafe = new CursorBridgeServer(bridgeOptions({ host: "0.0.0.0" }));
+  await assert.rejects(
+    unsafe.listen(),
+    (error) => error.code === "CURSOR_BIND_NOT_LOOPBACK",
+  );
+
+  const bridge = new CursorBridgeServer(bridgeOptions({ maxBodyBytes: 256 }));
+  await bridge.listen();
+  try {
+    const healthResponse = await fetch(`${bridge.url}/health`);
+    assert.equal(healthResponse.status, 200);
+    assert.deepEqual(await healthResponse.json(), {
+      service: "hermes-cursor-direct",
+      protocol_version: 1,
+      build: `sha256:${"a".repeat(64)}`,
+      status: "healthy",
+    });
+
+    for (const headers of [{}, authHeaders("wrong-key")]) {
+      const response = await fetch(`${bridge.url}/v1/models`, { headers });
+      assert.equal(response.status, 401);
+      assert.equal((await response.json()).error.code, "CURSOR_LOCAL_AUTH_FAILED");
+    }
+
+    const nonStreaming = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        model: "cursor-model-composer-2-5@1",
+        messages: [{ role: "user", content: "hello" }],
+        stream: false,
+      }),
+    });
+    assert.equal(nonStreaming.status, 400);
+    assert.equal((await nonStreaming.json()).error.code, "CURSOR_STREAM_REQUIRED");
+
+    const tooLarge = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ value: "x".repeat(400) }),
+    });
+    assert.equal(tooLarge.status, 413);
+    assert.equal((await tooLarge.json()).error.code, "CURSOR_REQUEST_TOO_LARGE");
+  } finally {
+    await bridge.close();
+  }
+});
+
+
+test("OpenAI loopback API resumes a Hermes tool on one Cursor HTTP/2 stream", async () => {
+  let runRequest;
+  let cursorStream;
+  let cursorStreamCount = 0;
+  let readResult;
+  const agent = await startAgentServer((message, channel) => {
+    if (message.message.case === "runRequest") {
+      runRequest = message.message.value;
+      cursorStream = channel.stream;
+      cursorStreamCount += 1;
+      channel.send(serverMessage("execServerMessage", {
+        id: 17,
+        execId: "exec-http-read",
+        message: {
+          case: "readArgs",
+          value: {
+            path: "README.md",
+            toolCallId: "cursor-http-read",
+          },
+        },
+      }));
+      return;
+    }
+    if (
+      message.message.case === "execClientMessage"
+      && message.message.value.message.case === "readResult"
+    ) {
+      readResult = message.message.value.message.value;
+      channel.send(interaction("textDelta", { text: "HTTP_" }));
+      channel.send(interaction("textDelta", { text: "STREAM_OK" }));
+      channel.send(interaction("turnEnded"));
+      channel.endClean();
+    }
+  });
+  const bridge = new CursorBridgeServer(bridgeOptions({
+    client: new CursorConnectClient({
+      authority: agent.authority,
+      accessToken: "cursor-test-token",
+      clientVersion: "cli-test",
+      timeoutMs: 1_000,
+    }),
+  }));
+  await bridge.listen();
+
+  try {
+    const firstMessages = [{ role: "user", content: "Read README.md" }];
+    const tool = {
+      type: "function",
+      function: {
+        name: "read_file",
+        description: "Read a file through Hermes",
+        parameters: {
+          type: "object",
+          properties: { path: { type: "string" } },
+          required: ["path"],
+        },
+      },
+    };
+    const firstResponse = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        hermes_session_id: "hermes-http-session",
+        model: "cursor-model-composer-2-5@1",
+        messages: firstMessages,
+        tools: [tool],
+        stream: true,
+      }),
+    });
+    assert.equal(firstResponse.status, 200);
+    const firstEvents = parseSse(await firstResponse.text());
+    const toolCall = firstEvents
+      .flatMap((event) => event.choices ?? [])
+      .map((choice) => choice.delta?.tool_calls?.[0])
+      .find(Boolean);
+    assert.equal(toolCall.function.name, "read_file");
+    assert.equal(runRequest.modelDetails.modelId, "wire-composer-2-5-202607");
+    assert.equal(cursorStream.closed, false);
+
+    const continuationMessages = [
+      ...firstMessages,
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [toolCall],
+      },
+      {
+        role: "tool",
+        tool_call_id: toolCall.id,
+        content: JSON.stringify({ content: "# Hermes" }),
+      },
+    ];
+    const secondResponse = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        hermes_session_id: "hermes-http-session",
+        model: "cursor-model-composer-2-5@1",
+        messages: continuationMessages,
+        tools: [tool],
+        stream: true,
+      }),
+    });
+    assert.equal(secondResponse.status, 200);
+    const secondText = await secondResponse.text();
+    assert.match(secondText, /"content":"HTTP_"/);
+    assert.match(secondText, /"content":"STREAM_OK"/);
+    assert.equal(readResult.result.case, "success");
+    assert.equal(cursorStreamCount, 1);
+  } finally {
+    await bridge.close();
     await agent.close();
   }
 });

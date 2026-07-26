@@ -1,4 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import {
+  createHash,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
+import http from "node:http";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { create, toBinary } from "@bufbuild/protobuf";
 
@@ -20,6 +27,30 @@ import {
   UserMessageSchema,
 } from "../gen/agent_pb.js";
 import {
+  computeFileSha256,
+  generateCursorAuthParams,
+  isTokenExpiringSoon,
+  loadCredential,
+  loadLocalKey,
+  loginCursorToFile,
+  openDiagnosticFile,
+  persistCredential,
+  pollCursorAuth,
+  refreshCursorCredential,
+} from "./auth.mjs";
+import {
+  ConnectEnvelopeDecoder,
+  encodeConnectEnvelope,
+} from "./connect-framing.mjs";
+import { CursorConnectClient } from "./connect-client.mjs";
+import { DiagnosticSink } from "./diagnostics.mjs";
+import { CursorModelCatalog } from "./model-catalog.mjs";
+import { OpenAIStreamWriter } from "./openai-sse.mjs";
+import {
+  fingerprintHistory,
+  PendingRunLedger,
+} from "./pending-ledger.mjs";
+import {
   buildMcpToolDefinitions,
   encodeHermesResult,
   mapExecToHermesTool,
@@ -27,32 +58,29 @@ import {
 
 export const BRIDGE_PROTOCOL_VERSION = 1;
 
-export { CursorConnectClient } from "./connect-client.mjs";
-export { CursorModelCatalog } from "./model-catalog.mjs";
-export { OpenAIStreamWriter } from "./openai-sse.mjs";
-export {
-  fingerprintHistory,
-  PendingRunLedger,
-} from "./pending-ledger.mjs";
 export {
   buildMcpToolDefinitions,
+  computeFileSha256,
+  ConnectEnvelopeDecoder,
+  CursorConnectClient,
+  CursorModelCatalog,
+  DiagnosticSink,
+  encodeConnectEnvelope,
   encodeHermesResult,
-  mapExecToHermesTool,
-} from "./tool-bridge.mjs";
-export {
+  fingerprintHistory,
   generateCursorAuthParams,
   isTokenExpiringSoon,
   loadCredential,
+  loadLocalKey,
   loginCursorToFile,
+  mapExecToHermesTool,
+  openDiagnosticFile,
+  OpenAIStreamWriter,
+  PendingRunLedger,
   persistCredential,
   pollCursorAuth,
   refreshCursorCredential,
-} from "./auth.mjs";
-export { DiagnosticSink } from "./diagnostics.mjs";
-export {
-  ConnectEnvelopeDecoder,
-  encodeConnectEnvelope,
-} from "./connect-framing.mjs";
+};
 
 function deferred() {
   let resolve;
@@ -246,6 +274,10 @@ export class CursorRunSession {
       this.#fail(error?.code ?? "CURSOR_TOOL_RESULT_INVALID");
     }
     return this.phase.promise;
+  }
+
+  abort(code = "CURSOR_RUN_ABORTED") {
+    this.#fail(code);
   }
 
   #buildRunMessage(request) {
@@ -598,6 +630,546 @@ export class CursorRunSession {
 }
 
 
-export async function main() {
-  throw new Error("cursor direct bridge is not initialized");
+class CursorBridgeError extends Error {
+  constructor(code, status = 400) {
+    super(code);
+    this.name = "CursorBridgeError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+
+function localKeyMatches(header, expected) {
+  if (typeof header !== "string" || !header.startsWith("Bearer ")) {
+    return false;
+  }
+  const actual = Buffer.from(header.slice("Bearer ".length), "utf8");
+  const wanted = Buffer.from(expected, "utf8");
+  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
+}
+
+
+function continuationFrom(messages) {
+  const toolIndex = messages.length - 1;
+  const toolMessage = messages[toolIndex];
+  if (toolMessage?.role !== "tool" || !toolMessage.tool_call_id) {
+    return undefined;
+  }
+  for (let index = toolIndex - 1; index >= 0; index -= 1) {
+    const assistant = messages[index];
+    if (assistant?.role !== "assistant") {
+      continue;
+    }
+    const toolCall = assistant.tool_calls?.find(
+      (item) => item?.id === toolMessage.tool_call_id,
+    );
+    if (toolCall) {
+      return {
+        assistantIndex: index,
+        toolCall,
+        toolMessage,
+      };
+    }
+  }
+  throw new CursorBridgeError("CURSOR_TOOL_HISTORY_INVALID", 409);
+}
+
+
+export class CursorBridgeServer {
+  constructor({
+    host = "127.0.0.1",
+    port = 0,
+    localKey,
+    build,
+    catalog,
+    client,
+    ledger,
+    diagnostics,
+    maxBodyBytes = 1024 * 1024,
+    sessionOptions = {},
+    pendingTtlMs = 60_000,
+  }) {
+    this.host = host;
+    this.port = port;
+    this.localKey = localKey;
+    this.build = build;
+    this.catalog = catalog;
+    this.client = client;
+    this.ledger = ledger;
+    this.diagnostics = diagnostics;
+    this.maxBodyBytes = maxBodyBytes;
+    this.sessionOptions = sessionOptions;
+    this.pendingTtlMs = pendingTtlMs;
+    this.httpServer = null;
+    this.url = null;
+    this.pending = new Map();
+    this.activeSessions = new Set();
+  }
+
+  async listen() {
+    if (!["127.0.0.1", "::1", "localhost"].includes(this.host)) {
+      throw new CursorBridgeError("CURSOR_BIND_NOT_LOOPBACK");
+    }
+    if (typeof this.localKey !== "string" || !this.localKey) {
+      throw new CursorBridgeError("CURSOR_LOCAL_KEY_REQUIRED");
+    }
+    if (
+      typeof this.build !== "string"
+      || !/^sha256:[a-f0-9]{64}$/.test(this.build)
+    ) {
+      throw new CursorBridgeError("CURSOR_BUILD_ID_INVALID");
+    }
+    if (this.httpServer) {
+      throw new CursorBridgeError("CURSOR_SERVER_ALREADY_LISTENING");
+    }
+    await this.catalog.refresh();
+    const server = http.createServer((request, response) => {
+      void this.#route(request, response);
+    });
+    server.on("clientError", (_error, socket) => {
+      if (socket.writable) {
+        socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      }
+    });
+    await new Promise((resolve, reject) => {
+      const onError = (error) => {
+        server.off("listening", onListening);
+        reject(error);
+      };
+      const onListening = () => {
+        server.off("error", onError);
+        resolve();
+      };
+      server.once("error", onError);
+      server.once("listening", onListening);
+      server.listen(this.port, this.host);
+    });
+    this.httpServer = server;
+    const address = server.address();
+    const urlHost = this.host === "::1" ? "[::1]" : this.host;
+    this.url = `http://${urlHost}:${address.port}`;
+    this.diagnostics?.emit("server_started", { state: "healthy" });
+    return this;
+  }
+
+  async close() {
+    for (const session of this.activeSessions) {
+      session.abort("CURSOR_BRIDGE_SHUTDOWN");
+    }
+    this.activeSessions.clear();
+    this.pending.clear();
+    const server = this.httpServer;
+    this.httpServer = null;
+    this.url = null;
+    if (!server) {
+      return;
+    }
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  async #route(request, response) {
+    try {
+      const url = new URL(request.url, "http://loopback.invalid");
+      if (request.method === "GET" && url.pathname === "/health") {
+        this.#json(response, 200, {
+          service: "hermes-cursor-direct",
+          protocol_version: BRIDGE_PROTOCOL_VERSION,
+          build: this.build,
+          status: "healthy",
+        });
+        return;
+      }
+      if (!localKeyMatches(request.headers.authorization, this.localKey)) {
+        throw new CursorBridgeError("CURSOR_LOCAL_AUTH_FAILED", 401);
+      }
+      if (request.method === "GET" && url.pathname === "/v1/models") {
+        await this.catalog.refresh();
+        this.#json(response, 200, {
+          object: "list",
+          data: this.catalog.listOpenAIModels(),
+        });
+        return;
+      }
+      if (
+        request.method === "POST"
+        && url.pathname === "/v1/chat/completions"
+      ) {
+        const body = await this.#readJson(request);
+        await this.#chat(request, response, body);
+        return;
+      }
+      throw new CursorBridgeError("CURSOR_ROUTE_NOT_FOUND", 404);
+    } catch (error) {
+      if (response.writableEnded) {
+        return;
+      }
+      const code = (
+        typeof error?.code === "string"
+        ? error.code
+        : "CURSOR_BRIDGE_ERROR"
+      );
+      const status = Number.isInteger(error?.status) ? error.status : 502;
+      if (response.headersSent) {
+        response.end();
+      } else {
+        this.#jsonError(response, status, code);
+      }
+      this.diagnostics?.emit("request_failed", { error_code: code });
+    }
+  }
+
+  async #readJson(request) {
+    const contentLength = Number(request.headers["content-length"] ?? 0);
+    if (
+      (Number.isFinite(contentLength) && contentLength > this.maxBodyBytes)
+      || contentLength < 0
+    ) {
+      request.resume();
+      throw new CursorBridgeError("CURSOR_REQUEST_TOO_LARGE", 413);
+    }
+    const chunks = [];
+    let byteCount = 0;
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      request.on("data", (chunk) => {
+        if (settled) {
+          return;
+        }
+        byteCount += chunk.length;
+        if (byteCount > this.maxBodyBytes) {
+          settled = true;
+          request.resume();
+          reject(new CursorBridgeError("CURSOR_REQUEST_TOO_LARGE", 413));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      request.once("end", () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      });
+      request.once("error", () => {
+        if (!settled) {
+          settled = true;
+          reject(new CursorBridgeError("CURSOR_REQUEST_READ_FAILED"));
+        }
+      });
+      request.once("aborted", () => {
+        if (!settled) {
+          settled = true;
+          reject(new CursorBridgeError("CURSOR_REQUEST_ABORTED"));
+        }
+      });
+    });
+    try {
+      return JSON.parse(Buffer.concat(chunks, byteCount).toString("utf8"));
+    } catch {
+      throw new CursorBridgeError("CURSOR_REQUEST_JSON_INVALID");
+    }
+  }
+
+  async #chat(request, response, body) {
+    if (body?.stream !== true) {
+      throw new CursorBridgeError("CURSOR_STREAM_REQUIRED");
+    }
+    if (typeof body.model !== "string" || !body.model) {
+      throw new CursorBridgeError("CURSOR_MODEL_REQUIRED");
+    }
+    if (!Array.isArray(body.messages) || body.messages.length === 0) {
+      throw new CursorBridgeError("CURSOR_MESSAGES_REQUIRED");
+    }
+    if (body.tools !== undefined && !Array.isArray(body.tools)) {
+      throw new CursorBridgeError("CURSOR_TOOLS_INVALID");
+    }
+    this.#sweepPending();
+    const modelRecord = await this.catalog.resolve(body.model);
+    const streamWriter = new OpenAIStreamWriter(response, {
+      completionId: `chatcmpl-cursor-${randomUUID()}`,
+      model: body.model,
+    });
+    const continuation = continuationFrom(body.messages);
+    if (continuation) {
+      await this.#resumeChat(
+        body,
+        modelRecord,
+        continuation,
+        streamWriter,
+      );
+      return;
+    }
+
+    const historyFingerprint = fingerprintHistory(body.messages);
+    const hermesSessionId = (
+      typeof body.hermes_session_id === "string"
+      && body.hermes_session_id
+    ) || (
+      typeof request.headers["x-hermes-session-id"] === "string"
+      && request.headers["x-hermes-session-id"]
+    ) || `hermes-${randomUUID()}`;
+    const session = new CursorRunSession({
+      client: this.client,
+      ledger: this.ledger,
+      ...this.sessionOptions,
+    });
+    this.activeSessions.add(session);
+    try {
+      const phase = await session.start({
+        writer: streamWriter,
+        modelAlias: body.model,
+        modelRecord,
+        hermesSessionId,
+        historyFingerprint,
+        messages: body.messages,
+        tools: body.tools ?? [],
+      });
+      if (phase.status === "tool_pending") {
+        this.#storePending(phase, {
+          session,
+          hermesSessionId,
+          modelAlias: body.model,
+          ledgerHistoryFingerprint: historyFingerprint,
+          validationFingerprint: historyFingerprint,
+        });
+      } else {
+        this.activeSessions.delete(session);
+      }
+    } catch (error) {
+      this.activeSessions.delete(session);
+      streamWriter.failBeforeHeaders(
+        error?.code ?? "CURSOR_RUN_FAILED",
+        502,
+      );
+    }
+  }
+
+  async #resumeChat(body, _modelRecord, continuation, streamWriter) {
+    const openAIToolCallId = continuation.toolMessage.tool_call_id;
+    const pending = this.pending.get(openAIToolCallId);
+    if (!pending) {
+      throw new CursorBridgeError("CURSOR_PENDING_RESULT_UNKNOWN", 409);
+    }
+    if (pending.modelAlias !== body.model) {
+      throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
+    }
+    if (
+      body.hermes_session_id !== undefined
+      && body.hermes_session_id !== pending.hermesSessionId
+    ) {
+      throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
+    }
+    if (
+      continuation.toolCall.function?.name !== pending.toolName
+      || fingerprintHistory(
+        body.messages.slice(0, continuation.assistantIndex),
+      ) !== pending.validationFingerprint
+    ) {
+      throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
+    }
+    this.pending.delete(openAIToolCallId);
+    try {
+      const phase = await pending.session.resume({
+        writer: streamWriter,
+        openAIToolCallId,
+        toolName: pending.toolName,
+        toolMessage: continuation.toolMessage,
+        hermesSessionId: pending.hermesSessionId,
+        modelAlias: pending.modelAlias,
+        historyFingerprint: pending.ledgerHistoryFingerprint,
+      });
+      if (phase.status === "tool_pending") {
+        this.#storePending(phase, {
+          session: pending.session,
+          hermesSessionId: pending.hermesSessionId,
+          modelAlias: pending.modelAlias,
+          ledgerHistoryFingerprint: pending.ledgerHistoryFingerprint,
+          validationFingerprint: fingerprintHistory(body.messages),
+        });
+      } else {
+        this.activeSessions.delete(pending.session);
+      }
+    } catch (error) {
+      this.activeSessions.delete(pending.session);
+      streamWriter.failBeforeHeaders(
+        error?.code ?? "CURSOR_RUN_FAILED",
+        502,
+      );
+    }
+  }
+
+  #storePending(phase, metadata) {
+    this.pending.set(phase.openAIToolCallId, {
+      ...metadata,
+      toolName: phase.toolName,
+      expiresAt: Date.now() + this.pendingTtlMs,
+    });
+  }
+
+  #sweepPending() {
+    const now = Date.now();
+    for (const [toolCallId, pending] of this.pending) {
+      if (now > pending.expiresAt) {
+        this.pending.delete(toolCallId);
+        pending.session.abort("CURSOR_PENDING_RESULT_EXPIRED");
+        this.activeSessions.delete(pending.session);
+      }
+    }
+    this.ledger.sweepExpired();
+  }
+
+  #json(response, status, body) {
+    const encoded = Buffer.from(JSON.stringify(body), "utf8");
+    response.statusCode = status;
+    response.setHeader("content-type", "application/json; charset=utf-8");
+    response.setHeader("content-length", String(encoded.length));
+    response.setHeader("cache-control", "no-store");
+    response.end(encoded);
+  }
+
+  #jsonError(response, status, code) {
+    this.#json(response, status, {
+      error: {
+        message: code,
+        type: "cursor_direct_error",
+        code,
+      },
+    });
+  }
+}
+
+
+function parseMainArgs(argv) {
+  const values = new Map();
+  const allowed = new Set([
+    "--host",
+    "--port",
+    "--local-key-file",
+    "--cursor-credential-file",
+    "--diagnostics-file",
+  ]);
+  for (let index = 0; index < argv.length; index += 2) {
+    const name = argv[index];
+    const value = argv[index + 1];
+    if (!allowed.has(name) || typeof value !== "string" || !value) {
+      throw new CursorBridgeError("CURSOR_ARGUMENT_INVALID");
+    }
+    if (values.has(name)) {
+      throw new CursorBridgeError("CURSOR_ARGUMENT_DUPLICATE");
+    }
+    values.set(name, value);
+  }
+  const port = Number(values.get("--port") ?? 8764);
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+    throw new CursorBridgeError("CURSOR_PORT_INVALID");
+  }
+  const localKeyFile = values.get("--local-key-file");
+  const credentialFile = values.get("--cursor-credential-file");
+  if (!localKeyFile || !credentialFile) {
+    throw new CursorBridgeError("CURSOR_ARGUMENT_REQUIRED");
+  }
+  return {
+    host: values.get("--host") ?? "127.0.0.1",
+    port,
+    localKeyFile,
+    credentialFile,
+    diagnosticsFile: values.get("--diagnostics-file"),
+  };
+}
+
+
+export async function main(
+  argv = process.argv.slice(2),
+  dependencies = {},
+) {
+  const config = parseMainArgs(argv);
+  const localKey = await loadLocalKey(config.localKeyFile);
+  let credential = await loadCredential({
+    credentialFile: config.credentialFile,
+  });
+  const diagnosticFile = config.diagnosticsFile
+    ? await openDiagnosticFile(config.diagnosticsFile)
+    : null;
+  const diagnostics = dependencies.diagnostics ?? new DiagnosticSink({
+    write: diagnosticFile
+      ? (value) => diagnosticFile.write(value)
+      : (value) => process.stderr.write(value),
+  });
+  const getAccessToken = async () => {
+    if (
+      credential.refresh
+      && isTokenExpiringSoon(credential.access)
+    ) {
+      credential = await refreshCursorCredential(credential);
+    }
+    return credential.access;
+  };
+  const client = dependencies.client ?? new CursorConnectClient({
+    authority: dependencies.authority ?? "https://api2.cursor.sh",
+    getAccessToken,
+    clientVersion: "cli-2026.01.09-231024f",
+  });
+  const catalog = dependencies.catalog ?? new CursorModelCatalog({ client });
+  const ledger = dependencies.ledger ?? new PendingRunLedger();
+  const bundlePath = dependencies.bundlePath ?? process.argv[1];
+  const build = dependencies.build ?? await computeFileSha256(bundlePath);
+  const server = new CursorBridgeServer({
+    host: config.host,
+    port: config.port,
+    localKey,
+    build,
+    catalog,
+    client,
+    ledger,
+    diagnostics,
+  });
+  try {
+    await server.listen();
+  } catch (error) {
+    await diagnosticFile?.close();
+    throw error;
+  }
+  return {
+    server,
+    config,
+    async close() {
+      await server.close();
+      await diagnosticFile?.close();
+    },
+  };
+}
+
+
+const invokedPath = process.argv[1]
+  ? pathToFileURL(resolve(process.argv[1])).href
+  : "";
+if (invokedPath === import.meta.url) {
+  main().then((runtime) => {
+    let closing = false;
+    const close = async () => {
+      if (closing) {
+        return;
+      }
+      closing = true;
+      await runtime.close();
+    };
+    process.once("SIGINT", () => {
+      void close();
+    });
+    process.once("SIGTERM", () => {
+      void close();
+    });
+  }).catch((error) => {
+    const code = (
+      typeof error?.code === "string"
+      && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)
+    ) ? error.code : "CURSOR_BRIDGE_START_FAILED";
+    process.stderr.write(`${JSON.stringify({
+      event: "fatal",
+      error_code: code,
+    })}\n`);
+    process.exitCode = 1;
+  });
 }

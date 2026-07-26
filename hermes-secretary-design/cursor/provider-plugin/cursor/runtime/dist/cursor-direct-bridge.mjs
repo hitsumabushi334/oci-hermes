@@ -1,5 +1,12 @@
 // src/server.mjs
-import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
+import {
+  createHash as createHash3,
+  randomUUID as randomUUID2,
+  timingSafeEqual
+} from "node:crypto";
+import http from "node:http";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 // node_modules/@bufbuild/protobuf/dist/esm/is-message.js
 function isMessage(arg, schema) {
@@ -2208,7 +2215,7 @@ function createFileRegistry(...args) {
         if (seen.has(protoFileName)) {
           continue;
         }
-        const dep = resolve(protoFileName);
+        const dep = resolve2(protoFileName);
         if (!dep) {
           throw new Error(`Unable to resolve ${protoFileName}, imported by ${file.name}`);
         }
@@ -2222,7 +2229,7 @@ function createFileRegistry(...args) {
       return deps.concat(...deps.map(recurseDeps));
     };
     const input = args[0];
-    const resolve = args[1];
+    const resolve2 = args[1];
     const seen = /* @__PURE__ */ new Set();
     for (const file of [input, ...recurseDeps(input)].reverse()) {
       addFile(file, registry);
@@ -4477,6 +4484,1448 @@ var RequestContextResultSchema = /* @__PURE__ */ messageDesc(file_agent, 336);
 var RequestContextSuccessSchema = /* @__PURE__ */ messageDesc(file_agent, 337);
 var RequestContextSchema = /* @__PURE__ */ messageDesc(file_agent, 347);
 
+// src/auth.mjs
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  mkdir,
+  open,
+  readFile,
+  rename,
+  unlink
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
+var CURSOR_LOGIN_URL = "https://cursor.com/loginDeepControl";
+var CURSOR_POLL_URL = "https://api2.cursor.sh/auth/poll";
+var CURSOR_REFRESH_URL = "https://api2.cursor.sh/auth/exchange_user_api_key";
+var DEFAULT_EXPIRY_MS = 60 * 60 * 1e3;
+var JWT_SAFETY_WINDOW_MS = 5 * 60 * 1e3;
+var CursorCredentialError = class extends Error {
+  constructor(code, { status, retryable = false } = {}) {
+    super(code);
+    this.name = "CursorCredentialError";
+    this.code = code;
+    this.retryable = retryable;
+    if (status !== void 0) {
+      this.status = status;
+    }
+  }
+};
+function tokenExpiry(token, nowMs) {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts[1]) {
+      return nowMs + DEFAULT_EXPIRY_MS;
+    }
+    const payload = JSON.parse(
+      Buffer.from(parts[1], "base64url").toString("utf8")
+    );
+    if (Number.isFinite(payload?.exp)) {
+      return payload.exp * 1e3 - JWT_SAFETY_WINDOW_MS;
+    }
+  } catch {
+  }
+  return nowMs + DEFAULT_EXPIRY_MS;
+}
+function attachPersistencePath(credential, path) {
+  if (path) {
+    Object.defineProperty(credential, "persistPath", {
+      value: path,
+      enumerable: false,
+      writable: false
+    });
+  }
+  return credential;
+}
+function attachTokenPaths(credential, accessTokenFile, refreshTokenFile) {
+  Object.defineProperties(credential, {
+    accessTokenFile: {
+      value: accessTokenFile,
+      enumerable: false,
+      writable: false
+    },
+    refreshTokenFile: {
+      value: refreshTokenFile,
+      enumerable: false,
+      writable: false
+    }
+  });
+  return credential;
+}
+async function readRequiredSecret(path, code) {
+  let value;
+  try {
+    value = (await readFile(path, "utf8")).trim();
+  } catch {
+    throw new CursorCredentialError(code);
+  }
+  if (!value) {
+    throw new CursorCredentialError(code);
+  }
+  return value;
+}
+async function loadCredential(config) {
+  const nowMs = config.nowMs ?? Date.now();
+  if (config.credentialFile) {
+    let data;
+    try {
+      data = JSON.parse(await readFile(config.credentialFile, "utf8"));
+    } catch {
+      throw new CursorCredentialError("CURSOR_CREDENTIAL_FILE_INVALID");
+    }
+    if (typeof data?.access !== "string" || !data.access.trim()) {
+      throw new CursorCredentialError("CURSOR_CREDENTIAL_FILE_INVALID");
+    }
+    const access2 = data.access.trim();
+    const credential2 = {
+      access: access2,
+      expires: Number.isFinite(data.expires) ? data.expires : tokenExpiry(access2, nowMs)
+    };
+    if (typeof data.refresh === "string" && data.refresh.trim()) {
+      credential2.refresh = data.refresh.trim();
+    }
+    return attachPersistencePath(credential2, config.credentialFile);
+  }
+  const accessPath = config.accessTokenFile ?? config.legacyApiKeyFile;
+  if (!accessPath) {
+    throw new CursorCredentialError("CURSOR_CREDENTIAL_PATH_REQUIRED");
+  }
+  const access = await readRequiredSecret(
+    accessPath,
+    "CURSOR_ACCESS_TOKEN_FILE_INVALID"
+  );
+  const credential = {
+    access,
+    expires: tokenExpiry(access, nowMs)
+  };
+  if (config.refreshTokenFile) {
+    credential.refresh = await readRequiredSecret(
+      config.refreshTokenFile,
+      "CURSOR_REFRESH_TOKEN_FILE_INVALID"
+    );
+    return attachTokenPaths(
+      credential,
+      accessPath,
+      config.refreshTokenFile
+    );
+  }
+  return credential;
+}
+async function loadLocalKey(path) {
+  if (!path) {
+    throw new CursorCredentialError("CURSOR_LOCAL_KEY_PATH_REQUIRED");
+  }
+  return readRequiredSecret(path, "CURSOR_LOCAL_KEY_FILE_INVALID");
+}
+async function computeFileSha256(path) {
+  if (!path) {
+    throw new CursorCredentialError("CURSOR_BUNDLE_PATH_REQUIRED");
+  }
+  let bytes;
+  try {
+    bytes = await readFile(path);
+  } catch {
+    throw new CursorCredentialError("CURSOR_BUNDLE_READ_FAILED");
+  }
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+async function openDiagnosticFile(path) {
+  if (!path) {
+    throw new CursorCredentialError("CURSOR_DIAGNOSTICS_PATH_REQUIRED");
+  }
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    const handle = await open(path, "a", 384);
+    let queue = Promise.resolve();
+    return {
+      write(value) {
+        queue = queue.then(() => handle.write(String(value)));
+      },
+      async close() {
+        await queue;
+        await handle.close();
+      }
+    };
+  } catch {
+    throw new CursorCredentialError("CURSOR_DIAGNOSTICS_OPEN_FAILED");
+  }
+}
+function isTokenExpiringSoon(token, nowMs = Date.now(), thresholdSeconds = 300) {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts[1]) {
+      return true;
+    }
+    const payload = JSON.parse(
+      Buffer.from(parts[1], "base64url").toString("utf8")
+    );
+    return !Number.isFinite(payload?.exp) || payload.exp - Math.floor(nowMs / 1e3) < thresholdSeconds;
+  } catch {
+    return true;
+  }
+}
+async function persistSecret(path, body) {
+  const directory = dirname(path);
+  await mkdir(directory, { recursive: true });
+  const temporary = join(
+    directory,
+    `.${randomUUID()}.tmp-${process.pid}`
+  );
+  let handle;
+  try {
+    handle = await open(temporary, "wx", 384);
+    await handle.writeFile(body, "utf8");
+    await handle.sync();
+    await handle.close();
+    handle = void 0;
+    await rename(temporary, path);
+  } catch {
+    await handle?.close().catch(() => {
+    });
+    await unlink(temporary).catch(() => {
+    });
+    throw new CursorCredentialError("CURSOR_CREDENTIAL_WRITE_FAILED");
+  }
+}
+async function persistCredential(path, credential) {
+  if (!path) {
+    throw new CursorCredentialError("CURSOR_CREDENTIAL_PATH_REQUIRED");
+  }
+  const body = `${JSON.stringify({
+    access: credential.access,
+    refresh: credential.refresh,
+    expires: credential.expires
+  }, null, 2)}
+`;
+  await persistSecret(path, body);
+}
+async function refreshCursorCredential(credential, fetchImpl = fetch, nowMs = Date.now()) {
+  if (typeof credential.refresh !== "string" || !credential.refresh) {
+    throw new CursorCredentialError("CURSOR_REFRESH_TOKEN_REQUIRED");
+  }
+  let response;
+  try {
+    response = await fetchImpl(CURSOR_REFRESH_URL, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${credential.refresh}`,
+        "content-type": "application/json"
+      },
+      body: "{}"
+    });
+  } catch {
+    throw new CursorCredentialError("CURSOR_TOKEN_REFRESH_FAILED", {
+      retryable: true
+    });
+  }
+  if (!response.ok) {
+    throw new CursorCredentialError("CURSOR_TOKEN_REFRESH_FAILED", {
+      status: response.status,
+      retryable: response.status >= 500
+    });
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new CursorCredentialError("CURSOR_TOKEN_REFRESH_INVALID_RESPONSE", {
+      status: response.status
+    });
+  }
+  if (typeof data?.accessToken !== "string" || !data.accessToken) {
+    throw new CursorCredentialError("CURSOR_TOKEN_REFRESH_INVALID_RESPONSE", {
+      status: response.status
+    });
+  }
+  const refreshed = {
+    access: data.accessToken,
+    refresh: typeof data.refreshToken === "string" && data.refreshToken ? data.refreshToken : credential.refresh,
+    expires: tokenExpiry(data.accessToken, nowMs)
+  };
+  attachPersistencePath(refreshed, credential.persistPath);
+  if (credential.persistPath) {
+    await persistCredential(credential.persistPath, refreshed);
+  } else if (credential.accessTokenFile && credential.refreshTokenFile) {
+    await persistSecret(credential.accessTokenFile, `${refreshed.access}
+`);
+    await persistSecret(credential.refreshTokenFile, `${refreshed.refresh}
+`);
+    attachTokenPaths(
+      refreshed,
+      credential.accessTokenFile,
+      credential.refreshTokenFile
+    );
+  }
+  return refreshed;
+}
+function generateCursorAuthParams({
+  randomBytes: randomBytesImpl = randomBytes,
+  randomUUID: randomUUIDImpl = randomUUID
+} = {}) {
+  const verifier = Buffer.from(randomBytesImpl(32)).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const uuid = randomUUIDImpl();
+  const params = new URLSearchParams({
+    challenge,
+    uuid,
+    mode: "login",
+    redirectTarget: "cli"
+  });
+  return {
+    verifier,
+    challenge,
+    uuid,
+    loginUrl: `${CURSOR_LOGIN_URL}?${params.toString()}`
+  };
+}
+async function pollCursorAuth(uuid, verifier, {
+  fetchImpl = fetch,
+  sleep = (milliseconds) => new Promise(
+    (resolve2) => setTimeout(resolve2, milliseconds)
+  ),
+  maxAttempts = 150
+} = {}) {
+  let delay = 1e3;
+  let consecutiveErrors = 0;
+  const query = new URLSearchParams({ uuid, verifier });
+  const url = `${CURSOR_POLL_URL}?${query.toString()}`;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    await sleep(delay);
+    try {
+      const response = await fetchImpl(url);
+      if (response.status === 404) {
+        consecutiveErrors = 0;
+        delay = Math.min(delay * 1.2, 1e4);
+        continue;
+      }
+      if (!response.ok) {
+        throw new CursorCredentialError("CURSOR_AUTH_POLL_FAILED", {
+          status: response.status,
+          retryable: response.status >= 500
+        });
+      }
+      const data = await response.json();
+      if (typeof data?.accessToken !== "string" || typeof data?.refreshToken !== "string") {
+        throw new CursorCredentialError("CURSOR_AUTH_POLL_INVALID_RESPONSE");
+      }
+      return {
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken
+      };
+    } catch (error) {
+      consecutiveErrors += 1;
+      if (consecutiveErrors >= 3) {
+        if (error instanceof CursorCredentialError) {
+          throw error;
+        }
+        throw new CursorCredentialError("CURSOR_AUTH_POLL_FAILED", {
+          retryable: true
+        });
+      }
+    }
+  }
+  throw new CursorCredentialError("CURSOR_AUTH_POLL_TIMEOUT", {
+    retryable: true
+  });
+}
+async function loginCursorToFile({
+  credentialPath,
+  write,
+  nowMs = Date.now(),
+  generateAuthParams = generateCursorAuthParams,
+  pollAuth = pollCursorAuth
+}) {
+  const params = generateAuthParams();
+  write(`${params.loginUrl}
+`);
+  const tokens = await pollAuth(params.uuid, params.verifier);
+  const credential = {
+    access: tokens.accessToken,
+    refresh: tokens.refreshToken,
+    expires: tokenExpiry(tokens.accessToken, nowMs)
+  };
+  await persistCredential(credentialPath, credential);
+  return attachPersistencePath(credential, credentialPath);
+}
+
+// src/connect-framing.mjs
+var HEADER_BYTES = 5;
+var COMPRESSED_FLAG = 1;
+var END_STREAM_FLAG = 2;
+function encodeConnectEnvelope(payload, flags = 0) {
+  const body = Buffer.from(payload);
+  if (!Number.isInteger(flags) || flags < 0 || flags > 255) {
+    throw new RangeError("Connect envelope flags must be one byte");
+  }
+  if (body.length > 4294967295) {
+    throw new RangeError("Connect envelope payload exceeds uint32");
+  }
+  const encoded = Buffer.allocUnsafe(HEADER_BYTES + body.length);
+  encoded[0] = flags;
+  encoded.writeUInt32BE(body.length, 1);
+  body.copy(encoded, HEADER_BYTES);
+  return encoded;
+}
+var ConnectEnvelopeDecoder = class {
+  constructor({ maxFrameBytes }) {
+    if (!Number.isSafeInteger(maxFrameBytes) || maxFrameBytes < 0) {
+      throw new RangeError("maxFrameBytes must be a non-negative safe integer");
+    }
+    this.maxFrameBytes = maxFrameBytes;
+    this.header = Buffer.allocUnsafe(HEADER_BYTES);
+    this.headerBytes = 0;
+    this.flags = 0;
+    this.payloadLength = null;
+    this.payloadBytes = 0;
+    this.payloadChunks = [];
+  }
+  push(chunk) {
+    const input = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const frames = [];
+    let offset = 0;
+    while (offset < input.length) {
+      if (this.payloadLength === null) {
+        const remaining = HEADER_BYTES - this.headerBytes;
+        const byteCount = Math.min(remaining, input.length - offset);
+        input.copy(
+          this.header,
+          this.headerBytes,
+          offset,
+          offset + byteCount
+        );
+        this.headerBytes += byteCount;
+        offset += byteCount;
+        if (this.headerBytes < HEADER_BYTES) {
+          continue;
+        }
+        this.flags = this.header[0];
+        this.payloadLength = this.header.readUInt32BE(1);
+        if ((this.flags & COMPRESSED_FLAG) !== 0) {
+          this.#reset();
+          throw new Error("Connect envelope compression is unsupported");
+        }
+        if (this.payloadLength > this.maxFrameBytes) {
+          const declaredLength = this.payloadLength;
+          this.#reset();
+          throw new Error(
+            `Connect frame too large: ${declaredLength} > ${this.maxFrameBytes}`
+          );
+        }
+        if (this.payloadLength === 0) {
+          frames.push(this.#finishFrame());
+        }
+      }
+      if (this.payloadLength !== null) {
+        const remaining = this.payloadLength - this.payloadBytes;
+        const byteCount = Math.min(remaining, input.length - offset);
+        if (byteCount > 0) {
+          this.payloadChunks.push(input.subarray(offset, offset + byteCount));
+          this.payloadBytes += byteCount;
+          offset += byteCount;
+        }
+        if (this.payloadBytes === this.payloadLength) {
+          frames.push(this.#finishFrame());
+        }
+      }
+    }
+    return frames;
+  }
+  #finishFrame() {
+    const frame = {
+      flags: this.flags,
+      payload: Buffer.concat(this.payloadChunks, this.payloadLength),
+      endStream: (this.flags & END_STREAM_FLAG) !== 0
+    };
+    this.#reset();
+    return frame;
+  }
+  #reset() {
+    this.headerBytes = 0;
+    this.flags = 0;
+    this.payloadLength = null;
+    this.payloadBytes = 0;
+    this.payloadChunks = [];
+  }
+};
+
+// src/connect-client.mjs
+import http2 from "node:http2";
+var CursorConnectError = class extends Error {
+  constructor(code, { status, retryable = false } = {}) {
+    super(code);
+    this.name = "CursorConnectError";
+    this.code = code;
+    this.retryable = retryable;
+    if (status !== void 0) {
+      this.status = status;
+    }
+  }
+};
+var CursorConnectClient = class {
+  constructor({
+    authority = "https://api2.cursor.sh",
+    accessToken,
+    getAccessToken,
+    clientVersion,
+    timeoutMs = 3e4,
+    maxResponseBytes = 8 * 1024 * 1024,
+    ghostMode = true
+  }) {
+    this.authority = authority;
+    this.getAccessToken = getAccessToken ?? (async () => accessToken);
+    this.clientVersion = clientVersion;
+    this.timeoutMs = timeoutMs;
+    this.maxResponseBytes = maxResponseBytes;
+    this.ghostMode = ghostMode;
+  }
+  async unary(path, requestSchema, request, responseSchema) {
+    const accessToken = await this.getAccessToken();
+    if (typeof accessToken !== "string" || !accessToken) {
+      throw new CursorConnectError("CURSOR_ACCESS_TOKEN_REQUIRED");
+    }
+    const requestMessage = create(requestSchema, request ?? {});
+    const requestBody = Buffer.from(toBinary(requestSchema, requestMessage));
+    const session = http2.connect(this.authority);
+    return new Promise((resolve2, reject) => {
+      let settled = false;
+      let responseHeaders;
+      let responseBytes = 0;
+      const responseChunks = [];
+      const finish = (error, value, destroy = false) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (destroy) {
+          session.destroy();
+        } else {
+          session.close();
+        }
+        if (error) {
+          reject(error);
+        } else {
+          resolve2(value);
+        }
+      };
+      session.once("error", () => {
+        finish(
+          new CursorConnectError("CURSOR_CONNECT_FAILED", {
+            retryable: true
+          }),
+          void 0,
+          true
+        );
+      });
+      const stream = session.request({
+        ":method": "POST",
+        ":path": path,
+        "content-type": "application/proto",
+        "connect-protocol-version": "1",
+        authorization: `Bearer ${accessToken}`,
+        "x-ghost-mode": String(this.ghostMode),
+        "x-cursor-client-version": this.clientVersion,
+        "x-cursor-client-type": "cli"
+      });
+      stream.setTimeout(this.timeoutMs, () => {
+        stream.close(http2.constants.NGHTTP2_CANCEL);
+        finish(
+          new CursorConnectError("CURSOR_CONNECT_TIMEOUT", {
+            retryable: true
+          }),
+          void 0,
+          true
+        );
+      });
+      stream.once("error", () => {
+        finish(
+          new CursorConnectError("CURSOR_CONNECT_FAILED", {
+            retryable: true
+          }),
+          void 0,
+          true
+        );
+      });
+      stream.once("response", (headers) => {
+        responseHeaders = headers;
+        const status = Number(headers[":status"]);
+        if (!Number.isInteger(status) || status < 200 || status >= 300) {
+          stream.close(http2.constants.NGHTTP2_CANCEL);
+          finish(
+            new CursorConnectError("CURSOR_CONNECT_HTTP_ERROR", {
+              status,
+              retryable: status >= 500
+            }),
+            void 0,
+            true
+          );
+        }
+      });
+      stream.on("data", (chunk) => {
+        if (settled) {
+          return;
+        }
+        responseBytes += chunk.length;
+        if (responseBytes > this.maxResponseBytes) {
+          stream.close(http2.constants.NGHTTP2_CANCEL);
+          finish(
+            new CursorConnectError("CURSOR_CONNECT_RESPONSE_TOO_LARGE"),
+            void 0,
+            true
+          );
+          return;
+        }
+        responseChunks.push(chunk);
+      });
+      stream.once("end", () => {
+        if (settled) {
+          return;
+        }
+        try {
+          const body = Buffer.concat(responseChunks, responseBytes);
+          const contentType = String(responseHeaders?.["content-type"] ?? "");
+          let protobuf = body;
+          if (contentType.startsWith("application/connect+proto")) {
+            const frames = new ConnectEnvelopeDecoder({
+              maxFrameBytes: this.maxResponseBytes
+            }).push(body);
+            const messageFrame = frames.find((frame) => !frame.endStream);
+            if (!messageFrame) {
+              throw new CursorConnectError(
+                "CURSOR_CONNECT_RESPONSE_MISSING_MESSAGE"
+              );
+            }
+            protobuf = messageFrame.payload;
+          }
+          const message = fromBinary(responseSchema, protobuf);
+          finish(void 0, message);
+        } catch (error) {
+          finish(
+            error instanceof CursorConnectError ? error : new CursorConnectError("CURSOR_CONNECT_INVALID_RESPONSE"),
+            void 0,
+            true
+          );
+        }
+      });
+      stream.end(requestBody);
+    });
+  }
+  async openRun({
+    path = "/agent.v1.AgentService/Run",
+    requestSchema,
+    responseSchema,
+    onMessage,
+    firstEventTimeoutMs = this.timeoutMs,
+    idleTimeoutMs = this.timeoutMs
+  }) {
+    const accessToken = await this.getAccessToken();
+    if (typeof accessToken !== "string" || !accessToken) {
+      throw new CursorConnectError("CURSOR_ACCESS_TOKEN_REQUIRED");
+    }
+    const session = http2.connect(this.authority);
+    const decoder = new ConnectEnvelopeDecoder({
+      maxFrameBytes: this.maxResponseBytes
+    });
+    let stream;
+    let responseHeaders;
+    let settled = false;
+    let cleanConnectEnd = false;
+    let firstMessageSeen = false;
+    let idlePaused = false;
+    let firstEventTimer;
+    let idleTimer;
+    let closeGraceTimer;
+    let processing = Promise.resolve();
+    let resolveDone;
+    let rejectDone;
+    const done = new Promise((resolve2, reject) => {
+      resolveDone = resolve2;
+      rejectDone = reject;
+    });
+    const clearTimers = () => {
+      clearTimeout(firstEventTimer);
+      clearTimeout(idleTimer);
+      clearTimeout(closeGraceTimer);
+    };
+    const finish = (error, destroy = false) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimers();
+      if (destroy) {
+        stream?.close(http2.constants.NGHTTP2_CANCEL);
+        session.destroy();
+      } else {
+        session.close();
+      }
+      if (error) {
+        rejectDone(error);
+      } else {
+        resolveDone();
+      }
+    };
+    const fail = (code, options = {}) => {
+      finish(
+        code instanceof Error ? code : new CursorConnectError(code, options),
+        true
+      );
+    };
+    const armFirstEvent = () => {
+      if (firstMessageSeen || settled || !Number.isFinite(firstEventTimeoutMs) || firstEventTimeoutMs <= 0) {
+        return;
+      }
+      clearTimeout(firstEventTimer);
+      firstEventTimer = setTimeout(() => {
+        fail("CURSOR_CONNECT_FIRST_EVENT_TIMEOUT", { retryable: true });
+      }, firstEventTimeoutMs);
+      firstEventTimer.unref?.();
+    };
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      if (idlePaused || settled || !firstMessageSeen || !Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) {
+        return;
+      }
+      idleTimer = setTimeout(() => {
+        fail("CURSOR_CONNECT_IDLE_TIMEOUT", { retryable: true });
+      }, idleTimeoutMs);
+      idleTimer.unref?.();
+    };
+    const observeMessage = () => {
+      firstMessageSeen = true;
+      clearTimeout(firstEventTimer);
+      armIdle();
+    };
+    session.once("error", () => {
+      fail("CURSOR_CONNECT_FAILED", { retryable: true });
+    });
+    stream = session.request({
+      ":method": "POST",
+      ":path": path,
+      "content-type": "application/connect+proto",
+      "connect-protocol-version": "1",
+      te: "trailers",
+      authorization: `Bearer ${accessToken}`,
+      "x-ghost-mode": String(this.ghostMode),
+      "x-cursor-client-version": this.clientVersion,
+      "x-cursor-client-type": "cli",
+      "x-request-id": globalThis.crypto.randomUUID()
+    });
+    stream.once("response", (headers) => {
+      responseHeaders = headers;
+      const status = Number(headers[":status"]);
+      if (!Number.isInteger(status) || status < 200 || status >= 300) {
+        fail("CURSOR_CONNECT_HTTP_ERROR", {
+          status,
+          retryable: status >= 500
+        });
+        return;
+      }
+      const contentType = String(headers["content-type"] ?? "");
+      if (!contentType.startsWith("application/connect+proto")) {
+        fail("CURSOR_CONNECT_CONTENT_TYPE_INVALID");
+      }
+    });
+    stream.on("data", (chunk) => {
+      if (settled) {
+        return;
+      }
+      let frames;
+      try {
+        frames = decoder.push(chunk);
+      } catch {
+        fail("CURSOR_CONNECT_INVALID_RESPONSE");
+        return;
+      }
+      for (const frame of frames) {
+        if (frame.endStream) {
+          cleanConnectEnd = true;
+          try {
+            const trailer = JSON.parse(frame.payload.toString("utf8"));
+            if (trailer?.error) {
+              fail("CURSOR_CONNECT_END_ERROR");
+              return;
+            }
+          } catch {
+            fail("CURSOR_CONNECT_END_INVALID");
+            return;
+          }
+          continue;
+        }
+        observeMessage();
+        processing = processing.then(async () => {
+          const message = fromBinary(responseSchema, frame.payload);
+          await onMessage?.(message);
+        }).catch(() => {
+          fail("CURSOR_CONNECT_MESSAGE_HANDLER_FAILED");
+        });
+      }
+    });
+    stream.once("trailers", (trailers) => {
+      const status = String(trailers["grpc-status"] ?? "0");
+      if (status !== "0") {
+        fail("CURSOR_CONNECT_TRAILER_ERROR");
+      }
+    });
+    stream.once("error", () => {
+      fail("CURSOR_CONNECT_FAILED", { retryable: true });
+    });
+    stream.once("end", () => {
+      if (settled) {
+        return;
+      }
+      void processing.then(() => {
+        if (!cleanConnectEnd) {
+          fail("CURSOR_CONNECT_END_MISSING");
+          return;
+        }
+        finish();
+      });
+    });
+    return {
+      get responseHeaders() {
+        return responseHeaders;
+      },
+      get closed() {
+        return settled || stream.closed || stream.destroyed;
+      },
+      done,
+      write(message) {
+        if (settled || stream.closed || stream.destroyed) {
+          throw new CursorConnectError("CURSOR_CONNECT_STREAM_CLOSED");
+        }
+        const encoded = toBinary(
+          requestSchema,
+          create(requestSchema, message ?? {})
+        );
+        stream.write(encodeConnectEnvelope(encoded));
+        armFirstEvent();
+      },
+      pauseIdle() {
+        idlePaused = true;
+        clearTimeout(idleTimer);
+      },
+      resumeIdle() {
+        idlePaused = false;
+        armIdle();
+      },
+      expectClose(graceMs) {
+        clearTimeout(closeGraceTimer);
+        if (settled || !Number.isFinite(graceMs) || graceMs <= 0) {
+          return;
+        }
+        closeGraceTimer = setTimeout(() => {
+          fail("CURSOR_CONNECT_CLOSE_TIMEOUT", { retryable: true });
+        }, graceMs);
+        closeGraceTimer.unref?.();
+      },
+      close() {
+        if (!settled) {
+          stream.close();
+          finish();
+        }
+      },
+      destroy() {
+        fail("CURSOR_CONNECT_ABORTED");
+      }
+    };
+  }
+};
+
+// src/diagnostics.mjs
+var ALLOWED_FIELDS = /* @__PURE__ */ new Set([
+  "correlation_id",
+  "session_id",
+  "model_alias",
+  "model_display_id",
+  "request_model_id",
+  "catalog_generation",
+  "tool_name",
+  "exec_id",
+  "frame_type",
+  "byte_count",
+  "state",
+  "retryable",
+  "error_code"
+]);
+var DiagnosticSink = class {
+  constructor({ write, now = () => performance.now() }) {
+    if (typeof write !== "function") {
+      throw new TypeError("DiagnosticSink write must be a function");
+    }
+    this.write = write;
+    this.now = now;
+  }
+  emit(event, fields = {}) {
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(event)) {
+      throw new Error("invalid diagnostic event");
+    }
+    for (const [field, value] of Object.entries(fields)) {
+      if (!ALLOWED_FIELDS.has(field)) {
+        throw new Error(`forbidden diagnostic field: ${field}`);
+      }
+      if (value !== null && !["string", "number", "boolean"].includes(typeof value)) {
+        throw new Error(`invalid diagnostic value: ${field}`);
+      }
+    }
+    const record = {
+      event,
+      monotonic_ms: this.now(),
+      ...fields
+    };
+    this.write(`${JSON.stringify(record)}
+`);
+  }
+};
+
+// src/model-catalog.mjs
+var GET_USABLE_MODELS_PATH = "/agent.v1.AgentService/GetUsableModels";
+var CursorModelError = class extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "CursorModelError";
+    this.code = code;
+  }
+};
+function slugify(value) {
+  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+function buildCatalog(models) {
+  if (!Array.isArray(models)) {
+    throw new CursorModelError("CURSOR_MODEL_CATALOG_INVALID");
+  }
+  const sorted = [...models].sort((left, right) => left.modelId < right.modelId ? -1 : left.modelId > right.modelId ? 1 : 0);
+  const aliases = /* @__PURE__ */ new Map();
+  const collisionCounts = /* @__PURE__ */ new Map();
+  const wireIds = /* @__PURE__ */ new Set();
+  for (const details of sorted) {
+    if (typeof details.modelId !== "string" || !details.modelId) {
+      throw new CursorModelError("CURSOR_MODEL_CATALOG_INVALID");
+    }
+    if (wireIds.has(details.modelId)) {
+      throw new CursorModelError("CURSOR_MODEL_CATALOG_INVALID");
+    }
+    wireIds.add(details.modelId);
+    const display = details.displayName || details.displayNameShort || details.displayModelId || details.aliases?.[0] || details.modelId;
+    const slug = slugify(display);
+    if (!slug) {
+      throw new CursorModelError("CURSOR_MODEL_CATALOG_INVALID");
+    }
+    const collision = (collisionCounts.get(slug) ?? 0) + 1;
+    collisionCounts.set(slug, collision);
+    const numberedSlug = collision === 1 ? slug : `${slug}-${collision}`;
+    const alias = `cursor-model-${numberedSlug}@1`;
+    aliases.set(alias, Object.freeze({
+      alias,
+      requestModelId: details.modelId,
+      displayModelId: details.displayModelId || "",
+      displayName: details.displayName || details.displayNameShort || display,
+      maxMode: details.maxMode === true
+    }));
+  }
+  if (aliases.size === 0) {
+    throw new CursorModelError("CURSOR_MODEL_CATALOG_EMPTY");
+  }
+  return aliases;
+}
+var CursorModelCatalog = class {
+  constructor({
+    client,
+    ttlMs = 6e4,
+    now = Date.now
+  }) {
+    this.client = client;
+    this.ttlMs = ttlMs;
+    this.now = now;
+    this.generation = 0;
+    this.refreshedAt = null;
+    this.records = /* @__PURE__ */ new Map();
+  }
+  async refresh() {
+    try {
+      const response = await this.client.unary(
+        GET_USABLE_MODELS_PATH,
+        GetUsableModelsRequestSchema,
+        { customModelIds: [] },
+        GetUsableModelsResponseSchema
+      );
+      const nextRecords = buildCatalog(response.models);
+      this.records = nextRecords;
+      this.refreshedAt = this.now();
+      this.generation += 1;
+      return this.listOpenAIModels();
+    } catch (error) {
+      if (this.refreshedAt !== null && this.now() - this.refreshedAt <= this.ttlMs) {
+        return this.listOpenAIModels();
+      }
+      if (this.refreshedAt !== null) {
+        throw new CursorModelError("CURSOR_MODEL_CATALOG_STALE");
+      }
+      throw error;
+    }
+  }
+  async resolve(alias) {
+    if (this.refreshedAt !== null && this.now() - this.refreshedAt > this.ttlMs) {
+      throw new CursorModelError("CURSOR_MODEL_CATALOG_STALE");
+    }
+    const record = this.records.get(alias);
+    if (!record) {
+      throw new CursorModelError("CURSOR_MODEL_NOT_FOUND");
+    }
+    return record;
+  }
+  listOpenAIModels() {
+    return [...this.records.values()].map((record) => ({
+      id: record.alias,
+      object: "model",
+      created: 0,
+      owned_by: "cursor-direct",
+      display_name: record.displayName
+    }));
+  }
+};
+
+// src/openai-sse.mjs
+function safeErrorCode(value) {
+  return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : "CURSOR_DIRECT_ERROR";
+}
+var OpenAIStreamWriter = class {
+  constructor(response, {
+    completionId,
+    model,
+    now = Date.now
+  }) {
+    this.response = response;
+    this.completionId = completionId;
+    this.model = model;
+    this.now = now;
+    this.started = false;
+    this.closed = false;
+    this.sentRole = false;
+    this.hasVisibleOutput = false;
+  }
+  writeText(text) {
+    if (!text) {
+      return;
+    }
+    this.hasVisibleOutput = true;
+    this.#writeChunk({
+      choices: [{
+        index: 0,
+        delta: this.#withRole({ content: text }),
+        finish_reason: null
+      }]
+    });
+  }
+  writeReasoning(text) {
+    if (!text) {
+      return;
+    }
+    this.hasVisibleOutput = true;
+    this.#writeChunk({
+      choices: [{
+        index: 0,
+        delta: this.#withRole({ reasoning_content: text }),
+        finish_reason: null
+      }]
+    });
+  }
+  writeToolCall({
+    id,
+    name,
+    arguments: argumentText,
+    index = 0
+  }) {
+    this.hasVisibleOutput = true;
+    this.#writeChunk({
+      choices: [{
+        index: 0,
+        delta: this.#withRole({
+          tool_calls: [{
+            index,
+            id,
+            type: "function",
+            function: {
+              name,
+              arguments: argumentText
+            }
+          }]
+        }),
+        finish_reason: null
+      }]
+    });
+  }
+  finish(reason = "stop") {
+    if (this.closed) {
+      return;
+    }
+    this.#writeChunk({
+      choices: [{
+        index: 0,
+        delta: {},
+        finish_reason: reason
+      }]
+    });
+    this.#writeRaw("data: [DONE]\n\n");
+    this.closed = true;
+    this.response.end();
+  }
+  failBeforeHeaders(errorCode, status = 502) {
+    if (this.closed) {
+      return;
+    }
+    const code = safeErrorCode(errorCode);
+    const error = {
+      error: {
+        message: code,
+        type: "cursor_direct_error",
+        code
+      }
+    };
+    if (!this.started) {
+      this.response.statusCode = status;
+      this.response.setHeader(
+        "content-type",
+        "application/json; charset=utf-8"
+      );
+      this.closed = true;
+      this.response.end(JSON.stringify(error));
+      return;
+    }
+    this.#writeRaw(`data: ${JSON.stringify(error)}
+
+`);
+    this.#writeRaw("data: [DONE]\n\n");
+    this.closed = true;
+    this.response.end();
+  }
+  #start() {
+    if (this.started) {
+      return;
+    }
+    this.response.statusCode = 200;
+    this.response.setHeader(
+      "content-type",
+      "text/event-stream; charset=utf-8"
+    );
+    this.response.setHeader("cache-control", "no-cache, no-transform");
+    this.response.setHeader("connection", "keep-alive");
+    this.response.flushHeaders?.();
+    this.started = true;
+  }
+  #withRole(delta) {
+    if (this.sentRole) {
+      return delta;
+    }
+    this.sentRole = true;
+    return { role: "assistant", ...delta };
+  }
+  #writeChunk(fields) {
+    const chunk = {
+      id: this.completionId,
+      object: "chat.completion.chunk",
+      created: Math.floor(this.now() / 1e3),
+      model: this.model,
+      ...fields
+    };
+    this.#writeRaw(`data: ${JSON.stringify(chunk)}
+
+`);
+  }
+  #writeRaw(value) {
+    if (this.closed) {
+      return;
+    }
+    this.#start();
+    this.response.write(value);
+    this.response.flush?.();
+  }
+};
+
+// src/pending-ledger.mjs
+import { createHash as createHash2, randomBytes as randomBytes2 } from "node:crypto";
+var TERMINAL_STATES = /* @__PURE__ */ new Set(["ENDED", "FAILED"]);
+var DETACHED_KINDS = /* @__PURE__ */ new Set(["heartbeat", "checkpoint", "control"]);
+var PendingRunError = class extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "PendingRunError";
+    this.code = code;
+  }
+};
+function canonicalize(value, seen = /* @__PURE__ */ new Set()) {
+  if (value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      throw new TypeError("history contains a cycle");
+    }
+    seen.add(value);
+    const result = value.map((item) => canonicalize(item, seen));
+    seen.delete(value);
+    return result;
+  }
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    if (seen.has(value)) {
+      throw new TypeError("history contains a cycle");
+    }
+    seen.add(value);
+    const result = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] === void 0) {
+        throw new TypeError("history contains undefined");
+      }
+      result[key] = canonicalize(value[key], seen);
+    }
+    seen.delete(value);
+    return result;
+  }
+  throw new TypeError("history contains a non-JSON value");
+}
+function fingerprintHistory(history) {
+  const canonical = JSON.stringify(canonicalize(history));
+  return createHash2("sha256").update(canonical).digest("hex");
+}
+var PendingRunLedger = class {
+  constructor({
+    now = Date.now,
+    toolTtlMs = 3e4,
+    maxRuns = 16,
+    maxDetachedBytes = 64 * 1024,
+    randomBytes: randomBytesImpl = randomBytes2
+  } = {}) {
+    this.now = now;
+    this.toolTtlMs = toolTtlMs;
+    this.maxRuns = maxRuns;
+    this.maxDetachedBytes = maxDetachedBytes;
+    this.randomBytes = randomBytesImpl;
+    this.runs = /* @__PURE__ */ new Map();
+    this.pendingByToolCall = /* @__PURE__ */ new Map();
+  }
+  create({
+    hermesSessionId,
+    modelAlias,
+    historyFingerprint,
+    history,
+    cursorStream,
+    response
+  }) {
+    if (this.runs.size >= this.maxRuns) {
+      throw new PendingRunError(
+        "CURSOR_RUN_CAPACITY_EXCEEDED",
+        "run capacity exceeded"
+      );
+    }
+    const run = {
+      id: this.#opaqueId("run_cursor_"),
+      hermesSessionId,
+      modelAlias,
+      historyFingerprint: historyFingerprint ?? fingerprintHistory(history),
+      cursorStream,
+      response: null,
+      state: "RUNNING",
+      createdAt: this.now(),
+      updatedAt: this.now(),
+      idlePaused: false,
+      pending: null,
+      detachedBytes: 0,
+      detachedQueue: [],
+      errorCode: null
+    };
+    this.runs.set(run.id, run);
+    if (response) {
+      this.attachResponse(run.id, response);
+    }
+    return run;
+  }
+  markToolPending(runId, {
+    toolName,
+    cursorExecId,
+    cursorToolCallId
+  }) {
+    const run = this.#requireRun(runId);
+    if (run.state === "RUNNING_RESUMED" && run.pending?.claimed) {
+      this.pendingByToolCall.delete(run.pending.openAIToolCallId);
+      run.pending = null;
+    }
+    if (!["RUNNING", "RUNNING_RESUMED"].includes(run.state) || run.pending) {
+      throw new PendingRunError(
+        "CURSOR_RUN_STATE_INVALID",
+        "run cannot wait for a tool result"
+      );
+    }
+    run.state = "TOOL_PENDING";
+    const pending = {
+      openAIToolCallId: this.#opaqueId("call_cursor_"),
+      toolName,
+      cursorExecId,
+      cursorToolCallId,
+      expectedRole: "tool",
+      expiresAt: this.now() + this.toolTtlMs,
+      claimed: false
+    };
+    run.pending = pending;
+    run.state = "AWAITING_HERMES";
+    run.idlePaused = true;
+    run.updatedAt = this.now();
+    this.pendingByToolCall.set(pending.openAIToolCallId, run);
+    return pending;
+  }
+  claimResult({
+    openAIToolCallId,
+    hermesSessionId,
+    modelAlias,
+    historyFingerprint,
+    toolName,
+    role
+  }) {
+    const run = this.pendingByToolCall.get(openAIToolCallId);
+    if (!run) {
+      throw new PendingRunError(
+        "CURSOR_PENDING_RESULT_UNKNOWN",
+        "unknown pending result"
+      );
+    }
+    const pending = run.pending;
+    if (pending.claimed) {
+      throw new PendingRunError(
+        "CURSOR_PENDING_RESULT_ALREADY_CLAIMED",
+        "pending result already claimed"
+      );
+    }
+    if (this.now() > pending.expiresAt) {
+      this.#terminate(run, "FAILED", "CURSOR_PENDING_RESULT_EXPIRED", true);
+      throw new PendingRunError(
+        "CURSOR_PENDING_RESULT_EXPIRED",
+        "pending result expired"
+      );
+    }
+    const matches = run.state === "AWAITING_HERMES" && run.hermesSessionId === hermesSessionId && run.modelAlias === modelAlias && run.historyFingerprint === historyFingerprint && pending.toolName === toolName && pending.expectedRole === role;
+    if (!matches) {
+      throw new PendingRunError(
+        "CURSOR_PENDING_RESULT_MISMATCH",
+        "pending result mismatch"
+      );
+    }
+    pending.claimed = true;
+    run.state = "RUNNING_RESUMED";
+    run.idlePaused = false;
+    run.updatedAt = this.now();
+    return { run, pending };
+  }
+  attachResponse(runId, response) {
+    const run = this.#requireRun(runId);
+    run.response = response;
+    response.once?.("close", () => {
+      run.response = null;
+      if (TERMINAL_STATES.has(run.state)) {
+        return;
+      }
+      if (run.state !== "AWAITING_HERMES") {
+        this.fail(run.id, "CURSOR_DOWNSTREAM_DISCONNECTED");
+      }
+    });
+    return run;
+  }
+  queueDetached(runId, item) {
+    const run = this.#requireRun(runId);
+    if (run.state !== "AWAITING_HERMES") {
+      throw new PendingRunError(
+        "CURSOR_RUN_STATE_INVALID",
+        "run is not detached for a tool result"
+      );
+    }
+    if (!DETACHED_KINDS.has(item.kind)) {
+      this.#terminate(run, "FAILED", "CURSOR_DETACHED_MODEL_OUTPUT", true);
+      throw new PendingRunError(
+        "CURSOR_DETACHED_MODEL_OUTPUT",
+        "detached model output is forbidden"
+      );
+    }
+    if (!Number.isSafeInteger(item.byteCount) || item.byteCount < 0) {
+      throw new PendingRunError(
+        "CURSOR_DETACHED_SIZE_INVALID",
+        "detached byte count is invalid"
+      );
+    }
+    if (run.detachedBytes + item.byteCount > this.maxDetachedBytes) {
+      this.#terminate(run, "FAILED", "CURSOR_DETACHED_QUEUE_TOO_LARGE", true);
+      throw new PendingRunError(
+        "CURSOR_DETACHED_QUEUE_TOO_LARGE",
+        "detached queue is too large"
+      );
+    }
+    run.detachedBytes += item.byteCount;
+    run.detachedQueue.push(item);
+  }
+  drainDetached(runId) {
+    const run = this.#requireRun(runId);
+    const items = run.detachedQueue;
+    run.detachedQueue = [];
+    run.detachedBytes = 0;
+    return items;
+  }
+  complete(runId) {
+    const run = this.#requireRun(runId);
+    if (!["RUNNING", "RUNNING_RESUMED"].includes(run.state)) {
+      throw new PendingRunError(
+        "CURSOR_RUN_STATE_INVALID",
+        "run cannot complete in its current state"
+      );
+    }
+    return this.#terminate(run, "ENDED", null, false);
+  }
+  fail(runId, errorCode = "CURSOR_RUN_FAILED") {
+    const run = this.runs.get(runId);
+    if (!run) {
+      return void 0;
+    }
+    return this.#terminate(run, "FAILED", errorCode, true);
+  }
+  sweepExpired() {
+    const failed = [];
+    for (const run of [...this.runs.values()]) {
+      if (run.state === "AWAITING_HERMES" && run.pending && this.now() > run.pending.expiresAt) {
+        this.#terminate(
+          run,
+          "FAILED",
+          "CURSOR_PENDING_RESULT_EXPIRED",
+          true
+        );
+        failed.push(run.id);
+      }
+    }
+    return failed;
+  }
+  #opaqueId(prefix) {
+    return `${prefix}${this.randomBytes(24).toString("base64url")}`;
+  }
+  #requireRun(runId) {
+    const run = this.runs.get(runId);
+    if (!run) {
+      throw new PendingRunError("CURSOR_RUN_NOT_FOUND", "run not found");
+    }
+    return run;
+  }
+  #terminate(run, state, errorCode, destroyStream) {
+    run.state = state;
+    run.errorCode = errorCode;
+    run.idlePaused = false;
+    run.updatedAt = this.now();
+    if (run.pending) {
+      this.pendingByToolCall.delete(run.pending.openAIToolCallId);
+    }
+    this.runs.delete(run.id);
+    if (destroyStream) {
+      if (typeof run.cursorStream?.destroy === "function") {
+        run.cursorStream.destroy();
+      } else {
+        run.cursorStream?.close?.();
+      }
+    }
+    return run;
+  }
+};
+
 // src/tool-bridge.mjs
 var DEFAULT_MAX_RESULT_BYTES = 1024 * 1024;
 var CursorToolBridgeError = class extends Error {
@@ -5039,1427 +6488,22 @@ function encodeHermesResult(descriptorValue, toolMessage, { maxResultBytes = DEF
   });
 }
 
-// src/connect-client.mjs
-import http2 from "node:http2";
-
-// src/connect-framing.mjs
-var HEADER_BYTES = 5;
-var COMPRESSED_FLAG = 1;
-var END_STREAM_FLAG = 2;
-function encodeConnectEnvelope(payload, flags = 0) {
-  const body = Buffer.from(payload);
-  if (!Number.isInteger(flags) || flags < 0 || flags > 255) {
-    throw new RangeError("Connect envelope flags must be one byte");
-  }
-  if (body.length > 4294967295) {
-    throw new RangeError("Connect envelope payload exceeds uint32");
-  }
-  const encoded = Buffer.allocUnsafe(HEADER_BYTES + body.length);
-  encoded[0] = flags;
-  encoded.writeUInt32BE(body.length, 1);
-  body.copy(encoded, HEADER_BYTES);
-  return encoded;
-}
-var ConnectEnvelopeDecoder = class {
-  constructor({ maxFrameBytes }) {
-    if (!Number.isSafeInteger(maxFrameBytes) || maxFrameBytes < 0) {
-      throw new RangeError("maxFrameBytes must be a non-negative safe integer");
-    }
-    this.maxFrameBytes = maxFrameBytes;
-    this.header = Buffer.allocUnsafe(HEADER_BYTES);
-    this.headerBytes = 0;
-    this.flags = 0;
-    this.payloadLength = null;
-    this.payloadBytes = 0;
-    this.payloadChunks = [];
-  }
-  push(chunk) {
-    const input = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    const frames = [];
-    let offset = 0;
-    while (offset < input.length) {
-      if (this.payloadLength === null) {
-        const remaining = HEADER_BYTES - this.headerBytes;
-        const byteCount = Math.min(remaining, input.length - offset);
-        input.copy(
-          this.header,
-          this.headerBytes,
-          offset,
-          offset + byteCount
-        );
-        this.headerBytes += byteCount;
-        offset += byteCount;
-        if (this.headerBytes < HEADER_BYTES) {
-          continue;
-        }
-        this.flags = this.header[0];
-        this.payloadLength = this.header.readUInt32BE(1);
-        if ((this.flags & COMPRESSED_FLAG) !== 0) {
-          this.#reset();
-          throw new Error("Connect envelope compression is unsupported");
-        }
-        if (this.payloadLength > this.maxFrameBytes) {
-          const declaredLength = this.payloadLength;
-          this.#reset();
-          throw new Error(
-            `Connect frame too large: ${declaredLength} > ${this.maxFrameBytes}`
-          );
-        }
-        if (this.payloadLength === 0) {
-          frames.push(this.#finishFrame());
-        }
-      }
-      if (this.payloadLength !== null) {
-        const remaining = this.payloadLength - this.payloadBytes;
-        const byteCount = Math.min(remaining, input.length - offset);
-        if (byteCount > 0) {
-          this.payloadChunks.push(input.subarray(offset, offset + byteCount));
-          this.payloadBytes += byteCount;
-          offset += byteCount;
-        }
-        if (this.payloadBytes === this.payloadLength) {
-          frames.push(this.#finishFrame());
-        }
-      }
-    }
-    return frames;
-  }
-  #finishFrame() {
-    const frame = {
-      flags: this.flags,
-      payload: Buffer.concat(this.payloadChunks, this.payloadLength),
-      endStream: (this.flags & END_STREAM_FLAG) !== 0
-    };
-    this.#reset();
-    return frame;
-  }
-  #reset() {
-    this.headerBytes = 0;
-    this.flags = 0;
-    this.payloadLength = null;
-    this.payloadBytes = 0;
-    this.payloadChunks = [];
-  }
-};
-
-// src/connect-client.mjs
-var CursorConnectError = class extends Error {
-  constructor(code, { status, retryable = false } = {}) {
-    super(code);
-    this.name = "CursorConnectError";
-    this.code = code;
-    this.retryable = retryable;
-    if (status !== void 0) {
-      this.status = status;
-    }
-  }
-};
-var CursorConnectClient = class {
-  constructor({
-    authority = "https://api2.cursor.sh",
-    accessToken,
-    getAccessToken,
-    clientVersion,
-    timeoutMs = 3e4,
-    maxResponseBytes = 8 * 1024 * 1024,
-    ghostMode = true
-  }) {
-    this.authority = authority;
-    this.getAccessToken = getAccessToken ?? (async () => accessToken);
-    this.clientVersion = clientVersion;
-    this.timeoutMs = timeoutMs;
-    this.maxResponseBytes = maxResponseBytes;
-    this.ghostMode = ghostMode;
-  }
-  async unary(path, requestSchema, request, responseSchema) {
-    const accessToken = await this.getAccessToken();
-    if (typeof accessToken !== "string" || !accessToken) {
-      throw new CursorConnectError("CURSOR_ACCESS_TOKEN_REQUIRED");
-    }
-    const requestMessage = create(requestSchema, request ?? {});
-    const requestBody = Buffer.from(toBinary(requestSchema, requestMessage));
-    const session = http2.connect(this.authority);
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      let responseHeaders;
-      let responseBytes = 0;
-      const responseChunks = [];
-      const finish = (error, value, destroy = false) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        if (destroy) {
-          session.destroy();
-        } else {
-          session.close();
-        }
-        if (error) {
-          reject(error);
-        } else {
-          resolve(value);
-        }
-      };
-      session.once("error", () => {
-        finish(
-          new CursorConnectError("CURSOR_CONNECT_FAILED", {
-            retryable: true
-          }),
-          void 0,
-          true
-        );
-      });
-      const stream = session.request({
-        ":method": "POST",
-        ":path": path,
-        "content-type": "application/proto",
-        "connect-protocol-version": "1",
-        authorization: `Bearer ${accessToken}`,
-        "x-ghost-mode": String(this.ghostMode),
-        "x-cursor-client-version": this.clientVersion,
-        "x-cursor-client-type": "cli"
-      });
-      stream.setTimeout(this.timeoutMs, () => {
-        stream.close(http2.constants.NGHTTP2_CANCEL);
-        finish(
-          new CursorConnectError("CURSOR_CONNECT_TIMEOUT", {
-            retryable: true
-          }),
-          void 0,
-          true
-        );
-      });
-      stream.once("error", () => {
-        finish(
-          new CursorConnectError("CURSOR_CONNECT_FAILED", {
-            retryable: true
-          }),
-          void 0,
-          true
-        );
-      });
-      stream.once("response", (headers) => {
-        responseHeaders = headers;
-        const status = Number(headers[":status"]);
-        if (!Number.isInteger(status) || status < 200 || status >= 300) {
-          stream.close(http2.constants.NGHTTP2_CANCEL);
-          finish(
-            new CursorConnectError("CURSOR_CONNECT_HTTP_ERROR", {
-              status,
-              retryable: status >= 500
-            }),
-            void 0,
-            true
-          );
-        }
-      });
-      stream.on("data", (chunk) => {
-        if (settled) {
-          return;
-        }
-        responseBytes += chunk.length;
-        if (responseBytes > this.maxResponseBytes) {
-          stream.close(http2.constants.NGHTTP2_CANCEL);
-          finish(
-            new CursorConnectError("CURSOR_CONNECT_RESPONSE_TOO_LARGE"),
-            void 0,
-            true
-          );
-          return;
-        }
-        responseChunks.push(chunk);
-      });
-      stream.once("end", () => {
-        if (settled) {
-          return;
-        }
-        try {
-          const body = Buffer.concat(responseChunks, responseBytes);
-          const contentType = String(responseHeaders?.["content-type"] ?? "");
-          let protobuf = body;
-          if (contentType.startsWith("application/connect+proto")) {
-            const frames = new ConnectEnvelopeDecoder({
-              maxFrameBytes: this.maxResponseBytes
-            }).push(body);
-            const messageFrame = frames.find((frame) => !frame.endStream);
-            if (!messageFrame) {
-              throw new CursorConnectError(
-                "CURSOR_CONNECT_RESPONSE_MISSING_MESSAGE"
-              );
-            }
-            protobuf = messageFrame.payload;
-          }
-          const message = fromBinary(responseSchema, protobuf);
-          finish(void 0, message);
-        } catch (error) {
-          finish(
-            error instanceof CursorConnectError ? error : new CursorConnectError("CURSOR_CONNECT_INVALID_RESPONSE"),
-            void 0,
-            true
-          );
-        }
-      });
-      stream.end(requestBody);
-    });
-  }
-  async openRun({
-    path = "/agent.v1.AgentService/Run",
-    requestSchema,
-    responseSchema,
-    onMessage,
-    firstEventTimeoutMs = this.timeoutMs,
-    idleTimeoutMs = this.timeoutMs
-  }) {
-    const accessToken = await this.getAccessToken();
-    if (typeof accessToken !== "string" || !accessToken) {
-      throw new CursorConnectError("CURSOR_ACCESS_TOKEN_REQUIRED");
-    }
-    const session = http2.connect(this.authority);
-    const decoder = new ConnectEnvelopeDecoder({
-      maxFrameBytes: this.maxResponseBytes
-    });
-    let stream;
-    let responseHeaders;
-    let settled = false;
-    let cleanConnectEnd = false;
-    let firstMessageSeen = false;
-    let idlePaused = false;
-    let firstEventTimer;
-    let idleTimer;
-    let closeGraceTimer;
-    let processing = Promise.resolve();
-    let resolveDone;
-    let rejectDone;
-    const done = new Promise((resolve, reject) => {
-      resolveDone = resolve;
-      rejectDone = reject;
-    });
-    const clearTimers = () => {
-      clearTimeout(firstEventTimer);
-      clearTimeout(idleTimer);
-      clearTimeout(closeGraceTimer);
-    };
-    const finish = (error, destroy = false) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimers();
-      if (destroy) {
-        stream?.close(http2.constants.NGHTTP2_CANCEL);
-        session.destroy();
-      } else {
-        session.close();
-      }
-      if (error) {
-        rejectDone(error);
-      } else {
-        resolveDone();
-      }
-    };
-    const fail = (code, options = {}) => {
-      finish(
-        code instanceof Error ? code : new CursorConnectError(code, options),
-        true
-      );
-    };
-    const armFirstEvent = () => {
-      if (firstMessageSeen || settled || !Number.isFinite(firstEventTimeoutMs) || firstEventTimeoutMs <= 0) {
-        return;
-      }
-      clearTimeout(firstEventTimer);
-      firstEventTimer = setTimeout(() => {
-        fail("CURSOR_CONNECT_FIRST_EVENT_TIMEOUT", { retryable: true });
-      }, firstEventTimeoutMs);
-      firstEventTimer.unref?.();
-    };
-    const armIdle = () => {
-      clearTimeout(idleTimer);
-      if (idlePaused || settled || !firstMessageSeen || !Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) {
-        return;
-      }
-      idleTimer = setTimeout(() => {
-        fail("CURSOR_CONNECT_IDLE_TIMEOUT", { retryable: true });
-      }, idleTimeoutMs);
-      idleTimer.unref?.();
-    };
-    const observeMessage = () => {
-      firstMessageSeen = true;
-      clearTimeout(firstEventTimer);
-      armIdle();
-    };
-    session.once("error", () => {
-      fail("CURSOR_CONNECT_FAILED", { retryable: true });
-    });
-    stream = session.request({
-      ":method": "POST",
-      ":path": path,
-      "content-type": "application/connect+proto",
-      "connect-protocol-version": "1",
-      te: "trailers",
-      authorization: `Bearer ${accessToken}`,
-      "x-ghost-mode": String(this.ghostMode),
-      "x-cursor-client-version": this.clientVersion,
-      "x-cursor-client-type": "cli",
-      "x-request-id": globalThis.crypto.randomUUID()
-    });
-    stream.once("response", (headers) => {
-      responseHeaders = headers;
-      const status = Number(headers[":status"]);
-      if (!Number.isInteger(status) || status < 200 || status >= 300) {
-        fail("CURSOR_CONNECT_HTTP_ERROR", {
-          status,
-          retryable: status >= 500
-        });
-        return;
-      }
-      const contentType = String(headers["content-type"] ?? "");
-      if (!contentType.startsWith("application/connect+proto")) {
-        fail("CURSOR_CONNECT_CONTENT_TYPE_INVALID");
-      }
-    });
-    stream.on("data", (chunk) => {
-      if (settled) {
-        return;
-      }
-      let frames;
-      try {
-        frames = decoder.push(chunk);
-      } catch {
-        fail("CURSOR_CONNECT_INVALID_RESPONSE");
-        return;
-      }
-      for (const frame of frames) {
-        if (frame.endStream) {
-          cleanConnectEnd = true;
-          try {
-            const trailer = JSON.parse(frame.payload.toString("utf8"));
-            if (trailer?.error) {
-              fail("CURSOR_CONNECT_END_ERROR");
-              return;
-            }
-          } catch {
-            fail("CURSOR_CONNECT_END_INVALID");
-            return;
-          }
-          continue;
-        }
-        observeMessage();
-        processing = processing.then(async () => {
-          const message = fromBinary(responseSchema, frame.payload);
-          await onMessage?.(message);
-        }).catch(() => {
-          fail("CURSOR_CONNECT_MESSAGE_HANDLER_FAILED");
-        });
-      }
-    });
-    stream.once("trailers", (trailers) => {
-      const status = String(trailers["grpc-status"] ?? "0");
-      if (status !== "0") {
-        fail("CURSOR_CONNECT_TRAILER_ERROR");
-      }
-    });
-    stream.once("error", () => {
-      fail("CURSOR_CONNECT_FAILED", { retryable: true });
-    });
-    stream.once("end", () => {
-      if (settled) {
-        return;
-      }
-      void processing.then(() => {
-        if (!cleanConnectEnd) {
-          fail("CURSOR_CONNECT_END_MISSING");
-          return;
-        }
-        finish();
-      });
-    });
-    return {
-      get responseHeaders() {
-        return responseHeaders;
-      },
-      get closed() {
-        return settled || stream.closed || stream.destroyed;
-      },
-      done,
-      write(message) {
-        if (settled || stream.closed || stream.destroyed) {
-          throw new CursorConnectError("CURSOR_CONNECT_STREAM_CLOSED");
-        }
-        const encoded = toBinary(
-          requestSchema,
-          create(requestSchema, message ?? {})
-        );
-        stream.write(encodeConnectEnvelope(encoded));
-        armFirstEvent();
-      },
-      pauseIdle() {
-        idlePaused = true;
-        clearTimeout(idleTimer);
-      },
-      resumeIdle() {
-        idlePaused = false;
-        armIdle();
-      },
-      expectClose(graceMs) {
-        clearTimeout(closeGraceTimer);
-        if (settled || !Number.isFinite(graceMs) || graceMs <= 0) {
-          return;
-        }
-        closeGraceTimer = setTimeout(() => {
-          fail("CURSOR_CONNECT_CLOSE_TIMEOUT", { retryable: true });
-        }, graceMs);
-        closeGraceTimer.unref?.();
-      },
-      close() {
-        if (!settled) {
-          stream.close();
-          finish();
-        }
-      },
-      destroy() {
-        fail("CURSOR_CONNECT_ABORTED");
-      }
-    };
-  }
-};
-
-// src/model-catalog.mjs
-var GET_USABLE_MODELS_PATH = "/agent.v1.AgentService/GetUsableModels";
-var CursorModelError = class extends Error {
-  constructor(code) {
-    super(code);
-    this.name = "CursorModelError";
-    this.code = code;
-  }
-};
-function slugify(value) {
-  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-}
-function buildCatalog(models) {
-  if (!Array.isArray(models)) {
-    throw new CursorModelError("CURSOR_MODEL_CATALOG_INVALID");
-  }
-  const sorted = [...models].sort((left, right) => left.modelId < right.modelId ? -1 : left.modelId > right.modelId ? 1 : 0);
-  const aliases = /* @__PURE__ */ new Map();
-  const collisionCounts = /* @__PURE__ */ new Map();
-  const wireIds = /* @__PURE__ */ new Set();
-  for (const details of sorted) {
-    if (typeof details.modelId !== "string" || !details.modelId) {
-      throw new CursorModelError("CURSOR_MODEL_CATALOG_INVALID");
-    }
-    if (wireIds.has(details.modelId)) {
-      throw new CursorModelError("CURSOR_MODEL_CATALOG_INVALID");
-    }
-    wireIds.add(details.modelId);
-    const display = details.displayName || details.displayNameShort || details.displayModelId || details.aliases?.[0] || details.modelId;
-    const slug = slugify(display);
-    if (!slug) {
-      throw new CursorModelError("CURSOR_MODEL_CATALOG_INVALID");
-    }
-    const collision = (collisionCounts.get(slug) ?? 0) + 1;
-    collisionCounts.set(slug, collision);
-    const numberedSlug = collision === 1 ? slug : `${slug}-${collision}`;
-    const alias = `cursor-model-${numberedSlug}@1`;
-    aliases.set(alias, Object.freeze({
-      alias,
-      requestModelId: details.modelId,
-      displayModelId: details.displayModelId || "",
-      displayName: details.displayName || details.displayNameShort || display,
-      maxMode: details.maxMode === true
-    }));
-  }
-  if (aliases.size === 0) {
-    throw new CursorModelError("CURSOR_MODEL_CATALOG_EMPTY");
-  }
-  return aliases;
-}
-var CursorModelCatalog = class {
-  constructor({
-    client,
-    ttlMs = 6e4,
-    now = Date.now
-  }) {
-    this.client = client;
-    this.ttlMs = ttlMs;
-    this.now = now;
-    this.generation = 0;
-    this.refreshedAt = null;
-    this.records = /* @__PURE__ */ new Map();
-  }
-  async refresh() {
-    try {
-      const response = await this.client.unary(
-        GET_USABLE_MODELS_PATH,
-        GetUsableModelsRequestSchema,
-        { customModelIds: [] },
-        GetUsableModelsResponseSchema
-      );
-      const nextRecords = buildCatalog(response.models);
-      this.records = nextRecords;
-      this.refreshedAt = this.now();
-      this.generation += 1;
-      return this.listOpenAIModels();
-    } catch (error) {
-      if (this.refreshedAt !== null && this.now() - this.refreshedAt <= this.ttlMs) {
-        return this.listOpenAIModels();
-      }
-      if (this.refreshedAt !== null) {
-        throw new CursorModelError("CURSOR_MODEL_CATALOG_STALE");
-      }
-      throw error;
-    }
-  }
-  async resolve(alias) {
-    if (this.refreshedAt !== null && this.now() - this.refreshedAt > this.ttlMs) {
-      throw new CursorModelError("CURSOR_MODEL_CATALOG_STALE");
-    }
-    const record = this.records.get(alias);
-    if (!record) {
-      throw new CursorModelError("CURSOR_MODEL_NOT_FOUND");
-    }
-    return record;
-  }
-  listOpenAIModels() {
-    return [...this.records.values()].map((record) => ({
-      id: record.alias,
-      object: "model",
-      created: 0,
-      owned_by: "cursor-direct",
-      display_name: record.displayName
-    }));
-  }
-};
-
-// src/openai-sse.mjs
-function safeErrorCode(value) {
-  return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : "CURSOR_DIRECT_ERROR";
-}
-var OpenAIStreamWriter = class {
-  constructor(response, {
-    completionId,
-    model,
-    now = Date.now
-  }) {
-    this.response = response;
-    this.completionId = completionId;
-    this.model = model;
-    this.now = now;
-    this.started = false;
-    this.closed = false;
-    this.sentRole = false;
-    this.hasVisibleOutput = false;
-  }
-  writeText(text) {
-    if (!text) {
-      return;
-    }
-    this.hasVisibleOutput = true;
-    this.#writeChunk({
-      choices: [{
-        index: 0,
-        delta: this.#withRole({ content: text }),
-        finish_reason: null
-      }]
-    });
-  }
-  writeReasoning(text) {
-    if (!text) {
-      return;
-    }
-    this.hasVisibleOutput = true;
-    this.#writeChunk({
-      choices: [{
-        index: 0,
-        delta: this.#withRole({ reasoning_content: text }),
-        finish_reason: null
-      }]
-    });
-  }
-  writeToolCall({
-    id,
-    name,
-    arguments: argumentText,
-    index = 0
-  }) {
-    this.hasVisibleOutput = true;
-    this.#writeChunk({
-      choices: [{
-        index: 0,
-        delta: this.#withRole({
-          tool_calls: [{
-            index,
-            id,
-            type: "function",
-            function: {
-              name,
-              arguments: argumentText
-            }
-          }]
-        }),
-        finish_reason: null
-      }]
-    });
-  }
-  finish(reason = "stop") {
-    if (this.closed) {
-      return;
-    }
-    this.#writeChunk({
-      choices: [{
-        index: 0,
-        delta: {},
-        finish_reason: reason
-      }]
-    });
-    this.#writeRaw("data: [DONE]\n\n");
-    this.closed = true;
-    this.response.end();
-  }
-  failBeforeHeaders(errorCode, status = 502) {
-    if (this.closed) {
-      return;
-    }
-    const code = safeErrorCode(errorCode);
-    const error = {
-      error: {
-        message: code,
-        type: "cursor_direct_error",
-        code
-      }
-    };
-    if (!this.started) {
-      this.response.statusCode = status;
-      this.response.setHeader(
-        "content-type",
-        "application/json; charset=utf-8"
-      );
-      this.closed = true;
-      this.response.end(JSON.stringify(error));
-      return;
-    }
-    this.#writeRaw(`data: ${JSON.stringify(error)}
-
-`);
-    this.#writeRaw("data: [DONE]\n\n");
-    this.closed = true;
-    this.response.end();
-  }
-  #start() {
-    if (this.started) {
-      return;
-    }
-    this.response.statusCode = 200;
-    this.response.setHeader(
-      "content-type",
-      "text/event-stream; charset=utf-8"
-    );
-    this.response.setHeader("cache-control", "no-cache, no-transform");
-    this.response.setHeader("connection", "keep-alive");
-    this.response.flushHeaders?.();
-    this.started = true;
-  }
-  #withRole(delta) {
-    if (this.sentRole) {
-      return delta;
-    }
-    this.sentRole = true;
-    return { role: "assistant", ...delta };
-  }
-  #writeChunk(fields) {
-    const chunk = {
-      id: this.completionId,
-      object: "chat.completion.chunk",
-      created: Math.floor(this.now() / 1e3),
-      model: this.model,
-      ...fields
-    };
-    this.#writeRaw(`data: ${JSON.stringify(chunk)}
-
-`);
-  }
-  #writeRaw(value) {
-    if (this.closed) {
-      return;
-    }
-    this.#start();
-    this.response.write(value);
-    this.response.flush?.();
-  }
-};
-
-// src/pending-ledger.mjs
-import { createHash, randomBytes } from "node:crypto";
-var TERMINAL_STATES = /* @__PURE__ */ new Set(["ENDED", "FAILED"]);
-var DETACHED_KINDS = /* @__PURE__ */ new Set(["heartbeat", "checkpoint", "control"]);
-var PendingRunError = class extends Error {
-  constructor(code, message) {
-    super(message);
-    this.name = "PendingRunError";
-    this.code = code;
-  }
-};
-function canonicalize(value, seen = /* @__PURE__ */ new Set()) {
-  if (value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    if (seen.has(value)) {
-      throw new TypeError("history contains a cycle");
-    }
-    seen.add(value);
-    const result = value.map((item) => canonicalize(item, seen));
-    seen.delete(value);
-    return result;
-  }
-  if (value && Object.getPrototypeOf(value) === Object.prototype) {
-    if (seen.has(value)) {
-      throw new TypeError("history contains a cycle");
-    }
-    seen.add(value);
-    const result = {};
-    for (const key of Object.keys(value).sort()) {
-      if (value[key] === void 0) {
-        throw new TypeError("history contains undefined");
-      }
-      result[key] = canonicalize(value[key], seen);
-    }
-    seen.delete(value);
-    return result;
-  }
-  throw new TypeError("history contains a non-JSON value");
-}
-function fingerprintHistory(history) {
-  const canonical = JSON.stringify(canonicalize(history));
-  return createHash("sha256").update(canonical).digest("hex");
-}
-var PendingRunLedger = class {
-  constructor({
-    now = Date.now,
-    toolTtlMs = 3e4,
-    maxRuns = 16,
-    maxDetachedBytes = 64 * 1024,
-    randomBytes: randomBytesImpl = randomBytes
-  } = {}) {
-    this.now = now;
-    this.toolTtlMs = toolTtlMs;
-    this.maxRuns = maxRuns;
-    this.maxDetachedBytes = maxDetachedBytes;
-    this.randomBytes = randomBytesImpl;
-    this.runs = /* @__PURE__ */ new Map();
-    this.pendingByToolCall = /* @__PURE__ */ new Map();
-  }
-  create({
-    hermesSessionId,
-    modelAlias,
-    historyFingerprint,
-    history,
-    cursorStream,
-    response
-  }) {
-    if (this.runs.size >= this.maxRuns) {
-      throw new PendingRunError(
-        "CURSOR_RUN_CAPACITY_EXCEEDED",
-        "run capacity exceeded"
-      );
-    }
-    const run = {
-      id: this.#opaqueId("run_cursor_"),
-      hermesSessionId,
-      modelAlias,
-      historyFingerprint: historyFingerprint ?? fingerprintHistory(history),
-      cursorStream,
-      response: null,
-      state: "RUNNING",
-      createdAt: this.now(),
-      updatedAt: this.now(),
-      idlePaused: false,
-      pending: null,
-      detachedBytes: 0,
-      detachedQueue: [],
-      errorCode: null
-    };
-    this.runs.set(run.id, run);
-    if (response) {
-      this.attachResponse(run.id, response);
-    }
-    return run;
-  }
-  markToolPending(runId, {
-    toolName,
-    cursorExecId,
-    cursorToolCallId
-  }) {
-    const run = this.#requireRun(runId);
-    if (run.state === "RUNNING_RESUMED" && run.pending?.claimed) {
-      this.pendingByToolCall.delete(run.pending.openAIToolCallId);
-      run.pending = null;
-    }
-    if (!["RUNNING", "RUNNING_RESUMED"].includes(run.state) || run.pending) {
-      throw new PendingRunError(
-        "CURSOR_RUN_STATE_INVALID",
-        "run cannot wait for a tool result"
-      );
-    }
-    run.state = "TOOL_PENDING";
-    const pending = {
-      openAIToolCallId: this.#opaqueId("call_cursor_"),
-      toolName,
-      cursorExecId,
-      cursorToolCallId,
-      expectedRole: "tool",
-      expiresAt: this.now() + this.toolTtlMs,
-      claimed: false
-    };
-    run.pending = pending;
-    run.state = "AWAITING_HERMES";
-    run.idlePaused = true;
-    run.updatedAt = this.now();
-    this.pendingByToolCall.set(pending.openAIToolCallId, run);
-    return pending;
-  }
-  claimResult({
-    openAIToolCallId,
-    hermesSessionId,
-    modelAlias,
-    historyFingerprint,
-    toolName,
-    role
-  }) {
-    const run = this.pendingByToolCall.get(openAIToolCallId);
-    if (!run) {
-      throw new PendingRunError(
-        "CURSOR_PENDING_RESULT_UNKNOWN",
-        "unknown pending result"
-      );
-    }
-    const pending = run.pending;
-    if (pending.claimed) {
-      throw new PendingRunError(
-        "CURSOR_PENDING_RESULT_ALREADY_CLAIMED",
-        "pending result already claimed"
-      );
-    }
-    if (this.now() > pending.expiresAt) {
-      this.#terminate(run, "FAILED", "CURSOR_PENDING_RESULT_EXPIRED", true);
-      throw new PendingRunError(
-        "CURSOR_PENDING_RESULT_EXPIRED",
-        "pending result expired"
-      );
-    }
-    const matches = run.state === "AWAITING_HERMES" && run.hermesSessionId === hermesSessionId && run.modelAlias === modelAlias && run.historyFingerprint === historyFingerprint && pending.toolName === toolName && pending.expectedRole === role;
-    if (!matches) {
-      throw new PendingRunError(
-        "CURSOR_PENDING_RESULT_MISMATCH",
-        "pending result mismatch"
-      );
-    }
-    pending.claimed = true;
-    run.state = "RUNNING_RESUMED";
-    run.idlePaused = false;
-    run.updatedAt = this.now();
-    return { run, pending };
-  }
-  attachResponse(runId, response) {
-    const run = this.#requireRun(runId);
-    run.response = response;
-    response.once?.("close", () => {
-      run.response = null;
-      if (TERMINAL_STATES.has(run.state)) {
-        return;
-      }
-      if (run.state !== "AWAITING_HERMES") {
-        this.fail(run.id, "CURSOR_DOWNSTREAM_DISCONNECTED");
-      }
-    });
-    return run;
-  }
-  queueDetached(runId, item) {
-    const run = this.#requireRun(runId);
-    if (run.state !== "AWAITING_HERMES") {
-      throw new PendingRunError(
-        "CURSOR_RUN_STATE_INVALID",
-        "run is not detached for a tool result"
-      );
-    }
-    if (!DETACHED_KINDS.has(item.kind)) {
-      this.#terminate(run, "FAILED", "CURSOR_DETACHED_MODEL_OUTPUT", true);
-      throw new PendingRunError(
-        "CURSOR_DETACHED_MODEL_OUTPUT",
-        "detached model output is forbidden"
-      );
-    }
-    if (!Number.isSafeInteger(item.byteCount) || item.byteCount < 0) {
-      throw new PendingRunError(
-        "CURSOR_DETACHED_SIZE_INVALID",
-        "detached byte count is invalid"
-      );
-    }
-    if (run.detachedBytes + item.byteCount > this.maxDetachedBytes) {
-      this.#terminate(run, "FAILED", "CURSOR_DETACHED_QUEUE_TOO_LARGE", true);
-      throw new PendingRunError(
-        "CURSOR_DETACHED_QUEUE_TOO_LARGE",
-        "detached queue is too large"
-      );
-    }
-    run.detachedBytes += item.byteCount;
-    run.detachedQueue.push(item);
-  }
-  drainDetached(runId) {
-    const run = this.#requireRun(runId);
-    const items = run.detachedQueue;
-    run.detachedQueue = [];
-    run.detachedBytes = 0;
-    return items;
-  }
-  complete(runId) {
-    const run = this.#requireRun(runId);
-    if (!["RUNNING", "RUNNING_RESUMED"].includes(run.state)) {
-      throw new PendingRunError(
-        "CURSOR_RUN_STATE_INVALID",
-        "run cannot complete in its current state"
-      );
-    }
-    return this.#terminate(run, "ENDED", null, false);
-  }
-  fail(runId, errorCode = "CURSOR_RUN_FAILED") {
-    const run = this.runs.get(runId);
-    if (!run) {
-      return void 0;
-    }
-    return this.#terminate(run, "FAILED", errorCode, true);
-  }
-  sweepExpired() {
-    const failed = [];
-    for (const run of [...this.runs.values()]) {
-      if (run.state === "AWAITING_HERMES" && run.pending && this.now() > run.pending.expiresAt) {
-        this.#terminate(
-          run,
-          "FAILED",
-          "CURSOR_PENDING_RESULT_EXPIRED",
-          true
-        );
-        failed.push(run.id);
-      }
-    }
-    return failed;
-  }
-  #opaqueId(prefix) {
-    return `${prefix}${this.randomBytes(24).toString("base64url")}`;
-  }
-  #requireRun(runId) {
-    const run = this.runs.get(runId);
-    if (!run) {
-      throw new PendingRunError("CURSOR_RUN_NOT_FOUND", "run not found");
-    }
-    return run;
-  }
-  #terminate(run, state, errorCode, destroyStream) {
-    run.state = state;
-    run.errorCode = errorCode;
-    run.idlePaused = false;
-    run.updatedAt = this.now();
-    if (run.pending) {
-      this.pendingByToolCall.delete(run.pending.openAIToolCallId);
-    }
-    this.runs.delete(run.id);
-    if (destroyStream) {
-      if (typeof run.cursorStream?.destroy === "function") {
-        run.cursorStream.destroy();
-      } else {
-        run.cursorStream?.close?.();
-      }
-    }
-    return run;
-  }
-};
-
-// src/auth.mjs
-import { createHash as createHash2, randomBytes as randomBytes2, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  open,
-  readFile,
-  rename,
-  unlink
-} from "node:fs/promises";
-import { dirname, join } from "node:path";
-var CURSOR_LOGIN_URL = "https://cursor.com/loginDeepControl";
-var CURSOR_POLL_URL = "https://api2.cursor.sh/auth/poll";
-var CURSOR_REFRESH_URL = "https://api2.cursor.sh/auth/exchange_user_api_key";
-var DEFAULT_EXPIRY_MS = 60 * 60 * 1e3;
-var JWT_SAFETY_WINDOW_MS = 5 * 60 * 1e3;
-var CursorCredentialError = class extends Error {
-  constructor(code, { status, retryable = false } = {}) {
-    super(code);
-    this.name = "CursorCredentialError";
-    this.code = code;
-    this.retryable = retryable;
-    if (status !== void 0) {
-      this.status = status;
-    }
-  }
-};
-function tokenExpiry(token, nowMs) {
-  try {
-    const parts = token.split(".");
-    if (parts.length !== 3 || !parts[1]) {
-      return nowMs + DEFAULT_EXPIRY_MS;
-    }
-    const payload = JSON.parse(
-      Buffer.from(parts[1], "base64url").toString("utf8")
-    );
-    if (Number.isFinite(payload?.exp)) {
-      return payload.exp * 1e3 - JWT_SAFETY_WINDOW_MS;
-    }
-  } catch {
-  }
-  return nowMs + DEFAULT_EXPIRY_MS;
-}
-function attachPersistencePath(credential, path) {
-  if (path) {
-    Object.defineProperty(credential, "persistPath", {
-      value: path,
-      enumerable: false,
-      writable: false
-    });
-  }
-  return credential;
-}
-function attachTokenPaths(credential, accessTokenFile, refreshTokenFile) {
-  Object.defineProperties(credential, {
-    accessTokenFile: {
-      value: accessTokenFile,
-      enumerable: false,
-      writable: false
-    },
-    refreshTokenFile: {
-      value: refreshTokenFile,
-      enumerable: false,
-      writable: false
-    }
-  });
-  return credential;
-}
-async function readRequiredSecret(path, code) {
-  let value;
-  try {
-    value = (await readFile(path, "utf8")).trim();
-  } catch {
-    throw new CursorCredentialError(code);
-  }
-  if (!value) {
-    throw new CursorCredentialError(code);
-  }
-  return value;
-}
-async function loadCredential(config) {
-  const nowMs = config.nowMs ?? Date.now();
-  if (config.credentialFile) {
-    let data;
-    try {
-      data = JSON.parse(await readFile(config.credentialFile, "utf8"));
-    } catch {
-      throw new CursorCredentialError("CURSOR_CREDENTIAL_FILE_INVALID");
-    }
-    if (typeof data?.access !== "string" || !data.access.trim()) {
-      throw new CursorCredentialError("CURSOR_CREDENTIAL_FILE_INVALID");
-    }
-    const access2 = data.access.trim();
-    const credential2 = {
-      access: access2,
-      expires: Number.isFinite(data.expires) ? data.expires : tokenExpiry(access2, nowMs)
-    };
-    if (typeof data.refresh === "string" && data.refresh.trim()) {
-      credential2.refresh = data.refresh.trim();
-    }
-    return attachPersistencePath(credential2, config.credentialFile);
-  }
-  const accessPath = config.accessTokenFile ?? config.legacyApiKeyFile;
-  if (!accessPath) {
-    throw new CursorCredentialError("CURSOR_CREDENTIAL_PATH_REQUIRED");
-  }
-  const access = await readRequiredSecret(
-    accessPath,
-    "CURSOR_ACCESS_TOKEN_FILE_INVALID"
-  );
-  const credential = {
-    access,
-    expires: tokenExpiry(access, nowMs)
-  };
-  if (config.refreshTokenFile) {
-    credential.refresh = await readRequiredSecret(
-      config.refreshTokenFile,
-      "CURSOR_REFRESH_TOKEN_FILE_INVALID"
-    );
-    return attachTokenPaths(
-      credential,
-      accessPath,
-      config.refreshTokenFile
-    );
-  }
-  return credential;
-}
-function isTokenExpiringSoon(token, nowMs = Date.now(), thresholdSeconds = 300) {
-  try {
-    const parts = token.split(".");
-    if (parts.length !== 3 || !parts[1]) {
-      return true;
-    }
-    const payload = JSON.parse(
-      Buffer.from(parts[1], "base64url").toString("utf8")
-    );
-    return !Number.isFinite(payload?.exp) || payload.exp - Math.floor(nowMs / 1e3) < thresholdSeconds;
-  } catch {
-    return true;
-  }
-}
-async function persistSecret(path, body) {
-  const directory = dirname(path);
-  await mkdir(directory, { recursive: true });
-  const temporary = join(
-    directory,
-    `.${randomUUID()}.tmp-${process.pid}`
-  );
-  let handle;
-  try {
-    handle = await open(temporary, "wx", 384);
-    await handle.writeFile(body, "utf8");
-    await handle.sync();
-    await handle.close();
-    handle = void 0;
-    await rename(temporary, path);
-  } catch {
-    await handle?.close().catch(() => {
-    });
-    await unlink(temporary).catch(() => {
-    });
-    throw new CursorCredentialError("CURSOR_CREDENTIAL_WRITE_FAILED");
-  }
-}
-async function persistCredential(path, credential) {
-  if (!path) {
-    throw new CursorCredentialError("CURSOR_CREDENTIAL_PATH_REQUIRED");
-  }
-  const body = `${JSON.stringify({
-    access: credential.access,
-    refresh: credential.refresh,
-    expires: credential.expires
-  }, null, 2)}
-`;
-  await persistSecret(path, body);
-}
-async function refreshCursorCredential(credential, fetchImpl = fetch, nowMs = Date.now()) {
-  if (typeof credential.refresh !== "string" || !credential.refresh) {
-    throw new CursorCredentialError("CURSOR_REFRESH_TOKEN_REQUIRED");
-  }
-  let response;
-  try {
-    response = await fetchImpl(CURSOR_REFRESH_URL, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${credential.refresh}`,
-        "content-type": "application/json"
-      },
-      body: "{}"
-    });
-  } catch {
-    throw new CursorCredentialError("CURSOR_TOKEN_REFRESH_FAILED", {
-      retryable: true
-    });
-  }
-  if (!response.ok) {
-    throw new CursorCredentialError("CURSOR_TOKEN_REFRESH_FAILED", {
-      status: response.status,
-      retryable: response.status >= 500
-    });
-  }
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw new CursorCredentialError("CURSOR_TOKEN_REFRESH_INVALID_RESPONSE", {
-      status: response.status
-    });
-  }
-  if (typeof data?.accessToken !== "string" || !data.accessToken) {
-    throw new CursorCredentialError("CURSOR_TOKEN_REFRESH_INVALID_RESPONSE", {
-      status: response.status
-    });
-  }
-  const refreshed = {
-    access: data.accessToken,
-    refresh: typeof data.refreshToken === "string" && data.refreshToken ? data.refreshToken : credential.refresh,
-    expires: tokenExpiry(data.accessToken, nowMs)
-  };
-  attachPersistencePath(refreshed, credential.persistPath);
-  if (credential.persistPath) {
-    await persistCredential(credential.persistPath, refreshed);
-  } else if (credential.accessTokenFile && credential.refreshTokenFile) {
-    await persistSecret(credential.accessTokenFile, `${refreshed.access}
-`);
-    await persistSecret(credential.refreshTokenFile, `${refreshed.refresh}
-`);
-    attachTokenPaths(
-      refreshed,
-      credential.accessTokenFile,
-      credential.refreshTokenFile
-    );
-  }
-  return refreshed;
-}
-function generateCursorAuthParams({
-  randomBytes: randomBytesImpl = randomBytes2,
-  randomUUID: randomUUIDImpl = randomUUID
-} = {}) {
-  const verifier = Buffer.from(randomBytesImpl(32)).toString("base64url");
-  const challenge = createHash2("sha256").update(verifier).digest("base64url");
-  const uuid = randomUUIDImpl();
-  const params = new URLSearchParams({
-    challenge,
-    uuid,
-    mode: "login",
-    redirectTarget: "cli"
-  });
-  return {
-    verifier,
-    challenge,
-    uuid,
-    loginUrl: `${CURSOR_LOGIN_URL}?${params.toString()}`
-  };
-}
-async function pollCursorAuth(uuid, verifier, {
-  fetchImpl = fetch,
-  sleep = (milliseconds) => new Promise(
-    (resolve) => setTimeout(resolve, milliseconds)
-  ),
-  maxAttempts = 150
-} = {}) {
-  let delay = 1e3;
-  let consecutiveErrors = 0;
-  const query = new URLSearchParams({ uuid, verifier });
-  const url = `${CURSOR_POLL_URL}?${query.toString()}`;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    await sleep(delay);
-    try {
-      const response = await fetchImpl(url);
-      if (response.status === 404) {
-        consecutiveErrors = 0;
-        delay = Math.min(delay * 1.2, 1e4);
-        continue;
-      }
-      if (!response.ok) {
-        throw new CursorCredentialError("CURSOR_AUTH_POLL_FAILED", {
-          status: response.status,
-          retryable: response.status >= 500
-        });
-      }
-      const data = await response.json();
-      if (typeof data?.accessToken !== "string" || typeof data?.refreshToken !== "string") {
-        throw new CursorCredentialError("CURSOR_AUTH_POLL_INVALID_RESPONSE");
-      }
-      return {
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken
-      };
-    } catch (error) {
-      consecutiveErrors += 1;
-      if (consecutiveErrors >= 3) {
-        if (error instanceof CursorCredentialError) {
-          throw error;
-        }
-        throw new CursorCredentialError("CURSOR_AUTH_POLL_FAILED", {
-          retryable: true
-        });
-      }
-    }
-  }
-  throw new CursorCredentialError("CURSOR_AUTH_POLL_TIMEOUT", {
-    retryable: true
-  });
-}
-async function loginCursorToFile({
-  credentialPath,
-  write,
-  nowMs = Date.now(),
-  generateAuthParams = generateCursorAuthParams,
-  pollAuth = pollCursorAuth
-}) {
-  const params = generateAuthParams();
-  write(`${params.loginUrl}
-`);
-  const tokens = await pollAuth(params.uuid, params.verifier);
-  const credential = {
-    access: tokens.accessToken,
-    refresh: tokens.refreshToken,
-    expires: tokenExpiry(tokens.accessToken, nowMs)
-  };
-  await persistCredential(credentialPath, credential);
-  return attachPersistencePath(credential, credentialPath);
-}
-
-// src/diagnostics.mjs
-var ALLOWED_FIELDS = /* @__PURE__ */ new Set([
-  "correlation_id",
-  "session_id",
-  "model_alias",
-  "model_display_id",
-  "request_model_id",
-  "catalog_generation",
-  "tool_name",
-  "exec_id",
-  "frame_type",
-  "byte_count",
-  "state",
-  "retryable",
-  "error_code"
-]);
-var DiagnosticSink = class {
-  constructor({ write, now = () => performance.now() }) {
-    if (typeof write !== "function") {
-      throw new TypeError("DiagnosticSink write must be a function");
-    }
-    this.write = write;
-    this.now = now;
-  }
-  emit(event, fields = {}) {
-    if (!/^[a-z][a-z0-9_]{0,63}$/.test(event)) {
-      throw new Error("invalid diagnostic event");
-    }
-    for (const [field, value] of Object.entries(fields)) {
-      if (!ALLOWED_FIELDS.has(field)) {
-        throw new Error(`forbidden diagnostic field: ${field}`);
-      }
-      if (value !== null && !["string", "number", "boolean"].includes(typeof value)) {
-        throw new Error(`invalid diagnostic value: ${field}`);
-      }
-    }
-    const record = {
-      event,
-      monotonic_ms: this.now(),
-      ...fields
-    };
-    this.write(`${JSON.stringify(record)}
-`);
-  }
-};
-
 // src/server.mjs
 var BRIDGE_PROTOCOL_VERSION = 1;
 function deferred() {
-  let resolve;
+  let resolve2;
   let reject;
   const result = {
     settled: false,
     promise: new Promise((resolveValue, rejectValue) => {
-      resolve = resolveValue;
+      resolve2 = resolveValue;
       reject = rejectValue;
     })
   };
   result.resolve = (value) => {
     if (!result.settled) {
       result.settled = true;
-      resolve(value);
+      resolve2(value);
     }
   };
   result.reject = (error) => {
@@ -6618,6 +6662,9 @@ var CursorRunSession = class {
       this.#fail(error?.code ?? "CURSOR_TOOL_RESULT_INVALID");
     }
     return this.phase.promise;
+  }
+  abort(code = "CURSOR_RUN_ABORTED") {
+    this.#fail(code);
   }
   #buildRunMessage(request) {
     const messages = Array.isArray(request.messages) ? request.messages : [];
@@ -6942,12 +6989,491 @@ var CursorRunSession = class {
     this.phase?.reject(error);
   }
 };
-async function main() {
-  throw new Error("cursor direct bridge is not initialized");
+var CursorBridgeError = class extends Error {
+  constructor(code, status = 400) {
+    super(code);
+    this.name = "CursorBridgeError";
+    this.code = code;
+    this.status = status;
+  }
+};
+function localKeyMatches(header, expected) {
+  if (typeof header !== "string" || !header.startsWith("Bearer ")) {
+    return false;
+  }
+  const actual = Buffer.from(header.slice("Bearer ".length), "utf8");
+  const wanted = Buffer.from(expected, "utf8");
+  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
+}
+function continuationFrom(messages) {
+  const toolIndex = messages.length - 1;
+  const toolMessage = messages[toolIndex];
+  if (toolMessage?.role !== "tool" || !toolMessage.tool_call_id) {
+    return void 0;
+  }
+  for (let index = toolIndex - 1; index >= 0; index -= 1) {
+    const assistant = messages[index];
+    if (assistant?.role !== "assistant") {
+      continue;
+    }
+    const toolCall = assistant.tool_calls?.find(
+      (item) => item?.id === toolMessage.tool_call_id
+    );
+    if (toolCall) {
+      return {
+        assistantIndex: index,
+        toolCall,
+        toolMessage
+      };
+    }
+  }
+  throw new CursorBridgeError("CURSOR_TOOL_HISTORY_INVALID", 409);
+}
+var CursorBridgeServer = class {
+  constructor({
+    host = "127.0.0.1",
+    port = 0,
+    localKey,
+    build,
+    catalog,
+    client,
+    ledger,
+    diagnostics,
+    maxBodyBytes = 1024 * 1024,
+    sessionOptions = {},
+    pendingTtlMs = 6e4
+  }) {
+    this.host = host;
+    this.port = port;
+    this.localKey = localKey;
+    this.build = build;
+    this.catalog = catalog;
+    this.client = client;
+    this.ledger = ledger;
+    this.diagnostics = diagnostics;
+    this.maxBodyBytes = maxBodyBytes;
+    this.sessionOptions = sessionOptions;
+    this.pendingTtlMs = pendingTtlMs;
+    this.httpServer = null;
+    this.url = null;
+    this.pending = /* @__PURE__ */ new Map();
+    this.activeSessions = /* @__PURE__ */ new Set();
+  }
+  async listen() {
+    if (!["127.0.0.1", "::1", "localhost"].includes(this.host)) {
+      throw new CursorBridgeError("CURSOR_BIND_NOT_LOOPBACK");
+    }
+    if (typeof this.localKey !== "string" || !this.localKey) {
+      throw new CursorBridgeError("CURSOR_LOCAL_KEY_REQUIRED");
+    }
+    if (typeof this.build !== "string" || !/^sha256:[a-f0-9]{64}$/.test(this.build)) {
+      throw new CursorBridgeError("CURSOR_BUILD_ID_INVALID");
+    }
+    if (this.httpServer) {
+      throw new CursorBridgeError("CURSOR_SERVER_ALREADY_LISTENING");
+    }
+    await this.catalog.refresh();
+    const server = http.createServer((request, response) => {
+      void this.#route(request, response);
+    });
+    server.on("clientError", (_error, socket) => {
+      if (socket.writable) {
+        socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      }
+    });
+    await new Promise((resolve2, reject) => {
+      const onError = (error) => {
+        server.off("listening", onListening);
+        reject(error);
+      };
+      const onListening = () => {
+        server.off("error", onError);
+        resolve2();
+      };
+      server.once("error", onError);
+      server.once("listening", onListening);
+      server.listen(this.port, this.host);
+    });
+    this.httpServer = server;
+    const address = server.address();
+    const urlHost = this.host === "::1" ? "[::1]" : this.host;
+    this.url = `http://${urlHost}:${address.port}`;
+    this.diagnostics?.emit("server_started", { state: "healthy" });
+    return this;
+  }
+  async close() {
+    for (const session of this.activeSessions) {
+      session.abort("CURSOR_BRIDGE_SHUTDOWN");
+    }
+    this.activeSessions.clear();
+    this.pending.clear();
+    const server = this.httpServer;
+    this.httpServer = null;
+    this.url = null;
+    if (!server) {
+      return;
+    }
+    server.closeAllConnections?.();
+    await new Promise((resolve2) => server.close(resolve2));
+  }
+  async #route(request, response) {
+    try {
+      const url = new URL(request.url, "http://loopback.invalid");
+      if (request.method === "GET" && url.pathname === "/health") {
+        this.#json(response, 200, {
+          service: "hermes-cursor-direct",
+          protocol_version: BRIDGE_PROTOCOL_VERSION,
+          build: this.build,
+          status: "healthy"
+        });
+        return;
+      }
+      if (!localKeyMatches(request.headers.authorization, this.localKey)) {
+        throw new CursorBridgeError("CURSOR_LOCAL_AUTH_FAILED", 401);
+      }
+      if (request.method === "GET" && url.pathname === "/v1/models") {
+        await this.catalog.refresh();
+        this.#json(response, 200, {
+          object: "list",
+          data: this.catalog.listOpenAIModels()
+        });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
+        const body = await this.#readJson(request);
+        await this.#chat(request, response, body);
+        return;
+      }
+      throw new CursorBridgeError("CURSOR_ROUTE_NOT_FOUND", 404);
+    } catch (error) {
+      if (response.writableEnded) {
+        return;
+      }
+      const code = typeof error?.code === "string" ? error.code : "CURSOR_BRIDGE_ERROR";
+      const status = Number.isInteger(error?.status) ? error.status : 502;
+      if (response.headersSent) {
+        response.end();
+      } else {
+        this.#jsonError(response, status, code);
+      }
+      this.diagnostics?.emit("request_failed", { error_code: code });
+    }
+  }
+  async #readJson(request) {
+    const contentLength = Number(request.headers["content-length"] ?? 0);
+    if (Number.isFinite(contentLength) && contentLength > this.maxBodyBytes || contentLength < 0) {
+      request.resume();
+      throw new CursorBridgeError("CURSOR_REQUEST_TOO_LARGE", 413);
+    }
+    const chunks = [];
+    let byteCount = 0;
+    await new Promise((resolve2, reject) => {
+      let settled = false;
+      request.on("data", (chunk) => {
+        if (settled) {
+          return;
+        }
+        byteCount += chunk.length;
+        if (byteCount > this.maxBodyBytes) {
+          settled = true;
+          request.resume();
+          reject(new CursorBridgeError("CURSOR_REQUEST_TOO_LARGE", 413));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      request.once("end", () => {
+        if (!settled) {
+          settled = true;
+          resolve2();
+        }
+      });
+      request.once("error", () => {
+        if (!settled) {
+          settled = true;
+          reject(new CursorBridgeError("CURSOR_REQUEST_READ_FAILED"));
+        }
+      });
+      request.once("aborted", () => {
+        if (!settled) {
+          settled = true;
+          reject(new CursorBridgeError("CURSOR_REQUEST_ABORTED"));
+        }
+      });
+    });
+    try {
+      return JSON.parse(Buffer.concat(chunks, byteCount).toString("utf8"));
+    } catch {
+      throw new CursorBridgeError("CURSOR_REQUEST_JSON_INVALID");
+    }
+  }
+  async #chat(request, response, body) {
+    if (body?.stream !== true) {
+      throw new CursorBridgeError("CURSOR_STREAM_REQUIRED");
+    }
+    if (typeof body.model !== "string" || !body.model) {
+      throw new CursorBridgeError("CURSOR_MODEL_REQUIRED");
+    }
+    if (!Array.isArray(body.messages) || body.messages.length === 0) {
+      throw new CursorBridgeError("CURSOR_MESSAGES_REQUIRED");
+    }
+    if (body.tools !== void 0 && !Array.isArray(body.tools)) {
+      throw new CursorBridgeError("CURSOR_TOOLS_INVALID");
+    }
+    this.#sweepPending();
+    const modelRecord = await this.catalog.resolve(body.model);
+    const streamWriter = new OpenAIStreamWriter(response, {
+      completionId: `chatcmpl-cursor-${randomUUID2()}`,
+      model: body.model
+    });
+    const continuation = continuationFrom(body.messages);
+    if (continuation) {
+      await this.#resumeChat(
+        body,
+        modelRecord,
+        continuation,
+        streamWriter
+      );
+      return;
+    }
+    const historyFingerprint = fingerprintHistory(body.messages);
+    const hermesSessionId = typeof body.hermes_session_id === "string" && body.hermes_session_id || typeof request.headers["x-hermes-session-id"] === "string" && request.headers["x-hermes-session-id"] || `hermes-${randomUUID2()}`;
+    const session = new CursorRunSession({
+      client: this.client,
+      ledger: this.ledger,
+      ...this.sessionOptions
+    });
+    this.activeSessions.add(session);
+    try {
+      const phase = await session.start({
+        writer: streamWriter,
+        modelAlias: body.model,
+        modelRecord,
+        hermesSessionId,
+        historyFingerprint,
+        messages: body.messages,
+        tools: body.tools ?? []
+      });
+      if (phase.status === "tool_pending") {
+        this.#storePending(phase, {
+          session,
+          hermesSessionId,
+          modelAlias: body.model,
+          ledgerHistoryFingerprint: historyFingerprint,
+          validationFingerprint: historyFingerprint
+        });
+      } else {
+        this.activeSessions.delete(session);
+      }
+    } catch (error) {
+      this.activeSessions.delete(session);
+      streamWriter.failBeforeHeaders(
+        error?.code ?? "CURSOR_RUN_FAILED",
+        502
+      );
+    }
+  }
+  async #resumeChat(body, _modelRecord, continuation, streamWriter) {
+    const openAIToolCallId = continuation.toolMessage.tool_call_id;
+    const pending = this.pending.get(openAIToolCallId);
+    if (!pending) {
+      throw new CursorBridgeError("CURSOR_PENDING_RESULT_UNKNOWN", 409);
+    }
+    if (pending.modelAlias !== body.model) {
+      throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
+    }
+    if (body.hermes_session_id !== void 0 && body.hermes_session_id !== pending.hermesSessionId) {
+      throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
+    }
+    if (continuation.toolCall.function?.name !== pending.toolName || fingerprintHistory(
+      body.messages.slice(0, continuation.assistantIndex)
+    ) !== pending.validationFingerprint) {
+      throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
+    }
+    this.pending.delete(openAIToolCallId);
+    try {
+      const phase = await pending.session.resume({
+        writer: streamWriter,
+        openAIToolCallId,
+        toolName: pending.toolName,
+        toolMessage: continuation.toolMessage,
+        hermesSessionId: pending.hermesSessionId,
+        modelAlias: pending.modelAlias,
+        historyFingerprint: pending.ledgerHistoryFingerprint
+      });
+      if (phase.status === "tool_pending") {
+        this.#storePending(phase, {
+          session: pending.session,
+          hermesSessionId: pending.hermesSessionId,
+          modelAlias: pending.modelAlias,
+          ledgerHistoryFingerprint: pending.ledgerHistoryFingerprint,
+          validationFingerprint: fingerprintHistory(body.messages)
+        });
+      } else {
+        this.activeSessions.delete(pending.session);
+      }
+    } catch (error) {
+      this.activeSessions.delete(pending.session);
+      streamWriter.failBeforeHeaders(
+        error?.code ?? "CURSOR_RUN_FAILED",
+        502
+      );
+    }
+  }
+  #storePending(phase, metadata) {
+    this.pending.set(phase.openAIToolCallId, {
+      ...metadata,
+      toolName: phase.toolName,
+      expiresAt: Date.now() + this.pendingTtlMs
+    });
+  }
+  #sweepPending() {
+    const now = Date.now();
+    for (const [toolCallId, pending] of this.pending) {
+      if (now > pending.expiresAt) {
+        this.pending.delete(toolCallId);
+        pending.session.abort("CURSOR_PENDING_RESULT_EXPIRED");
+        this.activeSessions.delete(pending.session);
+      }
+    }
+    this.ledger.sweepExpired();
+  }
+  #json(response, status, body) {
+    const encoded = Buffer.from(JSON.stringify(body), "utf8");
+    response.statusCode = status;
+    response.setHeader("content-type", "application/json; charset=utf-8");
+    response.setHeader("content-length", String(encoded.length));
+    response.setHeader("cache-control", "no-store");
+    response.end(encoded);
+  }
+  #jsonError(response, status, code) {
+    this.#json(response, status, {
+      error: {
+        message: code,
+        type: "cursor_direct_error",
+        code
+      }
+    });
+  }
+};
+function parseMainArgs(argv) {
+  const values = /* @__PURE__ */ new Map();
+  const allowed = /* @__PURE__ */ new Set([
+    "--host",
+    "--port",
+    "--local-key-file",
+    "--cursor-credential-file",
+    "--diagnostics-file"
+  ]);
+  for (let index = 0; index < argv.length; index += 2) {
+    const name = argv[index];
+    const value = argv[index + 1];
+    if (!allowed.has(name) || typeof value !== "string" || !value) {
+      throw new CursorBridgeError("CURSOR_ARGUMENT_INVALID");
+    }
+    if (values.has(name)) {
+      throw new CursorBridgeError("CURSOR_ARGUMENT_DUPLICATE");
+    }
+    values.set(name, value);
+  }
+  const port = Number(values.get("--port") ?? 8764);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new CursorBridgeError("CURSOR_PORT_INVALID");
+  }
+  const localKeyFile = values.get("--local-key-file");
+  const credentialFile = values.get("--cursor-credential-file");
+  if (!localKeyFile || !credentialFile) {
+    throw new CursorBridgeError("CURSOR_ARGUMENT_REQUIRED");
+  }
+  return {
+    host: values.get("--host") ?? "127.0.0.1",
+    port,
+    localKeyFile,
+    credentialFile,
+    diagnosticsFile: values.get("--diagnostics-file")
+  };
+}
+async function main(argv = process.argv.slice(2), dependencies = {}) {
+  const config = parseMainArgs(argv);
+  const localKey = await loadLocalKey(config.localKeyFile);
+  let credential = await loadCredential({
+    credentialFile: config.credentialFile
+  });
+  const diagnosticFile = config.diagnosticsFile ? await openDiagnosticFile(config.diagnosticsFile) : null;
+  const diagnostics = dependencies.diagnostics ?? new DiagnosticSink({
+    write: diagnosticFile ? (value) => diagnosticFile.write(value) : (value) => process.stderr.write(value)
+  });
+  const getAccessToken = async () => {
+    if (credential.refresh && isTokenExpiringSoon(credential.access)) {
+      credential = await refreshCursorCredential(credential);
+    }
+    return credential.access;
+  };
+  const client = dependencies.client ?? new CursorConnectClient({
+    authority: dependencies.authority ?? "https://api2.cursor.sh",
+    getAccessToken,
+    clientVersion: "cli-2026.01.09-231024f"
+  });
+  const catalog = dependencies.catalog ?? new CursorModelCatalog({ client });
+  const ledger = dependencies.ledger ?? new PendingRunLedger();
+  const bundlePath = dependencies.bundlePath ?? process.argv[1];
+  const build = dependencies.build ?? await computeFileSha256(bundlePath);
+  const server = new CursorBridgeServer({
+    host: config.host,
+    port: config.port,
+    localKey,
+    build,
+    catalog,
+    client,
+    ledger,
+    diagnostics
+  });
+  try {
+    await server.listen();
+  } catch (error) {
+    await diagnosticFile?.close();
+    throw error;
+  }
+  return {
+    server,
+    config,
+    async close() {
+      await server.close();
+      await diagnosticFile?.close();
+    }
+  };
+}
+var invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
+if (invokedPath === import.meta.url) {
+  main().then((runtime) => {
+    let closing = false;
+    const close = async () => {
+      if (closing) {
+        return;
+      }
+      closing = true;
+      await runtime.close();
+    };
+    process.once("SIGINT", () => {
+      void close();
+    });
+    process.once("SIGTERM", () => {
+      void close();
+    });
+  }).catch((error) => {
+    const code = typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : "CURSOR_BRIDGE_START_FAILED";
+    process.stderr.write(`${JSON.stringify({
+      event: "fatal",
+      error_code: code
+    })}
+`);
+    process.exitCode = 1;
+  });
 }
 export {
   BRIDGE_PROTOCOL_VERSION,
   ConnectEnvelopeDecoder,
+  CursorBridgeServer,
   CursorConnectClient,
   CursorModelCatalog,
   CursorRunSession,
@@ -6955,15 +7481,18 @@ export {
   OpenAIStreamWriter,
   PendingRunLedger,
   buildMcpToolDefinitions,
+  computeFileSha256,
   encodeConnectEnvelope,
   encodeHermesResult,
   fingerprintHistory,
   generateCursorAuthParams,
   isTokenExpiringSoon,
   loadCredential,
+  loadLocalKey,
   loginCursorToFile,
   main,
   mapExecToHermesTool,
+  openDiagnosticFile,
   persistCredential,
   pollCursorAuth,
   refreshCursorCredential

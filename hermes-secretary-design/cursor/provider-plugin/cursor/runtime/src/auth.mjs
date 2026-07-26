@@ -143,6 +143,51 @@ export async function loadCredential(config) {
 }
 
 
+export async function loadLocalKey(path) {
+  if (!path) {
+    throw new CursorCredentialError("CURSOR_LOCAL_KEY_PATH_REQUIRED");
+  }
+  return readRequiredSecret(path, "CURSOR_LOCAL_KEY_FILE_INVALID");
+}
+
+
+export async function computeFileSha256(path) {
+  if (!path) {
+    throw new CursorCredentialError("CURSOR_BUNDLE_PATH_REQUIRED");
+  }
+  let bytes;
+  try {
+    bytes = await readFile(path);
+  } catch {
+    throw new CursorCredentialError("CURSOR_BUNDLE_READ_FAILED");
+  }
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+
+export async function openDiagnosticFile(path) {
+  if (!path) {
+    throw new CursorCredentialError("CURSOR_DIAGNOSTICS_PATH_REQUIRED");
+  }
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    const handle = await open(path, "a", 0o600);
+    let queue = Promise.resolve();
+    return {
+      write(value) {
+        queue = queue.then(() => handle.write(String(value)));
+      },
+      async close() {
+        await queue;
+        await handle.close();
+      },
+    };
+  } catch {
+    throw new CursorCredentialError("CURSOR_DIAGNOSTICS_OPEN_FAILED");
+  }
+}
+
+
 export function isTokenExpiringSoon(
   token,
   nowMs = Date.now(),
