@@ -1,1 +1,4 @@
 .venv/
+hermes-secretary-design/.codex-tmp/
+hermes-secretary-design/cursor/provider-plugin/cursor/runtime/node_modules/
+hermes-secretary-design/cursor/provider-plugin/cursor/runtime/dist/*.tmp
