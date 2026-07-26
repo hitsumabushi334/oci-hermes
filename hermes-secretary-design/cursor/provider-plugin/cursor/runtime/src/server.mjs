@@ -44,7 +44,10 @@ import {
 } from "./connect-framing.mjs";
 import { CursorConnectClient } from "./connect-client.mjs";
 import { DiagnosticSink } from "./diagnostics.mjs";
-import { CursorModelCatalog } from "./model-catalog.mjs";
+import {
+  CursorModelCatalog,
+  modelBindingSha256,
+} from "./model-catalog.mjs";
 import { OpenAIStreamWriter } from "./openai-sse.mjs";
 import {
   fingerprintHistory,
@@ -352,6 +355,7 @@ export class CursorRunSession {
       requestedModel,
       conversationId: this.run.id,
     });
+    request.onModelBound?.(runRequest.modelDetails.modelId);
     return create(AgentClientMessageSchema, {
       message: { case: "runRequest", value: runRequest },
     });
@@ -772,6 +776,9 @@ export class CursorBridgeServer {
   async #route(request, response) {
     try {
       const url = new URL(request.url, "http://loopback.invalid");
+      if (!localKeyMatches(request.headers.authorization, this.localKey)) {
+        throw new CursorBridgeError("CURSOR_LOCAL_AUTH_FAILED", 401);
+      }
       if (request.method === "GET" && url.pathname === "/health") {
         this.#json(response, 200, {
           service: "hermes-cursor-direct",
@@ -780,9 +787,6 @@ export class CursorBridgeServer {
           status: "healthy",
         });
         return;
-      }
-      if (!localKeyMatches(request.headers.authorization, this.localKey)) {
-        throw new CursorBridgeError("CURSOR_LOCAL_AUTH_FAILED", 401);
       }
       if (request.method === "GET" && url.pathname === "/v1/models") {
         await this.catalog.refresh();
@@ -942,6 +946,16 @@ export class CursorBridgeServer {
         writer: streamWriter,
         modelAlias: body.model,
         modelRecord,
+        onModelBound: (wireModelId) => {
+          this.diagnostics?.emit("model_bound", {
+            correlation_id: correlationId,
+            model_alias: body.model,
+            model_binding_sha256: modelBindingSha256(
+              body.model,
+              wireModelId,
+            ),
+          });
+        },
         hermesSessionId,
         historyFingerprint,
         messages: body.messages,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import http2 from "node:http2";
 import test from "node:test";
 
@@ -96,6 +97,12 @@ test("discovers models over h2c and keeps the wire model ID internal", async () 
     assert.equal(record.requestModelId, "wire-composer-2-5-202607");
     assert.equal(record.displayModelId, "composer-2.5");
     assert.equal(openAIModel.id, "cursor-model-composer-2-5@1");
+    assert.equal(
+      openAIModel.binding_sha256,
+      createHash("sha256")
+        .update("cursor-model-composer-2-5@1\0wire-composer-2-5-202607")
+        .digest("hex"),
+    );
     assert.equal(JSON.stringify(openAIModel).includes("wire-composer"), false);
   } finally {
     await close(server);

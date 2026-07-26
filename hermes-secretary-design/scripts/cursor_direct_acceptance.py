@@ -62,7 +62,6 @@ def _stream_probe(
     model: str,
     prompt: str,
     timeout: float,
-    allow_empty_error: bool = False,
 ) -> dict[str, Any]:
     payload = {
         "model": model,
@@ -98,8 +97,6 @@ def _stream_probe(
                 event = json.loads(data)
                 if "error" in event:
                     code = event["error"].get("code")
-                    if allow_empty_error and code == "CURSOR_EMPTY_RESPONSE":
-                        return {"status": "empty_rejected", "error_code": code}
                     raise AcceptanceFailure(f"{model} stream error: {code}")
                 if isinstance(event.get("model"), str):
                     models.add(event["model"])
@@ -114,8 +111,6 @@ def _stream_probe(
             code = json.loads(body).get("error", {}).get("code")
         except json.JSONDecodeError:
             code = None
-        if allow_empty_error and code == "CURSOR_EMPTY_RESPONSE":
-            return {"status": "empty_rejected", "error_code": code}
         raise AcceptanceFailure(f"{model} returned HTTP {exc.code}: {code}") from exc
 
     text = "".join(chunks)
@@ -244,7 +239,10 @@ def _read_diagnostics(path: Path, start_offset: int) -> list[dict[str, Any]]:
     return records
 
 
-def _validate_diagnostics(records: list[dict[str, Any]]) -> dict[str, Any]:
+def _validate_diagnostics(
+    records: list[dict[str, Any]],
+    composer_binding: str,
+) -> dict[str, Any]:
     for record in records:
         forbidden = FORBIDDEN_DIAGNOSTIC_FIELDS.intersection(record)
         if forbidden:
@@ -270,6 +268,20 @@ def _validate_diagnostics(records: list[dict[str, Any]]) -> dict[str, Any]:
     composer_correlations = [
         by_correlation.get(record["correlation_id"], []) for record in selected
     ]
+    model_bound_count = 0
+    for correlated in composer_correlations:
+        bound = [
+            item
+            for item in correlated
+            if item.get("event") == "model_bound"
+            and item.get("model_alias") == COMPOSER_ALIAS
+        ]
+        if len(bound) != 1:
+            raise AcceptanceFailure("Composer wire-model binding was not observed once")
+        if bound[0].get("model_binding_sha256") != composer_binding:
+            raise AcceptanceFailure("Composer alias resolved to an unexpected wire model")
+        model_bound_count += 1
+
     streaming = next(
         (
             correlated
@@ -316,6 +328,7 @@ def _validate_diagnostics(records: list[dict[str, Any]]) -> dict[str, Any]:
     ]
     return {
         "composer_model_selections": len(selected),
+        "composer_wire_bindings_verified": model_bound_count,
         "stream_content_chunks": len(stream_times),
         "stream_first_to_last_ms": round(stream_times[-1] - stream_times[0], 3),
         "hermes_tool_name": "read_file",
@@ -391,7 +404,7 @@ def run_acceptance(
     if marker not in tool_run["output"]:
         raise AcceptanceFailure("Hermes tool result marker is absent from final output")
 
-    health = _json_request("/health", timeout=timeout)
+    health = _json_request("/health", token=token, timeout=timeout)
     if (
         health.get("service") != "hermes-cursor-direct"
         or health.get("protocol_version") != 1
@@ -399,14 +412,20 @@ def run_acceptance(
     ):
         raise AcceptanceFailure("Cursor Direct health identity mismatch")
     catalog = _json_request("/v1/models", token=token, timeout=timeout)
-    model_ids = {
-        entry.get("id")
+    model_entries = [
+        entry
         for entry in catalog.get("data", [])
         if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    ]
+    model_ids = {entry["id"] for entry in model_entries}
+    model_bindings = {
+        entry["id"]: entry.get("binding_sha256") for entry in model_entries
     }
     for required in (COMPOSER_ALIAS, GROK_LOW_ALIAS):
         if required not in model_ids:
             raise AcceptanceFailure(f"required model Alias is missing: {required}")
+        if not re.fullmatch(r"[a-f0-9]{64}", str(model_bindings.get(required, ""))):
+            raise AcceptanceFailure(f"model binding digest is missing: {required}")
     if any(not model.startswith("cursor-model-") or not model.endswith("@1") for model in model_ids):
         raise AcceptanceFailure("raw Cursor model ID escaped the bridge catalog")
 
@@ -415,10 +434,12 @@ def run_acceptance(
         model=GROK_LOW_ALIAS,
         prompt="Reply with exactly the text GROK_LOW_NONEMPTY.",
         timeout=timeout,
-        allow_empty_error=True,
     )
+    if grok.get("status") != "non_empty":
+        raise AcceptanceFailure("Grok 4.5 low did not produce non-empty content")
     diagnostics = _validate_diagnostics(
-        _read_diagnostics(diagnostics_file, diagnostics_offset)
+        _read_diagnostics(diagnostics_file, diagnostics_offset),
+        model_bindings[COMPOSER_ALIAS],
     )
 
     result = {

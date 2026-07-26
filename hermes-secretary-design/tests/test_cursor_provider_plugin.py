@@ -257,6 +257,7 @@ def test_cli_runtime_hydrates_only_direct_path_contract(monkeypatch) -> None:
 def test_health_reuse_requires_exact_identity_protocol_and_bundle(monkeypatch, tmp_path) -> None:
     module, _, _ = _cursor_profile(monkeypatch)
     env = _direct_env(tmp_path)
+    env["HERMES_CURSOR_DIRECT_KEY"] = "local-secret"
     expected_build = module._bundle_build_id(env)
 
     class Response:
@@ -278,7 +279,11 @@ def test_health_reuse_requires_exact_identity_protocol_and_bundle(monkeypatch, t
                 }
             ).encode("utf-8")
 
-    monkeypatch.setattr(module.urllib.request, "urlopen", lambda *_a, **_kw: Response())
+    def fake_urlopen(request, **_kwargs):
+        assert request.get_header("Authorization") == "Bearer local-secret"
+        return Response()
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", fake_urlopen)
     assert module._direct_runtime_health_status(env) == "healthy"
     assert module._direct_runtime_is_healthy(env) is True
 

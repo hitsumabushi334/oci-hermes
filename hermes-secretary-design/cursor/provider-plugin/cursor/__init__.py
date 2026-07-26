@@ -110,9 +110,23 @@ def _direct_runtime_health_status(environ: dict[str, str] | None = None) -> str:
         "build": _bundle_build_id(env),
         "status": "healthy",
     }
+    local_key = str(env.get("HERMES_CURSOR_DIRECT_KEY", "") or "").strip()
+    if not local_key:
+        key_path = str(env.get("HERMES_CURSOR_DIRECT_KEY_FILE", "") or "").strip()
+        try:
+            local_key = Path(key_path).read_text(encoding="utf-8").strip()
+        except OSError:
+            return "down"
+    if not local_key:
+        return "down"
+    request = urllib.request.Request(
+        f"http://{host}:{port}/health",
+        headers={"Authorization": f"Bearer {local_key}"},
+        method="GET",
+    )
     try:
         with urllib.request.urlopen(
-            f"http://{host}:{port}/health",
+            request,
             timeout=0.4,
         ) as response:
             status = getattr(response, "status", None)

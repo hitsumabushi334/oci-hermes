@@ -1,6 +1,6 @@
 // src/server.mjs
 import {
-  createHash as createHash3,
+  createHash as createHash4,
   randomUUID as randomUUID2,
   timingSafeEqual
 } from "node:crypto";
@@ -5359,6 +5359,7 @@ var ALLOWED_FIELDS = /* @__PURE__ */ new Set([
   "correlation_id",
   "session_id",
   "model_alias",
+  "model_binding_sha256",
   "catalog_generation",
   "tool_name",
   "exec_id",
@@ -5399,7 +5400,11 @@ var DiagnosticSink = class {
 };
 
 // src/model-catalog.mjs
+import { createHash as createHash2 } from "node:crypto";
 var GET_USABLE_MODELS_PATH = "/agent.v1.AgentService/GetUsableModels";
+function modelBindingSha256(alias, requestModelId) {
+  return createHash2("sha256").update(alias).update("\0").update(requestModelId).digest("hex");
+}
 var CursorModelError = class extends Error {
   constructor(code) {
     super(code);
@@ -5500,7 +5505,8 @@ var CursorModelCatalog = class {
       object: "model",
       created: 0,
       owned_by: "cursor-direct",
-      display_name: record.displayName
+      display_name: record.displayName,
+      binding_sha256: modelBindingSha256(record.alias, record.requestModelId)
     }));
   }
 };
@@ -5674,7 +5680,7 @@ var OpenAIStreamWriter = class {
 };
 
 // src/pending-ledger.mjs
-import { createHash as createHash2, randomBytes as randomBytes2 } from "node:crypto";
+import { createHash as createHash3, randomBytes as randomBytes2 } from "node:crypto";
 var TERMINAL_STATES = /* @__PURE__ */ new Set(["ENDED", "FAILED"]);
 var DETACHED_KINDS = /* @__PURE__ */ new Set(["heartbeat", "checkpoint", "control"]);
 var PendingRunError = class extends Error {
@@ -5716,7 +5722,7 @@ function canonicalize(value, seen = /* @__PURE__ */ new Set()) {
 }
 function fingerprintHistory(history) {
   const canonical = JSON.stringify(canonicalize(history));
-  return createHash2("sha256").update(canonical).digest("hex");
+  return createHash3("sha256").update(canonical).digest("hex");
 }
 var PendingRunLedger = class {
   constructor({
@@ -6761,6 +6767,7 @@ var CursorRunSession = class {
       requestedModel,
       conversationId: this.run.id
     });
+    request.onModelBound?.(runRequest.modelDetails.modelId);
     return create(AgentClientMessageSchema, {
       message: { case: "runRequest", value: runRequest }
     });
@@ -6770,7 +6777,7 @@ var CursorRunSession = class {
     if (data.length > this.maxBlobBytes) {
       throw errorWithCode("CURSOR_BLOB_TOO_LARGE");
     }
-    const blobId = createHash3("sha256").update(data).digest();
+    const blobId = createHash4("sha256").update(data).digest();
     const key = blobId.toString("hex");
     const previous = this.blobs.get(key);
     const nextBytes = this.blobBytes - (previous?.length ?? 0) + data.length;
@@ -7152,6 +7159,9 @@ var CursorBridgeServer = class {
   async #route(request, response) {
     try {
       const url = new URL(request.url, "http://loopback.invalid");
+      if (!localKeyMatches(request.headers.authorization, this.localKey)) {
+        throw new CursorBridgeError("CURSOR_LOCAL_AUTH_FAILED", 401);
+      }
       if (request.method === "GET" && url.pathname === "/health") {
         this.#json(response, 200, {
           service: "hermes-cursor-direct",
@@ -7160,9 +7170,6 @@ var CursorBridgeServer = class {
           status: "healthy"
         });
         return;
-      }
-      if (!localKeyMatches(request.headers.authorization, this.localKey)) {
-        throw new CursorBridgeError("CURSOR_LOCAL_AUTH_FAILED", 401);
       }
       if (request.method === "GET" && url.pathname === "/v1/models") {
         await this.catalog.refresh();
@@ -7302,6 +7309,16 @@ var CursorBridgeServer = class {
         writer: streamWriter,
         modelAlias: body.model,
         modelRecord,
+        onModelBound: (wireModelId) => {
+          this.diagnostics?.emit("model_bound", {
+            correlation_id: correlationId,
+            model_alias: body.model,
+            model_binding_sha256: modelBindingSha256(
+              body.model,
+              wireModelId
+            )
+          });
+        },
         hermesSessionId,
         historyFingerprint,
         messages: body.messages,

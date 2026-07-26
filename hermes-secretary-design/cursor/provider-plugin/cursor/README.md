@@ -59,14 +59,17 @@ the Node command line. API keys follow OMP's `exchange_user_api_key` flow; the
 returned OAuth tokens remain in the bridge process and the source key file is
 not modified. The local bridge key is loaded for Hermes authentication but
 is removed from the child-process environment; the child receives its key-file
-path.
+path. Every loopback route, including `/health`, requires this bearer so a
+foreign local listener cannot be mistaken for the managed runtime.
 
 ## Models and streaming
 
 `GET /v1/models` is built from Cursor's live `GetUsableModels` response. Hermes
 therefore selects readable aliases such as `cursor-model-composer-2-5@1` while
-the bridge keeps the exact Cursor wire model ID internal. Composer 2.5 is not
-rewritten to `auto` or a raw model ID.
+the bridge keeps the exact Cursor wire model ID internal. A content-free SHA-256
+binding is exposed and logged to prove that the live alias maps to the wire ID
+actually encoded in `AgentRunRequest`. Composer 2.5 is not rewritten to `auto`
+or a raw model ID.
 
 Agent turns require streaming. Text and reasoning deltas are flushed as soon as
 Cursor sends them. When Cursor requests a tool, the first Hermes response ends

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   GetUsableModelsRequestSchema,
   GetUsableModelsResponseSchema,
@@ -5,6 +7,15 @@ import {
 
 const GET_USABLE_MODELS_PATH =
   "/agent.v1.AgentService/GetUsableModels";
+
+
+export function modelBindingSha256(alias, requestModelId) {
+  return createHash("sha256")
+    .update(alias)
+    .update("\0")
+    .update(requestModelId)
+    .digest("hex");
+}
 
 
 class CursorModelError extends Error {
@@ -138,6 +149,7 @@ export class CursorModelCatalog {
       created: 0,
       owned_by: "cursor-direct",
       display_name: record.displayName,
+      binding_sha256: modelBindingSha256(record.alias, record.requestModelId),
     }));
   }
 }

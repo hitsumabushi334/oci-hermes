@@ -11,6 +11,8 @@ paths:
   /health:
     get:
       operationId: cursorDirectHealth
+      security:
+        - localBearer: []
       responses:
         "200":
           description: Exact runtime identity and bundle digest.
@@ -18,6 +20,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+        "401":
+          $ref: "#/components/responses/Error"
   /v1/models:
     get:
       operationId: listCursorDirectModels
@@ -98,7 +102,7 @@ components:
     Model:
       type: object
       additionalProperties: true
-      required: [id, object, owned_by]
+      required: [id, object, owned_by, binding_sha256]
       properties:
         id:
           type: string
@@ -107,6 +111,10 @@ components:
           const: model
         owned_by:
           const: cursor-direct
+        binding_sha256:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: Content-free digest binding this alias to its internal wire model.
     ChatCompletionRequest:
       type: object
       additionalProperties: true

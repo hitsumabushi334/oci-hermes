@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import http2 from "node:http2";
 import test from "node:test";
@@ -490,7 +491,15 @@ test("loopback API rejects unsafe binds, bad auth, non-streaming, and large bodi
   const bridge = new CursorBridgeServer(bridgeOptions({ maxBodyBytes: 256 }));
   await bridge.listen();
   try {
-    const healthResponse = await fetch(`${bridge.url}/health`);
+    const unauthenticatedHealth = await fetch(`${bridge.url}/health`);
+    assert.equal(unauthenticatedHealth.status, 401);
+    assert.equal(
+      (await unauthenticatedHealth.json()).error.code,
+      "CURSOR_LOCAL_AUTH_FAILED",
+    );
+    const healthResponse = await fetch(`${bridge.url}/health`, {
+      headers: authHeaders(),
+    });
     assert.equal(healthResponse.status, 200);
     assert.deepEqual(await healthResponse.json(), {
       service: "hermes-cursor-direct",
@@ -652,6 +661,15 @@ test("OpenAI loopback API resumes a Hermes tool on one Cursor HTTP/2 stream", as
     const correlated = diagnosticRecords.filter(
       (record) => record.correlation_id === selected.correlation_id,
     );
+    const bound = correlated.find((record) => record.event === "model_bound");
+    assert.match(bound.model_binding_sha256, /^[a-f0-9]{64}$/);
+    assert.equal(
+      bound.model_binding_sha256,
+      createHash("sha256")
+        .update("cursor-model-composer-2-5@1\0wire-composer-2-5-202607")
+        .digest("hex"),
+    );
+    assert.equal(Object.hasOwn(bound, "request_model_id"), false);
     assert.equal(correlated.some((record) => record.event === "tool_requested"), true);
     assert.equal(correlated.some((record) => record.event === "tool_result_received"), true);
     assert.equal(

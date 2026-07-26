@@ -3,7 +3,9 @@ param(
     [string]$HermesHome = 'C:\Users\issho\AppData\Local\hermes',
     [string]$SourcePlugin = (
         Join-Path $PSScriptRoot '..\cursor\provider-plugin\cursor'
-    )
+    ),
+    [ValidateSet('', 'after-plugin-swap')]
+    [string]$TestFailurePoint = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -117,6 +119,16 @@ if ($configuredLocalKey -and $configuredLocalKey -cne $localKey) {
     throw 'Hermes cursor provider key does not match the local bridge key file'
 }
 
+$legacyScriptPath = $null
+$legacyScriptValue = $envValues['HERMES_CURSOR_ADAPTER_SCRIPT']
+if ($legacyScriptValue) {
+    $legacyScriptPath = [Environment]::ExpandEnvironmentVariables($legacyScriptValue)
+    if (-not [IO.Path]::IsPathRooted($legacyScriptPath)) {
+        $legacyScriptPath = Join-Path $homeResolved $legacyScriptPath
+    }
+    $legacyScriptPath = [IO.Path]::GetFullPath($legacyScriptPath)
+}
+
 $directPort = 8764
 $configuredPort = $envValues['HERMES_CURSOR_DIRECT_PORT']
 if ($configuredPort) {
@@ -148,7 +160,15 @@ foreach ($listener in $currentListeners) {
             [StringComparison]::OrdinalIgnoreCase
         ) -ge 0
     )
-    if (-not $isOwnedDirect) {
+    $isOwnedLegacy = (
+        $legacyScriptPath -and
+        $process.Name -match '^python(?:w)?\.exe$' -and
+        $commandLine.IndexOf(
+            $legacyScriptPath,
+            [StringComparison]::OrdinalIgnoreCase
+        ) -ge 0
+    )
+    if (-not $isOwnedDirect -and -not $isOwnedLegacy) {
         throw "Refusing to stop a foreign listener on port $directPort"
     }
     Stop-Process -Id $listener.OwningProcess -Force -ErrorAction Stop
@@ -170,6 +190,11 @@ if ($currentListeners.Count -gt 0) {
 
 New-Item -ItemType Directory -Path $snapshot -Force | Out-Null
 New-Item -ItemType Directory -Path $temporary -Force | Out-Null
+$envBackup = Join-Path $snapshot '.env.before'
+Copy-Item -LiteralPath $envPath -Destination $envBackup -Force
+$hadPlugin = Test-Path -LiteralPath $target
+$oldPluginSnapshot = Join-Path $snapshot 'cursor-plugin-old'
+$movedLegacy = @()
 
 try {
     foreach ($file in Get-ChildItem -LiteralPath $sourceResolved -Recurse -File) {
@@ -187,8 +212,8 @@ try {
         Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
     }
 
-    if (Test-Path -LiteralPath $target) {
-        Move-Item -LiteralPath $target -Destination (Join-Path $snapshot 'cursor-plugin-old')
+    if ($hadPlugin) {
+        Move-Item -LiteralPath $target -Destination $oldPluginSnapshot
     }
 
     $legacyTargets = @(
@@ -202,15 +227,20 @@ try {
             if (-not $resolvedLegacy.StartsWith($homeResolved + '\', [StringComparison]::OrdinalIgnoreCase)) {
                 throw 'Refusing legacy target outside Hermes home'
             }
-            Move-Item -LiteralPath $resolvedLegacy -Destination (
-                Join-Path $snapshot (Split-Path $resolvedLegacy -Leaf)
-            )
+            $legacySnapshot = Join-Path $snapshot (Split-Path $resolvedLegacy -Leaf)
+            Move-Item -LiteralPath $resolvedLegacy -Destination $legacySnapshot
+            $movedLegacy += [pscustomobject]@{
+                Source = $resolvedLegacy
+                Snapshot = $legacySnapshot
+            }
         }
     }
 
     Move-Item -LiteralPath $temporary -Destination $target
+    if ($TestFailurePoint -eq 'after-plugin-swap') {
+        throw 'CURSOR_DIRECT_TEST_FAILURE_AFTER_PLUGIN_SWAP'
+    }
 
-    Copy-Item -LiteralPath $envPath -Destination (Join-Path $snapshot '.env.before') -Force
     $managedKeys = @(
         'CURSOR_AGENT_BIN',
         'CURSOR_API_KEY_FILE',
@@ -264,16 +294,58 @@ try {
     Move-Item -LiteralPath $envTemporary -Destination $envPath -Force
 }
 catch {
-    if (Test-Path -LiteralPath $temporary) {
-        Remove-Item -LiteralPath $temporary -Recurse -Force
+    $installFailure = $_
+    $rollbackErrors = @()
+    try {
+        if (Test-Path -LiteralPath $temporary) {
+            Remove-Item -LiteralPath $temporary -Recurse -Force
+        }
+        if ($envTemporary -and (Test-Path -LiteralPath $envTemporary)) {
+            Remove-Item -LiteralPath $envTemporary -Force
+        }
     }
-    if (
-        -not (Test-Path -LiteralPath $target) -and
-        (Test-Path -LiteralPath (Join-Path $snapshot 'cursor-plugin-old'))
-    ) {
-        Move-Item -LiteralPath (Join-Path $snapshot 'cursor-plugin-old') -Destination $target
+    catch {
+        $rollbackErrors += 'temporary'
     }
-    throw
+    try {
+        if (Test-Path -LiteralPath $oldPluginSnapshot) {
+            if (Test-Path -LiteralPath $target) {
+                Remove-Item -LiteralPath $target -Recurse -Force
+            }
+            Move-Item -LiteralPath $oldPluginSnapshot -Destination $target
+        }
+        elseif (-not $hadPlugin -and (Test-Path -LiteralPath $target)) {
+            Remove-Item -LiteralPath $target -Recurse -Force
+        }
+    }
+    catch {
+        $rollbackErrors += 'plugin'
+    }
+    foreach ($entry in $movedLegacy) {
+        try {
+            if (
+                (Test-Path -LiteralPath $entry.Snapshot) -and
+                -not (Test-Path -LiteralPath $entry.Source)
+            ) {
+                Move-Item -LiteralPath $entry.Snapshot -Destination $entry.Source
+            }
+        }
+        catch {
+            $rollbackErrors += 'legacy'
+        }
+    }
+    try {
+        $envRollback = Join-Path $homeResolved ".env.rollback.$([guid]::NewGuid().ToString('N')).tmp"
+        Copy-Item -LiteralPath $envBackup -Destination $envRollback -Force
+        Move-Item -LiteralPath $envRollback -Destination $envPath -Force
+    }
+    catch {
+        $rollbackErrors += 'env'
+    }
+    if ($rollbackErrors.Count -gt 0) {
+        throw "Cursor Direct install failed and rollback was incomplete: $($rollbackErrors -join ',')"
+    }
+    throw $installFailure
 }
 
 [pscustomobject]@{
