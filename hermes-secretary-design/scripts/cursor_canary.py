@@ -132,7 +132,7 @@ def run_canary(base_url: str, key_file: Path, model: str, timeout: float) -> dic
     if not token:
         raise CanaryFailure("local bridge key file is empty")
 
-    health = _json_request(base_url, "/health", timeout=timeout)
+    health = _json_request(base_url, "/health", token=token, timeout=timeout)
     expected_health = {
         "service": "hermes-cursor-direct",
         "protocol_version": "1",
