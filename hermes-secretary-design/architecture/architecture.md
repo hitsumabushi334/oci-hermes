@@ -10,14 +10,12 @@ flowchart LR
     P --> IV["invoke_profile Plugin"]
     IV -->|/p/{profile_id}/v1/runs| G
     P --> SR["Shared Reference Service"]
-    P --> CA["Cursor Adapter<br/>127.0.0.1:8764"]
-    CA --> PX["cursor-api-proxy<br/>127.0.0.1:8765"]
-    PX --> CC["Cursor Agent CLI"]
+    P --> CPV["Cursor Provider Plugin<br/>127.0.0.1:8764"]
+    CPV --> AS["Cursor AgentService<br/>HTTP/2 Connect + protobuf"]
 ```
 
-通常の起動経路では`cursor-proxy-supervisor`の`gateway:startup` HookがProxy
-Runtimeを所有する。`cursor-api-proxy.service`はsystemd専用のalternate-only
-経路であり、Hookと同時にEnableしてはならない。
+Cursor Provider Plugin は認定 bundle の Direct Bridge を loopback に自動起動する。Bridge は
+Cursor AgentService へ直接接続し、Gateway は Cursor 専用 sidecar service に依存しない。
 
 Default ProfileのGatewayだけがDiscord Bot TokenとInbound接続を所有する。
 Secondary ProfileごとのGateway Processや固定Portは作らない。Profile選択は
@@ -80,13 +78,13 @@ Runtime Driftは `PROFILE_ROUTE_UNAVAILABLE` として通知し、Generalへの�
 
 ## バージョン境界
 
-Hermes更新、Cursor CLI更新、Proxy更新は個別に行わず、Stagingで次の固定契約を
-再試験してからVersion Setとして昇格する。
+Hermes 更新と Cursor Direct Provider 更新は個別に昇格せず、OMP commit、proto blob、bundle hash を
+含む Version Set として Staging 契約試験を通過させる。
 
 - Multiplex Route precedence
 - Profile Prefix API
 - Progress、Approval、Cancel SSE
 - Cronからの`invoke_profile`
 - Provider Plugin discovery
-- Cursor Adapter tool-call round-trip
+- Cursor Direct Bridge streaming と Hermes tool-call round-trip
 - Discussion MoAのTool Inventory

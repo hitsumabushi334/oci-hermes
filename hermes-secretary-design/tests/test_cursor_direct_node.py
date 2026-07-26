@@ -5,7 +5,6 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-
 ROOT = Path(__file__).parents[1]
 RUNTIME = ROOT / "cursor" / "provider-plugin" / "cursor" / "runtime"
 

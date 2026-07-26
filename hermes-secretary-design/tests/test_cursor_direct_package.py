@@ -51,3 +51,28 @@ def test_cursor_direct_runtime_never_executes_model_requested_tools() -> None:
         if source.name != "auth.mjs":
             assert 'from "node:fs' not in text, source
             assert "from 'node:fs" not in text, source
+
+
+
+def test_no_cursor_cli_proxy_or_adapter_runtime_remains() -> None:
+    forbidden = [
+        ROOT / "cursor" / "adapter.py",
+        ROOT / "cursor" / "adapter-protocol.md",
+        ROOT / "cursor" / "protocol-fixtures.json",
+        ROOT / "cursor" / "proxy-patch.md",
+        ROOT / "cursor" / "provider_availability.py",
+        ROOT / "cursor" / "runtime_guard.py",
+        ROOT / "cursor" / "timeout_contract.py",
+        ROOT / "cursor" / "hooks" / "cursor-proxy-supervisor",
+        ROOT / "scripts" / "hermes_cursor_adapter.py",
+        ROOT / "deployment" / "systemd" / "cursor-api-proxy.service",
+        ROOT / "deployment" / "systemd" / "hermes-cursor-adapter.service",
+        ROOT / "api" / "cursor-adapter.openapi.yaml",
+    ]
+    assert not [str(path) for path in forbidden if path.exists()]
+
+
+def test_direct_environment_and_openapi_replace_adapter_contracts() -> None:
+    assert (ROOT / "cursor" / "cursor-direct.env.example").is_file()
+    assert (ROOT / "api" / "cursor-direct-provider.openapi.yaml").is_file()
+    assert not (ROOT / "cursor" / "cursor-adapter.env.example").exists()

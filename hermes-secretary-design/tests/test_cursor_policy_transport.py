@@ -4,56 +4,44 @@ import yaml
 
 
 ROOT = Path(__file__).parents[1]
+OPENAPI = ROOT / "api" / "cursor-direct-provider.openapi.yaml"
 
 
-def _chat_operation() -> dict:
-    spec = yaml.safe_load(
-        (ROOT / "api" / "cursor-adapter.openapi.yaml").read_text(encoding="utf-8")
+def _spec() -> dict:
+    return yaml.safe_load(OPENAPI.read_text(encoding="utf-8"))
+
+
+def test_request_model_is_a_readable_versioned_alias() -> None:
+    model_schema = _spec()["components"]["schemas"]["ChatCompletionRequest"][
+        "properties"
+    ]["model"]
+
+    assert model_schema["pattern"] == (
+        r"^cursor-model-[a-z0-9][a-z0-9-]{0,127}@[1-9][0-9]*$"
     )
-    return spec["paths"]["/chat/completions"]["post"]
+    assert "wire" in model_schema["description"].lower()
 
 
-def test_request_model_is_the_authoritative_certified_alias() -> None:
-    """Break caught: raw upstream model IDs bypass policy alias certification."""
-    spec = yaml.safe_load(
-        (ROOT / "api" / "cursor-adapter.openapi.yaml").read_text(encoding="utf-8")
-    )
-    model_schema = spec["components"]["schemas"]["ChatCompletionRequest"]["properties"][
-        "model"
+def test_streaming_and_session_correlation_are_explicit() -> None:
+    properties = _spec()["components"]["schemas"]["ChatCompletionRequest"][
+        "properties"
     ]
 
-    assert model_schema["pattern"] == r"^(?:[a-z][a-z0-9-]*@[1-9][0-9]*|cursor-model-[0-9a-f]{2,1024}@1)$"
-    assert "authoritative" in model_schema["description"].lower()
-
-
-def test_dynamic_policy_headers_are_optional_defense_in_depth() -> None:
-    """Break caught: the contract requires headers the pinned plugin may not emit."""
-    parameters = {item["name"]: item for item in _chat_operation()["parameters"]}
-
-    assert parameters["X-Hermes-Model-Alias"]["required"] is False
-    assert parameters["X-Hermes-Data-Classification"]["required"] is False
-    description = parameters["X-Hermes-Data-Classification"]["description"].lower()
-    assert "confidential" in description
-    assert "public" in description
-    assert "cursor-auto@1" in parameters["X-Hermes-Data-Classification"]["description"]
-
-
-def test_provider_plugin_uses_certified_alias_ids() -> None:
-    """Break caught: provider discovery falls back to an uncertified raw model ID."""
-    plugin = (
-        ROOT / "cursor" / "provider-plugin" / "cursor" / "__init__.py"
-    ).read_text(encoding="utf-8")
-
-    assert 'fallback_models=("cursor-auto@1", "cursor-confidential@1")' in plugin
-    assert 'default_aux_model="cursor-auto@1"' in plugin
+    assert properties["stream"] == {"type": "boolean", "const": True}
+    assert properties["hermes_session_id"]["type"] == "string"
+    operation = _spec()["paths"]["/v1/chat/completions"]["post"]
+    parameter_names = {item["name"] for item in operation.get("parameters", [])}
+    assert not {
+        "X-Hermes-Model-Alias",
+        "X-Hermes-Data-Classification",
+        "X-Hermes-Turn-Nonce",
+    } & parameter_names
 
 
 def test_no_cursor_alias_allows_restricted_data() -> None:
-    """Break caught: a Cursor alias accidentally permits RESTRICTED material."""
     models = yaml.safe_load(
         (ROOT / "config" / "models.yml").read_text(encoding="utf-8")
     )
-
     cursor_aliases = {
         alias: config
         for alias, config in models["model_aliases"].items()

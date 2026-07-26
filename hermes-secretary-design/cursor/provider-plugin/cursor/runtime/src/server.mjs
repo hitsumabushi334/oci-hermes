@@ -1048,6 +1048,8 @@ function parseMainArgs(argv) {
     "--port",
     "--local-key-file",
     "--cursor-credential-file",
+    "--cursor-access-token-file",
+    "--cursor-refresh-token-file",
     "--diagnostics-file",
   ]);
   for (let index = 0; index < argv.length; index += 2) {
@@ -1067,14 +1069,21 @@ function parseMainArgs(argv) {
   }
   const localKeyFile = values.get("--local-key-file");
   const credentialFile = values.get("--cursor-credential-file");
-  if (!localKeyFile || !credentialFile) {
+  const accessTokenFile = values.get("--cursor-access-token-file");
+  const refreshTokenFile = values.get("--cursor-refresh-token-file");
+  if (!localKeyFile || (!credentialFile && !accessTokenFile)) {
     throw new CursorBridgeError("CURSOR_ARGUMENT_REQUIRED");
+  }
+  if (credentialFile && (accessTokenFile || refreshTokenFile)) {
+    throw new CursorBridgeError("CURSOR_ARGUMENT_CONFLICT");
   }
   return {
     host: values.get("--host") ?? "127.0.0.1",
     port,
     localKeyFile,
     credentialFile,
+    accessTokenFile,
+    refreshTokenFile,
     diagnosticsFile: values.get("--diagnostics-file"),
   };
 }
@@ -1088,6 +1097,8 @@ export async function main(
   const localKey = await loadLocalKey(config.localKeyFile);
   let credential = await loadCredential({
     credentialFile: config.credentialFile,
+    accessTokenFile: config.accessTokenFile,
+    refreshTokenFile: config.refreshTokenFile,
   });
   const diagnosticFile = config.diagnosticsFile
     ? await openDiagnosticFile(config.diagnosticsFile)

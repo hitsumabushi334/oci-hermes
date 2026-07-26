@@ -82,8 +82,8 @@ requirements:
     status: designed
   - id: FR-016
     title: Model Provider
-    design_refs: [config/models.yml, cursor/README.md, cursor/provider-plugin/cursor/, cursor/hooks/cursor-proxy-supervisor/]
-    verification_refs: [tests/test_cursor_contracts.py, tests/test_cursor_adapter.py, tests/test_cursor_proxy_runtime.py, testing/acceptance.md#cursor-adapter]
+    design_refs: [config/models.yml, cursor/README.md, cursor/provider-plugin/cursor/, api/cursor-direct-provider.openapi.yaml]
+    verification_refs: [tests/test_cursor_contracts.py, tests/test_cursor_direct_package.py, tests/test_cursor_direct_node.py, tests/test_cursor_direct_plugin_e2e.py, testing/acceptance.md#cursor-direct-provider]
     status: designed
   - id: FR-017
     title: Shared Reference Registry
@@ -139,7 +139,7 @@ requirements:
   - id: PERF-14
     title: Performance
     design_refs: [architecture/architecture.md, cursor/README.md]
-    verification_refs: [testing/acceptance.md#cursor-adapter]
+    verification_refs: [testing/acceptance.md#cursor-direct-provider]
     status: designed
   - id: AUDIT-15
     title: Audit

@@ -22,11 +22,10 @@ _DOTENV_RUNTIME_KEYS = (
     "HERMES_CURSOR_DIRECT_NODE",
     "HERMES_CURSOR_DIRECT_HOST",
     "HERMES_CURSOR_DIRECT_PORT",
-    "HERMES_CURSOR_DIRECT_BUNDLE",
     "HERMES_CURSOR_DIRECT_KEY_FILE",
-    "CURSOR_CREDENTIAL_FILE",
+    "CURSOR_ACCESS_TOKEN_FILE",
+    "CURSOR_REFRESH_TOKEN_FILE",
     "HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE",
-    "HERMES_CURSOR_DIRECT_LOG_FILE",
 )
 _SECRET_ENV_KEYS = (
     "CURSOR_ACCESS_TOKEN",
@@ -87,8 +86,8 @@ def _direct_runtime_autostart_requested(
 
 
 def _bundle_path(environ: dict[str, str]) -> Path:
-    configured = str(environ.get("HERMES_CURSOR_DIRECT_BUNDLE", "") or "").strip()
-    return Path(configured) if configured else _DEFAULT_BUNDLE
+    del environ
+    return _DEFAULT_BUNDLE
 
 
 def _bundle_build_id(environ: dict[str, str]) -> str:
@@ -167,13 +166,17 @@ def _start_cursor_direct_runtime(
 
     bundle = _bundle_path(env)
     key_file = Path(str(env.get("HERMES_CURSOR_DIRECT_KEY_FILE", "")))
-    credential_file = Path(str(env.get("CURSOR_CREDENTIAL_FILE", "")))
+    access_token_file = Path(str(env.get("CURSOR_ACCESS_TOKEN_FILE", "")))
+    refresh_token_value = str(env.get("CURSOR_REFRESH_TOKEN_FILE", "") or "")
+    refresh_token_file = Path(refresh_token_value) if refresh_token_value else None
     if not bundle.is_file():
         raise RuntimeError("CURSOR_DIRECT_BUNDLE_MISSING")
     if not key_file.is_file():
         raise RuntimeError("CURSOR_DIRECT_KEY_FILE_MISSING")
-    if not credential_file.is_file():
-        raise RuntimeError("CURSOR_CREDENTIAL_FILE_MISSING")
+    if not access_token_file.is_file():
+        raise RuntimeError("CURSOR_ACCESS_TOKEN_FILE_MISSING")
+    if refresh_token_file is not None and not refresh_token_file.is_file():
+        raise RuntimeError("CURSOR_REFRESH_TOKEN_FILE_MISSING")
 
     node = str(env.get("HERMES_CURSOR_DIRECT_NODE", "node") or "node")
     host = str(env.get("HERMES_CURSOR_DIRECT_HOST", "127.0.0.1"))
@@ -187,19 +190,18 @@ def _start_cursor_direct_runtime(
         port,
         "--local-key-file",
         str(key_file),
-        "--cursor-credential-file",
-        str(credential_file),
+        "--cursor-access-token-file",
+        str(access_token_file),
     ]
+    if refresh_token_file is not None:
+        args.extend(["--cursor-refresh-token-file", str(refresh_token_file)])
     diagnostics = str(
         env.get("HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE", "") or ""
     ).strip()
     if diagnostics:
         args.extend(["--diagnostics-file", diagnostics])
 
-    log_path = Path(
-        str(env.get("HERMES_CURSOR_DIRECT_LOG_FILE", "") or "").strip()
-        or str(_PLUGIN_ROOT / "runtime" / "cursor-direct-runtime.log")
-    )
+    log_path = _PLUGIN_ROOT / "runtime" / "cursor-direct-runtime.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     child_env = dict(env)
     for name in _SECRET_ENV_KEYS:

@@ -1,5 +1,5 @@
 lock_version: 1
-observed_on: "2026-07-25"
+observed_on: "2026-07-26"
 
 hermes:
   version: "0.19.0"
@@ -8,34 +8,9 @@ hermes:
   source: https://github.com/NousResearch/hermes-agent
   update_gate: canary_contract_suite
 
-cursor_api_proxy:
-  version: "1.2.0"
-  commit: 74aa005bd89390c156a8681a96f6c9655521cbde
-  package_lock_git_blob: a1481670c3a241ddde6d4bad093cae8fbc426bfa
-  source: https://github.com/anyrobert/cursor-api-proxy
-  patch_series: hermes-secretary-proxy-minimal-v1
-  upstream_archive_path: cursor/hooks/cursor-proxy-supervisor/proxy/cursor-api-proxy-1.2.0.tgz
-  upstream_archive_sha512: ba6523b6307afbfb06d69971b4730affa7eacb699f817b599a7d1baabb88c3bc1ec76c91d56de73b408e781a33998856f910e6f0b4db8f94dc73372bacbf002e
-  runtime_archive_path: cursor/hooks/cursor-proxy-supervisor/proxy/cursor-api-proxy-runtime-1.2.0.tgz
-  runtime_archive_sha512: 3ed26f5a7069b6760a3967c6d349df73248fd2d68433d098a8372147e4415e4d061f9309fccd6dff8ea44d2b77ecf53b584a98ca2531a7e9513a2f7537a76dee
-  runtime_bundle_manifest: cursor/hooks/cursor-proxy-supervisor/proxy/BUNDLE-MANIFEST.json
-  update_gate: canary_contract_suite
-
-cursor_agent_cli:
-  build: 2026.02.27-e7d2ef6
-  source: https://cursor.com/install
-  selection_basis: cursor_api_proxy_1_2_0_documented_test_build
-  update_gate: canary_contract_suite
-
-cursor_provider_plugin:
-  version: "1.0.0"
+cursor_direct_provider:
+  version: "2.0.0"
+  omp_commit: 667111575ebba136dadfd6989379e7f67e0d40d9
+  agent_proto_blob: 766ee0c9419776c0c2f4d3d1cca53cc198a69840
   artifact_path: cursor/provider-plugin/cursor
-  update_gate: canary_contract_suite
-
-cursor_adapter:
-  version: "1.0.0"
-  protocol_version: 1
-  api_path: api/cursor-adapter.openapi.yaml
-  artifact_path: cursor/adapter.py
-  entrypoint: scripts/hermes_cursor_adapter.py
   update_gate: canary_contract_suite

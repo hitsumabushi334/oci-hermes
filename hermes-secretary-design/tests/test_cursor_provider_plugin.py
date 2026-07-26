@@ -16,7 +16,6 @@ PLUGIN_DIR = ROOT / "cursor" / "provider-plugin" / "cursor"
 PLUGIN_INIT = PLUGIN_DIR / "__init__.py"
 PLUGIN_MANIFEST = PLUGIN_DIR / "plugin.yaml"
 PLUGIN_README = PLUGIN_DIR / "README.md"
-BUNDLE = PLUGIN_DIR / "runtime" / "dist" / "cursor-direct-bridge.mjs"
 
 
 def _load_plugin_module(monkeypatch):
@@ -69,22 +68,20 @@ def _cursor_profile(monkeypatch):
 
 def _direct_env(tmp_path: Path) -> dict[str, str]:
     key_file = tmp_path / "cursor-direct.key"
-    credential_file = tmp_path / "cursor-credential.json"
+    access_file = tmp_path / "cursor-access.token"
+    refresh_file = tmp_path / "cursor-refresh.token"
     key_file.write_text("local-secret\n", encoding="utf-8")
-    credential_file.write_text(
-        json.dumps({"access": "cursor-secret"}),
-        encoding="utf-8",
-    )
+    access_file.write_text("cursor-secret\n", encoding="utf-8")
+    refresh_file.write_text("cursor-refresh-secret\n", encoding="utf-8")
     return {
         "HERMES_CURSOR_DIRECT_AUTOSTART": "true",
         "HERMES_CURSOR_DIRECT_NODE": "node.exe" if sys.platform == "win32" else "node",
         "HERMES_CURSOR_DIRECT_HOST": "127.0.0.1",
         "HERMES_CURSOR_DIRECT_PORT": "8764",
-        "HERMES_CURSOR_DIRECT_BUNDLE": str(BUNDLE),
         "HERMES_CURSOR_DIRECT_KEY_FILE": str(key_file),
-        "CURSOR_CREDENTIAL_FILE": str(credential_file),
+        "CURSOR_ACCESS_TOKEN_FILE": str(access_file),
+        "CURSOR_REFRESH_TOKEN_FILE": str(refresh_file),
         "HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE": str(tmp_path / "diagnostics.jsonl"),
-        "HERMES_CURSOR_DIRECT_LOG_FILE": str(tmp_path / "runtime.log"),
         "HERMES_CURSOR_DIRECT_KEY": "must-not-reach-child",
         "CURSOR_ACCESS_TOKEN": "must-not-reach-child",
     }
@@ -153,7 +150,8 @@ def test_readme_documents_direct_runtime_without_cursor_cli_or_acp() -> None:
 
     assert "$HERMES_HOME/plugins/model-providers/cursor/" in readme
     assert "HERMES_CURSOR_DIRECT_KEY_FILE" in readme
-    assert "CURSOR_CREDENTIAL_FILE" in readme
+    assert "CURSOR_ACCESS_TOKEN_FILE" in readme
+    assert "CURSOR_REFRESH_TOKEN_FILE" in readme
     assert "Node.js 20.11" in readme
     assert "Composer 2.5" in readme
     assert "does not use the Cursor CLI or ACP" in readme
@@ -191,7 +189,8 @@ def test_cli_autostart_launches_checked_in_node_bundle(monkeypatch, tmp_path) ->
     assert "local-secret" not in command
     assert "cursor-secret" not in command
     assert "--local-key-file" in launched["args"]
-    assert "--cursor-credential-file" in launched["args"]
+    assert "--cursor-access-token-file" in launched["args"]
+    assert "--cursor-refresh-token-file" in launched["args"]
 
 
 def test_cli_autostart_defaults_to_direct_key_file_from_dotenv(monkeypatch) -> None:
@@ -208,7 +207,8 @@ def test_cli_runtime_hydrates_only_direct_path_contract(monkeypatch) -> None:
     values = {
         "HERMES_CURSOR_DIRECT_NODE": r"C:\Program Files\nodejs\node.exe",
         "HERMES_CURSOR_DIRECT_KEY_FILE": r"C:\secrets\cursor-direct.key",
-        "CURSOR_CREDENTIAL_FILE": r"C:\secrets\cursor.json",
+        "CURSOR_ACCESS_TOKEN_FILE": r"C:\secrets\cursor-access.token",
+        "CURSOR_REFRESH_TOKEN_FILE": r"C:\secrets\cursor-refresh.token",
         "CURSOR_ACCESS_TOKEN": "must-not-be-read",
         "CURSOR_API_KEY": "must-not-be-read",
     }
@@ -218,7 +218,8 @@ def test_cli_runtime_hydrates_only_direct_path_contract(monkeypatch) -> None:
     assert module._hydrate_runtime_env(env) is env
     assert env["HERMES_CURSOR_DIRECT_NODE"].endswith("node.exe")
     assert env["HERMES_CURSOR_DIRECT_KEY_FILE"].endswith("cursor-direct.key")
-    assert env["CURSOR_CREDENTIAL_FILE"].endswith("cursor.json")
+    assert env["CURSOR_ACCESS_TOKEN_FILE"].endswith("cursor-access.token")
+    assert env["CURSOR_REFRESH_TOKEN_FILE"].endswith("cursor-refresh.token")
     assert "CURSOR_ACCESS_TOKEN" not in env
     assert "CURSOR_API_KEY" not in env
 

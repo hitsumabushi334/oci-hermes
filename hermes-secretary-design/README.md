@@ -9,12 +9,12 @@ v2.1 は廃止構成の確認にだけ使用し、設計へ混在させない。
 - Hermes Agent: `0.19.0`
 - Release: `2026.7.20`
 - Commit: `3ef6bbd201263d354fd83ec55b3c306ded2eb72a`
-- cursor-api-proxy: `1.2.0` / `74aa005bd89390c156a8681a96f6c9655521cbde`
-- Cursor Agent CLI: `2026.02.27-e7d2ef6`
+- Cursor Direct Provider: `2.0.0`
+- OMP contract: `667111575ebba136dadfd6989379e7f67e0d40d9`
 - Dependency lock: [`versions.lock.yml`](versions.lock.yml)
 - Gateway: 単一Multiplex Gateway、Loopback API `127.0.0.1:8642`
 - Profile Invocation: 設定駆動の `invoke_profile`
-- Cursor: Hermes Provider Plugin → Cursor Adapter → `cursor-api-proxy`
+- Cursor: Hermes Provider Plugin → Direct AgentService Bridge (OMP Connect/protobuf)
 - Deployment: OCI Ampere A1、systemd
 
 Hermes標準のAgent Loop、Session、Memory、Gateway、Profile Routing、Progress、
@@ -55,7 +55,7 @@ uv run pytest -p no:cacheprovider -q
 
 uv run python scripts/validate_artifacts.py .
 
-uv run python scripts/cursor_canary.py
+uv run python scripts/cursor_canary.py --key-file <bridge-key-file>
 ```
 
 実際の資格情報、Discord ID、外部Resource IDは例へ記載しない。`<...>`値は

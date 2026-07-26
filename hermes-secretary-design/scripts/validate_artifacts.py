@@ -5,13 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 from typing import Any
 
 import yaml
-
 
 EXPECTED_PROFILES = {
     "general",
@@ -184,10 +183,35 @@ def validate_models(
     policies = models_doc.get("profile_model_policies", {})
 
     cursor = providers.get("cursor", {})
-    if cursor.get("base_url") != "http://127.0.0.1:8764/v1":
-        add_error(errors, "config/models.yml.providers.cursor", "must point to loopback adapter")
-    if cursor.get("supports_vision") is not False:
-        add_error(errors, "config/models.yml.providers.cursor", "vision must be false")
+    direct_contract = {
+        "type": "hermes_model_provider_plugin",
+        "plugin_name": "cursor",
+        "api_mode": "chat_completions",
+        "base_url": "http://127.0.0.1:8764/v1",
+        "api_key_env": "HERMES_CURSOR_DIRECT_KEY",
+        "supports_vision": False,
+        "supports_native_tools": True,
+        "native_tools_via": "hermes_openai_tool_loop",
+        "model_catalog_path": "/v1/models",
+        "dynamic_models": True,
+        "dynamic_model_classifications": ["PUBLIC", "INTERNAL", "CONFIDENTIAL"],
+    }
+    for field, expected in direct_contract.items():
+        if cursor.get(field) != expected:
+            add_error(
+                errors,
+                f"config/models.yml.providers.cursor.{field}",
+                f"must equal {expected!r}",
+            )
+
+    composer_alias = "cursor-model-composer-2-5@1"
+    composer = aliases.get(composer_alias, {})
+    if composer.get("provider_id") != "cursor" or composer.get("upstream_model") != composer_alias:
+        add_error(
+            errors,
+            f"config/models.yml.model_aliases.{composer_alias}",
+            "must preserve the certified Composer 2.5 alias across the Hermes boundary",
+        )
 
     if set(policies) != profile_ids:
         add_error(errors, "config/models.yml.profile_model_policies", "must cover every profile")
@@ -231,6 +255,62 @@ def validate_models(
         unknown = (set(refs) | {policy.get("aggregator_alias")}) - set(aliases)
         if unknown:
             add_error(errors, f"moa_policies.{policy_id}", f"unknown aliases: {sorted(unknown)}")
+
+
+def validate_cursor_direct_package(root: Path, errors: list[str]) -> None:
+    required = (
+        "cursor/cursor-direct.env.example",
+        "cursor/provider-plugin/cursor/__init__.py",
+        "cursor/provider-plugin/cursor/plugin.yaml",
+        "cursor/provider-plugin/cursor/runtime/dist/cursor-direct-bridge.mjs",
+        "cursor/provider-plugin/cursor/runtime/proto/agent.proto",
+        "api/cursor-direct-provider.openapi.yaml",
+    )
+    for relative in required:
+        if not (root / relative).is_file():
+            add_error(errors, relative, "required Cursor direct artifact is missing")
+
+    forbidden = (
+        "cursor/adapter.py",
+        "cursor/cursor-adapter.env.example",
+        "cursor/hooks/cursor-proxy-supervisor",
+        "scripts/hermes_cursor_adapter.py",
+        "api/cursor-adapter.openapi.yaml",
+        "deployment/systemd/cursor-api-proxy.service",
+        "deployment/systemd/hermes-cursor-adapter.service",
+    )
+    for relative in forbidden:
+        if (root / relative).exists():
+            add_error(errors, relative, "legacy Cursor proxy/adapter artifact must be removed")
+
+    lock_path = root / "versions.lock.yml"
+    plugin_path = root / "cursor" / "provider-plugin" / "cursor" / "plugin.yaml"
+    sync_path = (
+        root
+        / "cursor"
+        / "provider-plugin"
+        / "cursor"
+        / "runtime"
+        / "scripts"
+        / "sync-omp-sources.mjs"
+    )
+    if lock_path.is_file() and plugin_path.is_file() and sync_path.is_file():
+        lock = load_yaml(lock_path).get("cursor_direct_provider", {})
+        plugin = load_yaml(plugin_path)
+        sync_source = sync_path.read_text(encoding="utf-8")
+        if plugin.get("version") != lock.get("version"):
+            add_error(errors, "versions.lock.yml.cursor_direct_provider.version", "must match plugin")
+        for field, label in (
+            ("omp_commit", "OMP commit"),
+            ("agent_proto_blob", "agent.proto blob"),
+        ):
+            value = str(lock.get(field, ""))
+            if not value or value not in sync_source:
+                add_error(
+                    errors,
+                    f"versions.lock.yml.cursor_direct_provider.{field}",
+                    f"{label} is not pinned in sync script",
+                )
 
 
 def validate_toolsets(
@@ -279,9 +359,12 @@ def validate_secret_material(documents: dict[str, Any], errors: list[str]) -> No
             for key, child in value.items():
                 key_text = str(key)
                 child_path = f"{path}.{key_text}"
-                if sensitive_key.search(key_text) and not key_text.lower().endswith(safe_suffixes):
-                    if child not in (None, "", "<secret-reference>"):
-                        add_error(errors, child_path, "secret material must be stored as an env/file/reference")
+                if (
+                    sensitive_key.search(key_text)
+                    and not key_text.lower().endswith(safe_suffixes)
+                    and child not in (None, "", "<secret-reference>")
+                ):
+                    add_error(errors, child_path, "secret material must be stored as an env/file/reference")
                 walk(child, child_path)
         elif isinstance(value, list):
             for index, child in enumerate(value):
@@ -316,6 +399,7 @@ def validate_package(root: Path) -> list[str]:
     validate_models(models_doc, profile_ids, errors)
     validate_toolsets(toolsets_doc, profile_ids, errors)
     validate_openapi(root, errors)
+    validate_cursor_direct_package(root, errors)
 
     permission_profiles = set(permissions_doc.get("profile_permissions", {}))
     if permission_profiles != profile_ids:

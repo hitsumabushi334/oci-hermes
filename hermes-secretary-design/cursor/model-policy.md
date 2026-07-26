@@ -1,91 +1,59 @@
-# Cursor Model Policy Guard
-
-## Purpose
-
-HermesのProvider Pluginをセキュリティ境界にしない。Cursor利用可否はProvider呼出前の
-Runtime Classification Guard（`cursor/runtime_guard.py` の `evaluate_cursor_access`）、
-Adapterの認定Alias Catalog、Tool Registryの三層でfail-closedに強制する。
+# Cursor Direct Model Policy
 
 ## Authority chain
 
-1. Shared Reference、Evidence Bundle、Attachment Relayは型付き
-   `classification`を返す。
-2. 自由入力、分類欠落、複数入力の混在は、Runtime Classification Guardが
-   `CONFIDENTIAL`へ引き上げる。複数分類は最も厳しい値を採る。
-3. Guardは`config/models.yml`のProfile別`selectable_aliases`とAlias別
-   `allowed_classifications`を検査する。拒否時はCursor adapter/provider HTTPを0回とし、
-   別Providerへ暗黙Fallbackしない。
-3a. SupervisorRuntimeが書き込む`cursor.provider_availability`状態（
-   `read_cursor_availability()`）で`available=false`のときは`PROVIDER_UNAVAILABLE`
-   または永続化された`reason`で拒否する。状態ファイル未作成時は並行導入中とみなし
-   Guard単体ではfail-openしない（分類・Alias検査は継続）。
-4. `RESTRICTED`が一つでも含まれる場合は、Cursor Providerを候補から除外する。
-   明示的にCursorを指定された場合も`CLASSIFICATION_DENIED`で停止する。
-5. Rendererは認定Policy Aliasを、そのままOpenAI Requestの`model`へ設定する。
-   Raw Cursor model IDはHermesへ公開しない。
-6. AdapterはRequest本文の`model`を唯一の正本として、ローカルの署名済み
-   Certification Catalogと照合する。Catalog内でだけPolicy AliasからRaw Cursor
-   model IDへ変換する。
+1. Hermes の Profile Model Policy が利用可能な Alias と分類上限を決める。
+2. `RESTRICTED` を含む入力では Cursor Provider を呼ばない。
+3. OpenAI request の `model` は Hermes Alias の正本であり、raw Cursor wire ID を受け付けない。
+4. Direct Bridge は認証済み `GetUsableModels` catalog 内だけで Alias を wire ID に解決する。
+5. Cursor が返した tool request は Hermes Agent Loop が検証・実行する。
 
-`cursor-auto@1`は`PUBLIC | INTERNAL`、`cursor-confidential@1`は
-`PUBLIC | INTERNAL | CONFIDENTIAL`を上限とし、`RESTRICTED`を許可するCursor Aliasは
-作成できない。
+Composer 2.5 の認定 Alias は `cursor-model-composer-2-5@1` である。動的 Alias は
+`cursor-model-<display-slug>@1` の形式とし、`config/models.yml` で明示された
+`PUBLIC | INTERNAL | CONFIDENTIAL` の範囲だけを許可する。`RESTRICTED` を許可する Alias は
+作成しない。
 
 ## Transport contract
 
-Hermes 0.19.0 / commit `3ef6bbd201263d354fd83ec55b3c306ded2eb72a` の
-Provider Pluginで確実に伝搬する値はOpenAI Requestの`model`である。そのため
-`X-Hermes-Model-Alias`と`X-Hermes-Data-Classification`は必須にしない。
+Hermes 0.19.0 / commit `3ef6bbd201263d354fd83ec55b3c306ded2eb72a` の Provider
+Plugin が Bridge へ追加する request field は `hermes_session_id` だけである。分類、資格情報、
+raw model ID を request body の補助 metadata で上書きしない。
 
-- `X-Hermes-Model-Alias`がある場合は本文`model`との一致を要求する。
-- `X-Hermes-Data-Classification`がある場合は追加の縮小判定にだけ使う（typed入力より
-  緩くできない）。Runtime Guardは`claimed_data_classification`として同じ規則を適用する。
-- Header欠落はAdapter側で`CONFIDENTIAL`へ床上げする（PUBLIC扱いにしない）。`cursor-auto@1`は拒否され、`cursor-confidential@1`のみ通過する。改変・古いPluginも許可を拡張できない。
-- AdapterはPayloadの意味から分類を推測しない。上流Guardを回避できる経路を
-  Loopbackにも作らない。
+Provider は次を固定する。
 
-動的Headerまたは`extra_body`の伝搬はPhase 0で固定commitに対する契約試験を行う。
-試験に成功しても防御層としてのみ採用し、`model` Aliasを正本とする契約は維持する。
-Hermes CoreのForkは行わない。
+- `api_mode=chat_completions`
+- `base_url=http://127.0.0.1:8764/v1`
+- `stream=true`
+- `supports_native_tools=true`
+- `native_tools_via=hermes_openai_tool_loop`
 
-## Certification Catalog
+Bridge は streaming を無効化した request を拒否する。別 Provider への暗黙 fallback、非
+loopback listener、未知 bundle の再利用も拒否する。
 
-AdapterのCatalog Entryは少なくとも次を含む。
+## Model catalog integrity
 
-```yaml
-alias: cursor-confidential@1
-raw_cursor_model: cursor-auto
-max_classification: CONFIDENTIAL
-capabilities: [text, tools]
-provider_plugin_version: 1.0.0
-adapter_version: 1.0.0
-proxy_version: "<pinned>"
-cursor_cli_build: "<pinned>"
-hermes_commit: 3ef6bbd201263d354fd83ec55b3c306ded2eb72a
-certification_record_hash: "<sha256>"
-enabled: true
-```
+Catalog entry は表示名、Hermes Alias、wire request model ID を一つの immutable record として
+保持する。Alias は表示名から作るが、Run へ設定する ID は同じ record からだけ取得する。
+重複表示名は安定した suffix で分離し、refresh 後に対応が変わった Alias は実行しない。
 
-CatalogはProfile Model設定と同じ`validate → render → plan → apply → verify → commit`
-経路で配布し、未知Alias、未認定Version組合せ、Hash不一致を`MODEL_NOT_FOUND`として
-拒否する。
+`Run` request では OMP の契約どおり model ID を protobuf の primary field と metadata field
+へ同じ値で設定する。これにより表示名だけが Composer 2.5 で実際は別モデル、という選択を
+防ぐ。
 
-## Required contract tests
+## Tool boundary
 
-- 全10 Profileが両Cursor Aliasを選択できる。
-- Requestの`model`がRaw ID、未知Alias、無効化Aliasなら拒否する。
-- 任意HeaderでAliasの許可分類を拡張できない。
-- `RESTRICTED`を含むTyped ContextでCursor Provider呼出が0回である。
-- 分類欠落の自由入力は`CONFIDENTIAL`として扱われる。
-- Hermes固定commitでAlias文字列がAdapterまでbyte一致する。
-- 動的Header未対応でも通常会話、SSE、Tool Result往復が動作する。
+Cursor へ公開する tool catalog は Hermes request の `tools` から生成する。Cursor 組み込み
+ツール、業務 workspace、ローカル file content は送らない。Tool call ID、session ID、tool
+name、arguments schema を相関し、同一 Run stream の suspend/resume で結果を返す。
 
-## Dynamic model catalog
+未知ツール、別 session の result、重複 result、不正 JSON は upstream 再開前に fail-closed
+とする。ツール副作用の承認境界は Hermes のまま維持する。
 
-`cursor-model-<slug>@1` is the listed dynamic alias form (for example,
-`cursor-model-cursor-grok-4-5-low@1`). The Adapter emits it from the authenticated proxy
-`/models` catalog. It uses the proxy's display `name` (or `displayModelId`) for the readable
-alias and keeps the entry's `id` as the wire target, so a display alias cannot silently execute a
-different catalog entry. Legacy lowercase-hex aliases remain accepted but are no longer listed.
-Runtime Guard allows the dynamic token `cursor-model-*` only for profiles that
-explicitly list it and only at `CONFIDENTIAL` or stricter (never `RESTRICTED`) classification.
+## Required evidence
+
+- Composer 2.5 Alias が `/v1/models` と全 SSE event で一致する。
+- Grok 4.5 low が空なら成功ではなく `CURSOR_EMPTY_RESPONSE` になる。
+- Assistant text が複数 SSE content chunk として到着する。
+- Cursor の request が Hermes tool を呼び、Hermes の tool result で同じ Run が継続する。
+- Cursor 組み込み Read/Shell を公開・実行しない。
+- raw wire model ID、token 本文、prompt 本文を診断ログへ出さない。
