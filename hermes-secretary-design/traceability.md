@@ -20,7 +20,7 @@
 | FR-013 Progress/Streaming | architecture、EXT-01 | API/SSE contract | Event relay/cancel | designed |
 | FR-014 Session | architecture、ephemeral contract | invocation context | Namespace/child session | designed |
 | FR-015 Attachment | EXT-11 | Shared Reference schema | MIME/size/quarantine | designed |
-| FR-016 Model Provider | Cursor design、Provider Plugin、Gateway Startup Hook | models schema、Provider Plugin、Runtime Archive SHA-512 | Provider and proxy runtime contracts | designed |
+| FR-016 Model Provider | Cursor Direct design、Provider Plugin、OMP contract | models schema、Provider Plugin、bundle hash | Direct bridge and Hermes CLI contracts | designed |
 | FR-017 Shared Reference | EXT-12 | OpenAPI、Reference schema | Resolution/data policy | designed |
 | FR-018 Discussion/MoA | EXT-13〜15、prompts | Evidence schema | Activation/isolation | designed |
 | FR-019 Fail-closed Route Guard | EXT-04 | profiles schema/hash contract | Drift/dangling route | designed |
@@ -62,5 +62,5 @@
   <https://github.com/NousResearch/hermes-agent/blob/3ef6bbd201263d354fd83ec55b3c306ded2eb72a/website/docs/developer-guide/prompt-assembly.md>
 - Hermes Toolsets:
   <https://github.com/NousResearch/hermes-agent/blob/3ef6bbd201263d354fd83ec55b3c306ded2eb72a/website/docs/reference/toolsets-reference.md>
-- cursor-api-proxy:
-  <https://github.com/anyrobert/cursor-api-proxy>
+- Oh My Pi Cursor provider contract, pinned commit `667111575ebba136dadfd6989379e7f67e0d40d9`:
+  <https://github.com/can1357/oh-my-pi>

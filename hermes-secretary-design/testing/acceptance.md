@@ -82,51 +82,43 @@
 - 内部思考を保存せず、Aggregated Contractだけを返す。
 - MoA失敗時に単一Model Discussionは利用可能だが、MoA成功と表示しない。
 
-## Cursor adapter
+## Cursor Direct Provider
 
-### Normal
+### Model and stream
 
-- 全Profileが`cursor-auto@1`または`cursor-confidential@1`を通常Aliasとして選べる。
-- Text同期、SSE、Multi-turnが動作する。
-- Assistant Tool Call、Tool Result、次Turnが往復する。
-- Usageの`estimated`が常にtrue。
+- Hermes CLI 非対話モードで `cursor-model-composer-2-5@1` を明示選択できる。
+- Bridge catalog と全 SSE event の model が同じ Composer 2.5 Alias である。
+- 空でない `delta.content` が二つ以上、`[DONE]` より前に逐次到着する。
+- Assistant content が空なら成功にせず `CURSOR_EMPTY_RESPONSE` を返す。
+- Grok 4.5 low の Alias でも、空応答が安定 error として観測されるか非空回答になる。
 
-### Tool choice
+### Hermes tool ownership
 
-- `none`でTool Envelopeを拒否する。
-- `auto`でTextと正しいEnvelopeを受理する。
-- `required`で通常Textを拒否する。
-- Named choiceで別Toolを拒否する。
-- 未知Tool、不正Arguments、複数Envelope、偽Nonce、Envelope外Textを拒否する。
-- Parser失敗時にToolを実行しない。
-- Retryで同じCall IDとなり、Key/Fingerprint不一致を409にする。
+- Hermes が渡した `read_file` などの tool だけを Cursor へ公開する。
+- Cursor tool request が OpenAI `tool_calls` として Hermes Agent Loop に戻る。
+- Hermes が tool を実行し、その result で同じ Cursor Run stream が継続する。
+- Cursor 組み込み Read/Shell、workspace file contents、未知 tool を公開・実行しない。
+- 証拠には Hermes CLI の tool event、Bridge の content-free correlation event、最終回答を含める。
 
-### Data and proxy
+### Security and failure
 
-- `RESTRICTED`を403にする。
-- `CONFIDENTIAL`を非認定Aliasで拒否する。
-- `Claude Code`、`Anthropic`、関連Domainを含む本文がbyte一致する。
-- Cursor CLIのMCP、Force、業務Workspaceアクセスが無効である。
-- Vision Requestをunsupportedとして明示し、Text Markerへ黙って変換しない。
-
-### Failure
-
-- Adapter停止、Proxy停止、401、404、429、Timeout、CLI異常終了を正規化する。
-- 対話Runで別Providerへ暗黙Fallbackしない。
-- Scheduled Fallbackは設定済みChainだけを使用し、Audit/Warningを残す。
+- listener は loopback、Bearer 認証、1 MiB request 上限を強制する。
+- raw wire model ID、token、prompt、tool arguments を log へ出さない。
+- 401、429、timeout、不正 Connect frame、unknown model、empty response を安定 code で区別する。
+- 対話 Run で別 Provider へ暗黙 fallback しない。
 
 ## OCI/systemd
 
 - Boot後に依存順で全Serviceが起動する。
-- Default A1 launch is the Gateway `cursor-proxy-supervisor` hook; `cursor-api-proxy.service` is alternate-only and is not enabled beside it.
-- `hermes-cursor-adapter.service` has no `Requires=` or `After=` dependency on `cursor-api-proxy.service`.
+- Cursor Provider Plugin が同梱 Direct Bridge を一つだけ自動起動または厳格な health 一致で再利用する。
+- Gateway systemd unit は Cursor 専用 sidecar unit に依存しない。
 - Unitの公開ListenerがLoopbackだけである。
 - `/etc/hermes-secrets`の値がLogや`systemctl show`へ出ない。
 - Gateway、Registry、Reference、CursorのMemoryMaxが適用される。
 - Config/Reference DBを個別復元できる。
 - Apply失敗後に旧RouteでE2Eが再成功する。
-- A1 Cursor Gateを通過するか、Cursor Aliasがfail-closedで無効になる。
-- x86 Micro fallbackは20会話・20 Tool往復、OOM/再起動0、RSS<850MiB。
+- A1 で Direct Bridge の Composer 2.5 会話・Hermes tool・SSE gate を通過するか、Cursor Alias が fail-closed で無効になる。
+- split-host fallback は使用せず、資格情報と会話を A1 外へ自動転送しない。
 
 ## Release verdict
 

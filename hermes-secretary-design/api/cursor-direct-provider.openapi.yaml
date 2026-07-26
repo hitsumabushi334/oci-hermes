@@ -1,0 +1,158 @@
+openapi: 3.1.0
+info:
+  title: Hermes Cursor Direct Provider
+  version: 2.0.0
+  description: >
+    Authenticated loopback OpenAI-compatible bridge to Cursor AgentService.
+    Cursor tool requests are returned to, and executed only by, Hermes.
+servers:
+  - url: http://127.0.0.1:8764
+paths:
+  /health:
+    get:
+      operationId: cursorDirectHealth
+      security:
+        - localBearer: []
+      responses:
+        "200":
+          description: Exact runtime identity and bundle digest.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "401":
+          $ref: "#/components/responses/Error"
+  /v1/models:
+    get:
+      operationId: listCursorDirectModels
+      security:
+        - localBearer: []
+      responses:
+        "200":
+          description: Readable aliases discovered from Cursor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, data]
+                properties:
+                  object:
+                    const: list
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Model"
+        "401":
+          $ref: "#/components/responses/Error"
+  /v1/chat/completions:
+    post:
+      operationId: streamCursorDirectChat
+      security:
+        - localBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatCompletionRequest"
+      responses:
+        "200":
+          description: OpenAI-compatible server-sent events.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+components:
+  securitySchemes:
+    localBearer:
+      type: http
+      scheme: bearer
+  responses:
+    Error:
+      description: Stable content-free error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required: [service, protocol_version, build, status]
+      properties:
+        service:
+          const: hermes-cursor-direct
+        protocol_version:
+          const: 1
+        build:
+          type: string
+          pattern: "^sha256:[a-f0-9]{64}$"
+        status:
+          const: healthy
+    Model:
+      type: object
+      additionalProperties: true
+      required: [id, object, owned_by, binding_sha256]
+      properties:
+        id:
+          type: string
+          pattern: "^cursor-model-[a-z0-9][a-z0-9-]{0,127}@[1-9][0-9]*$"
+        object:
+          const: model
+        owned_by:
+          const: cursor-direct
+        binding_sha256:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: Content-free digest binding this alias to its internal wire model.
+    ChatCompletionRequest:
+      type: object
+      additionalProperties: true
+      required: [model, messages, stream]
+      properties:
+        model:
+          type: string
+          pattern: "^cursor-model-[a-z0-9][a-z0-9-]{0,127}@[1-9][0-9]*$"
+          description: >
+            Readable Hermes alias. The exact Cursor wire model ID stays
+            internal and is resolved from the live catalog.
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+        tools:
+          type: array
+          items:
+            type: object
+        stream:
+          type: boolean
+          const: true
+        hermes_session_id:
+          type: string
+          minLength: 1
+          maxLength: 256
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type, code]
+          properties:
+            message:
+              type: string
+            type:
+              const: cursor_direct_error
+            code:
+              type: string

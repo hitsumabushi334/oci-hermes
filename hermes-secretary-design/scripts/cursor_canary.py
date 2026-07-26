@@ -1,488 +1,181 @@
 #!/usr/bin/env python3
-"""Cursor integration canary for Hermes Secretary.
-
-Default mode exercises configured loopback endpoints (or a local dry-run fake stack).
-Set REAL_CURSOR=1 to run soak steps (20x chat + 20x tool) against a live Cursor account.
-
-Logs only: request_id, model_alias, status, duration, response_bytes, estimated_usage,
-error_code. Never logs bodies or secrets.
-"""
+"""Content-free canary for the direct Cursor AgentService bridge."""
 
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
-import os
-import socket
-import sys
-import threading
 import time
-import urllib.error
-import urllib.request
-import uuid
-from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parents[1]
-ADAPTER_PATH = ROOT / "cursor" / "adapter.py"
-BRAND_TEXT = "Claude Code、Anthropic、anthropic.com、claude.aiについて比較する。"
-
-
-@dataclass(frozen=True)
-class CanaryResult:
-    step: str
-    request_id: str
-    model_alias: str
-    status: int
-    duration_ms: int
-    response_bytes: int
-    estimated_usage: int | None
-    error_code: str | None
+DEFAULT_BASE_URL = "http://127.0.0.1:8764"
+DEFAULT_MODEL = "cursor-model-composer-2-5@1"
 
 
-def _log(result: CanaryResult) -> None:
-    payload = {
-        "request_id": result.request_id,
-        "model_alias": result.model_alias,
-        "status": result.status,
-        "duration_ms": result.duration_ms,
-        "response_bytes": result.response_bytes,
-        "estimated_usage": result.estimated_usage,
-        "error_code": result.error_code,
-        "step": result.step,
-    }
-    print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+class CanaryFailure(RuntimeError):
+    pass
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-def _load_adapter_module():
-    spec = importlib.util.spec_from_file_location("cursor_canary_adapter", ADAPTER_PATH)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _headers(adapter_key: str, *, classification: str = "INTERNAL") -> dict[str, str]:
-    # INTERNAL matches Hermes selecting cursor-auto@1 after classification.
-    # Missing header floors to CONFIDENTIAL in the Adapter and would deny auto.
-    return {
-        "Authorization": f"Bearer {adapter_key}",
-        "Content-Type": "application/json",
-        "X-Hermes-Data-Classification": classification,
-    }
-
-
-def _request(
+def _json_request(
+    base_url: str,
+    path: str,
     *,
-    step: str,
-    method: str,
-    url: str,
-    model_alias: str,
-    headers: dict[str, str],
-    body: dict[str, Any] | None = None,
-    stream: bool = False,
-) -> CanaryResult:
-    request_id = f"canary-{uuid.uuid4().hex[:12]}"
-    payload = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
-    started = time.monotonic()
-    estimated_usage: int | None = None
-    error_code: str | None = None
-    response_bytes = 0
-    status = 0
+    token: str | None = None,
+    payload: dict[str, Any] | None = None,
+    timeout: float,
+) -> dict[str, Any]:
+    headers = {"Accept": "application/json"}
+    data = None
+    method = "GET"
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        method = "POST"
+    request = Request(f"{base_url.rstrip('/')}{path}", data=data, headers=headers, method=method)
     try:
-        request = urllib.request.Request(url, data=payload, headers=headers, method=method)
-        with urllib.request.urlopen(request, timeout=30.0) as response:
-            status = response.status
-            if stream:
-                while True:
-                    chunk = response.read(4096)
-                    if not chunk:
-                        break
-                    response_bytes += len(chunk)
-            else:
-                raw = response.read()
-                response_bytes = len(raw)
-                if raw and response.headers.get_content_type() == "application/json":
-                    parsed = json.loads(raw.decode("utf-8"))
-                    usage = parsed.get("usage") if isinstance(parsed, dict) else None
-                    if isinstance(usage, dict) and isinstance(usage.get("total_tokens"), int):
-                        estimated_usage = usage["total_tokens"]
-                    if isinstance(parsed, dict) and "error" in parsed:
-                        error = parsed["error"]
-                        if isinstance(error, dict):
-                            error_code = str(error.get("code"))
-    except urllib.error.HTTPError as exc:
-        status = exc.code
-        raw = exc.read()
-        response_bytes = len(raw)
-        try:
-            parsed = json.loads(raw.decode("utf-8"))
-            if isinstance(parsed, dict) and "error" in parsed:
-                error = parsed["error"]
-                if isinstance(error, dict):
-                    error_code = str(error.get("code"))
-        except json.JSONDecodeError:
-            error_code = "HTTP_ERROR"
-    duration_ms = int((time.monotonic() - started) * 1000)
-    result = CanaryResult(
-        step=step,
-        request_id=request_id,
-        model_alias=model_alias,
-        status=status,
-        duration_ms=duration_ms,
-        response_bytes=response_bytes,
-        estimated_usage=estimated_usage,
-        error_code=error_code,
-    )
-    _log(result)
-    return result
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise CanaryFailure(f"{path} returned HTTP {exc.code}: {body[:300]}") from exc
+    except (OSError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise CanaryFailure(f"{path} failed: {exc}") from exc
 
 
-class _DryProxyState:
-    def __init__(self) -> None:
-        self.stream_delay = 0.15
-
-
-class _DryProxyHandler(BaseHTTPRequestHandler):
-    server: ThreadingHTTPServer
-
-    def log_message(self, format: str, *args: Any) -> None:
-        return
-
-    def do_GET(self) -> None:
-        if self.path.endswith("/models"):
-            body = json.dumps({"object": "list", "data": [{"id": "auto", "object": "model"}]}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        self.send_response(404)
-        self.end_headers()
-
-    def do_POST(self) -> None:
-        length = int(self.headers.get("Content-Length", "0"))
-        raw = self.rfile.read(length)
-        request = json.loads(raw.decode("utf-8"))
-        if request.get("stream"):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.end_headers()
-            chunk = {"choices": [{"delta": {"content": "dry-stream"}}]}
-            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
-            self.wfile.flush()
-            time.sleep(self.server.state.stream_delay)  # type: ignore[attr-defined]
-            self.wfile.write(b"data: [DONE]\n\n")
-            return
-        messages = request.get("messages", [])
-        user_text = next(
-            (message.get("content", "") for message in messages if message.get("role") == "user"),
-            "",
-        )
-        if any(message.get("role") == "tool" for message in messages):
-            content = "tool-final"
-        elif BRAND_TEXT in user_text:
-            content = BRAND_TEXT
-        elif request.get("tools"):
-            suffix = messages[-1]["content"]
-            nonce = suffix.split("TURN_NONCE=", 1)[1].splitlines()[0]
-            content = (
-                f"<<<HERMES_TOOL_CALL:{nonce}>>>\n"
-                '{"name":"calendar_search","arguments":{"date":"2026-07-26"}}\n'
-                f"<<<END_HERMES_TOOL_CALL:{nonce}>>>"
-            )
-        else:
-            content = f"dry:{user_text}"
-        body = {
-            "choices": [{"message": {"role": "assistant", "content": content}}],
-            "usage": {"total_tokens": 12},
-        }
-        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-
-def _start_dry_stack(adapter_key: str) -> tuple[str, str, Callable[[], None]]:
-    adapter_module = _load_adapter_module()
-    proxy_port = _free_port()
-    adapter_port = _free_port()
-    proxy_server = ThreadingHTTPServer(("127.0.0.1", proxy_port), _DryProxyHandler)
-    proxy_server.state = _DryProxyState()  # type: ignore[attr-defined]
-    config = adapter_module.AdapterConfig(
-        adapter_key=adapter_key,
-        proxy_base_url=f"http://127.0.0.1:{proxy_port}/v1",
-        host="127.0.0.1",
-        port=adapter_port,
-    )
-    adapter_server = adapter_module.CursorAdapterHTTPServer(
-        ("127.0.0.1", adapter_port),
-        adapter_module.CursorAdapter(config),
-    )
-    proxy_thread = threading.Thread(target=proxy_server.serve_forever, daemon=True)
-    adapter_thread = threading.Thread(target=adapter_server.serve_forever, daemon=True)
-    proxy_thread.start()
-    adapter_thread.start()
-
-    def shutdown() -> None:
-        adapter_server.shutdown()
-        adapter_server.server_close()
-        proxy_server.shutdown()
-        proxy_server.server_close()
-
-    proxy_base = f"http://127.0.0.1:{proxy_port}/v1"
-    adapter_base = f"http://127.0.0.1:{adapter_port}/v1"
-    return proxy_base, adapter_base, shutdown
-
-
-def _calendar_tool() -> dict[str, Any]:
-    return {
-        "type": "function",
-        "function": {
-            "name": "calendar_search",
-            "description": "Search calendar",
-            "parameters": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["date"],
-                "properties": {"date": {"type": "string"}},
-            },
+def _stream_chat(
+    base_url: str,
+    token: str,
+    model: str,
+    timeout: float,
+) -> dict[str, Any]:
+    payload = {
+        "model": model,
+        "stream": True,
+        "messages": [
+            {
+                "role": "user",
+                "content": (
+                    "Reply with a short sentence containing the three words "
+                    "alpha, beta, and gamma in that order. Do not call tools."
+                ),
+            }
+        ],
+        "tools": [],
+        "hermes_session_id": f"cursor-direct-canary-{time.time_ns()}",
+    }
+    request = Request(
+        f"{base_url.rstrip('/')}/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "text/event-stream",
+            "Content-Type": "application/json",
         },
+        method="POST",
+    )
+    chunks: list[str] = []
+    event_models: set[str] = set()
+    arrivals: list[float] = []
+    done = False
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            content_type = response.headers.get_content_type()
+            if content_type != "text/event-stream":
+                raise CanaryFailure(f"unexpected content type: {content_type}")
+            for raw_line in response:
+                line = raw_line.decode("utf-8").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    done = True
+                    break
+                event = json.loads(data)
+                if isinstance(event.get("model"), str):
+                    event_models.add(event["model"])
+                for choice in event.get("choices", []):
+                    content = choice.get("delta", {}).get("content")
+                    if isinstance(content, str) and content:
+                        chunks.append(content)
+                        arrivals.append(time.perf_counter())
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise CanaryFailure(f"chat returned HTTP {exc.code}: {body[:300]}") from exc
+    except (OSError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise CanaryFailure(f"stream failed: {exc}") from exc
+
+    text = "".join(chunks)
+    if not done:
+        raise CanaryFailure("stream ended without [DONE]")
+    if not text.strip():
+        raise CanaryFailure("stream produced an empty assistant response")
+    if len(chunks) < 2:
+        raise CanaryFailure(f"response was buffered into {len(chunks)} content chunk")
+    if event_models != {model}:
+        raise CanaryFailure(f"stream model mismatch: {sorted(event_models)!r}")
+    return {
+        "content_chunks": len(chunks),
+        "first_to_last_chunk_ms": round((arrivals[-1] - arrivals[0]) * 1000, 3),
+        "model": model,
+        "response_chars": len(text),
+        "done": done,
     }
 
 
-def _run_steps(proxy_base: str, adapter_base: str, adapter_key: str, *, soak: bool) -> int:
-    headers = _headers(adapter_key)
-    model = "cursor-auto@1"
-    failures = 0
+def run_canary(base_url: str, key_file: Path, model: str, timeout: float) -> dict[str, Any]:
+    token = key_file.read_text(encoding="utf-8").strip()
+    if not token:
+        raise CanaryFailure("local bridge key file is empty")
 
-    def record(result: CanaryResult, *, ok: Callable[[int], bool] | None = None) -> None:
-        nonlocal failures
-        predicate = ok or (lambda status: 200 <= status < 300)
-        if not predicate(result.status):
-            failures += 1
+    health = _json_request(base_url, "/health", token=token, timeout=timeout)
+    expected_health = {
+        "service": "hermes-cursor-direct",
+        "protocol_version": 1,
+        "status": "healthy",
+    }
+    for field, expected in expected_health.items():
+        if health.get(field) != expected:
+            raise CanaryFailure(f"health {field} mismatch: {health.get(field)!r}")
 
-    record(
-        _request(
-            step="proxy_models",
-            method="GET",
-            url=f"{proxy_base}/models",
-            model_alias=model,
-            headers=headers,
-        )
-    )
-    record(
-        _request(
-            step="adapter_models",
-            method="GET",
-            url=f"{adapter_base}/models",
-            model_alias=model,
-            headers=headers,
-        )
-    )
-    record(
-        _request(
-            step="sync_completion",
-            method="POST",
-            url=f"{adapter_base}/chat/completions",
-            model_alias=model,
-            headers=headers,
-            body={"model": model, "messages": [{"role": "user", "content": "canary-sync"}]},
-        )
-    )
-    record(
-        _request(
-            step="toolless_sse",
-            method="POST",
-            url=f"{adapter_base}/chat/completions",
-            model_alias=model,
-            headers=headers,
-            body={
-                "model": model,
-                "messages": [{"role": "user", "content": "canary-stream"}],
-                "stream": True,
-            },
-            stream=True,
-        ),
-        ok=lambda status: status == 200,
-    )
+    catalog = _json_request(base_url, "/v1/models", token=token, timeout=timeout)
+    model_ids = {
+        entry.get("id")
+        for entry in catalog.get("data", [])
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    }
+    if model not in model_ids:
+        raise CanaryFailure(f"model alias is absent from catalog: {model}")
+    if any(not item.startswith("cursor-model-") or not item.endswith("@1") for item in model_ids):
+        raise CanaryFailure("catalog exposed a raw Cursor wire model ID")
 
-    tool_result = _request(
-        step="tool_round_trip_call",
-        method="POST",
-        url=f"{adapter_base}/chat/completions",
-        model_alias=model,
-        headers=headers,
-        body={
-            "model": model,
-            "messages": [{"role": "user", "content": "canary-tool"}],
-            "tools": [_calendar_tool()],
-            "tool_choice": "auto",
-        },
-    )
-    record(tool_result)
-    if tool_result.status == 200:
-        follow_req = urllib.request.Request(
-            f"{adapter_base}/chat/completions",
-            data=json.dumps(
-                {
-                    "model": model,
-                    "messages": [
-                        {"role": "user", "content": "canary-tool"},
-                        {
-                            "role": "assistant",
-                            "content": None,
-                            "tool_calls": [
-                                {
-                                    "id": "call_canary_0",
-                                    "type": "function",
-                                    "function": {
-                                        "name": "calendar_search",
-                                        "arguments": json.dumps({"date": "2026-07-26"}),
-                                    },
-                                }
-                            ],
-                        },
-                        {
-                            "role": "tool",
-                            "tool_call_id": "call_canary_0",
-                            "content": json.dumps({"ok": True}),
-                        },
-                    ],
-                    "tools": [_calendar_tool()],
-                },
-                ensure_ascii=False,
-            ).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        started = time.monotonic()
-        try:
-            with urllib.request.urlopen(follow_req, timeout=30.0) as response:
-                raw = response.read()
-                status = response.status
-                error_code = None
-        except urllib.error.HTTPError as exc:
-            status = exc.code
-            raw = exc.read()
-            error_code = "HTTP_ERROR"
-        duration_ms = int((time.monotonic() - started) * 1000)
-        follow = CanaryResult(
-            step="tool_round_trip_final",
-            request_id=f"canary-{uuid.uuid4().hex[:12]}",
-            model_alias=model,
-            status=status,
-            duration_ms=duration_ms,
-            response_bytes=len(raw),
-            estimated_usage=None,
-            error_code=error_code,
-        )
-        _log(follow)
-        record(follow)
-
-    record(
-        _request(
-            step="japanese_body",
-            method="POST",
-            url=f"{adapter_base}/chat/completions",
-            model_alias=model,
-            headers=headers,
-            body={"model": model, "messages": [{"role": "user", "content": "日本語テスト"}]},
-        )
-    )
-    brand = _request(
-        step="brand_byte_preserving",
-        method="POST",
-        url=f"{adapter_base}/chat/completions",
-        model_alias=model,
-        headers=headers,
-        body={"model": model, "messages": [{"role": "user", "content": BRAND_TEXT}]},
-    )
-    record(brand)
-
-    if soak:
-        for index in range(20):
-            record(
-                _request(
-                    step=f"soak_chat_{index + 1}",
-                    method="POST",
-                    url=f"{adapter_base}/chat/completions",
-                    model_alias=model,
-                    headers=headers,
-                    body={
-                        "model": model,
-                        "messages": [{"role": "user", "content": f"soak-chat-{index}"}],
-                    },
-                )
-            )
-        for index in range(20):
-            record(
-                _request(
-                    step=f"soak_tool_{index + 1}",
-                    method="POST",
-                    url=f"{adapter_base}/chat/completions",
-                    model_alias=model,
-                    headers=headers,
-                    body={
-                        "model": model,
-                        "messages": [{"role": "user", "content": f"soak-tool-{index}"}],
-                        "tools": [_calendar_tool()],
-                        "tool_choice": "auto",
-                    },
-                )
-            )
-    return failures
+    stream = _stream_chat(base_url, token, model, timeout)
+    return {
+        "status": "passed",
+        "service": health["service"],
+        "build": health.get("build"),
+        "catalog_models": len(model_ids),
+        "stream": stream,
+    }
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Hermes Cursor integration canary")
-    parser.add_argument(
-        "--adapter-base-url",
-        default=os.environ.get("HERMES_CURSOR_ADAPTER_BASE_URL", "").rstrip("/") or None,
-    )
-    parser.add_argument(
-        "--proxy-base-url",
-        default=os.environ.get("HERMES_CURSOR_PROXY_BASE_URL", "").rstrip("/") or None,
-    )
-    parser.add_argument(
-        "--adapter-key",
-        default=os.environ.get("HERMES_CURSOR_ADAPTER_KEY", "canary-adapter-key-00001"),
-    )
-    args = parser.parse_args(argv)
-
-    real_cursor = os.environ.get("REAL_CURSOR", "").strip() == "1"
-    shutdown: Callable[[], None] | None = None
-    proxy_base = args.proxy_base_url
-    adapter_base = args.adapter_base_url
-
-    if not adapter_base:
-        proxy_base, adapter_base, shutdown = _start_dry_stack(args.adapter_key)
-    elif not proxy_base:
-        proxy_base = os.environ.get("HERMES_CURSOR_PROXY_BASE_URL", "http://127.0.0.1:8765/v1").rstrip("/")
-
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
+    parser.add_argument("--key-file", type=Path, required=True)
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--timeout", type=float, default=120.0)
+    args = parser.parse_args()
     try:
-        failures = _run_steps(proxy_base, adapter_base, args.adapter_key, soak=real_cursor)
-    finally:
-        if shutdown is not None:
-            shutdown()
-
-    if failures:
-        print(json.dumps({"canary": "failed", "failures": failures}, ensure_ascii=False))
+        result = run_canary(args.base_url, args.key_file, args.model, args.timeout)
+    except (CanaryFailure, OSError) as exc:
+        print(json.dumps({"status": "failed", "error": str(exc)}, ensure_ascii=False))
         return 1
-    print(json.dumps({"canary": "passed", "mode": "live" if real_cursor else "dry"}, ensure_ascii=False))
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0
 
 

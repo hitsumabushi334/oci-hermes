@@ -28,7 +28,7 @@ def test_package_exposes_implementation_entrypoints() -> None:
         "config/toolsets.yml",
         "api/control-plane.openapi.yaml",
         "api/shared-reference.openapi.yaml",
-        "api/cursor-adapter.openapi.yaml",
+        "api/cursor-direct-provider.openapi.yaml",
         "extensions/extensions.md",
         "cursor/README.md",
         "deployment/runbook.md",

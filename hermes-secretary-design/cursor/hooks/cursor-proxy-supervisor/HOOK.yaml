@@ -1,4 +1,0 @@
-name: cursor-proxy-supervisor
-description: Verify, extract, and launch the pinned offline cursor-api-proxy runtime bundle on gateway startup
-events:
-  - gateway:startup

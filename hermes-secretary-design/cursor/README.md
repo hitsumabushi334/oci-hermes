@@ -1,167 +1,100 @@
-# Cursor共通Model Provider
+# Cursor Direct Model Provider
 
-## 採用構成
-
-```text
-Hermes chat_completions transport
-  -> Hermes user model-provider plugin "cursor"
-  -> hermes-cursor-adapter 127.0.0.1:8764
-  -> pinned cursor-api-proxy 127.0.0.1:8765
-  -> Cursor Agent CLI (Ask / chat-only)
-```
-
-全Profileは`models.yml`の通常のModel Alias選択でCursorを利用できる。Channel Routeと
-`invoke_profile`はModelを選択しない。Cursorは特殊なFallbackではなく、他Providerと
-同じProvider Registryへ登録する。分類とAliasの強制境界は
-[Cursor Model Policy Guard](model-policy.md)を参照する。
-
-## Hermes Provider Plugin
-
-`provider-plugin/cursor/`を
-`$HERMES_HOME/plugins/model-providers/cursor/`へ配置する。Hermes本体を変更しない。
+## 構成
 
 ```text
-cursor/
-├─ __init__.py
-└─ plugin.yaml
+Hermes Agent Loop
+  -> Hermes model-provider plugin "cursor"
+  -> loopback Cursor Direct Bridge 127.0.0.1:8764
+  -> api2.cursor.sh AgentService/Run (HTTP/2 Connect + protobuf)
 ```
 
-Providerは`api_mode=chat_completions`、Base URLはAdapter、Credentialは
-`HERMES_CURSOR_ADAPTER_KEY`である。実Cursor API KeyはProxyだけが保持する。
+この実装は Oh My Pi (OMP) の Cursor 接続方式を、Hermes の Provider Plugin 内へ
+移植したものである。別 Proxy、変換 Adapter、Cursor CLI は使用しない。Hermes 本体も
+変更しない。
 
-## Hermes Cursor Adapter
+接続契約は OMP commit
+`667111575ebba136dadfd6989379e7f67e0d40d9` と agent.proto Git blob
+`766ee0c9419776c0c2f4d3d1cca53cc198a69840` に固定する。
 
-Adapter本体は`adapter.py`、実行Entry Pointは
-`scripts/hermes_cursor_adapter.py`である。`cursor-adapter.env.example`を
-`/etc/hermes-secretary/cursor-adapter.env`へ配置し、Key Fileとして
-`/etc/hermes-secrets/cursor-adapter.key`を設定する。
-Adapterは`127.0.0.1:8764`だけでListenし、Provider PluginからのBearer認証、
-Model Alias/Classification、Idempotency、Tool Protocol検証を担当する。
-Tool実行は行わず、Cursor ProxyへForwardする。
+## インストール
 
-## Gateway startup hook
+`provider-plugin/cursor/` を次へ配置する。
 
-`hooks/cursor-proxy-supervisor/`を`$HERMES_HOME/hooks/cursor-proxy-supervisor/`へ配置する。
-`gateway:startup`で、健全な`127.0.0.1:8765`が無ければ、SHA-512検証済みの
-`cursor-api-proxy-runtime-1.2.0.tgz`をDigest別CacheへAtomic展開し、
-`node package/dist/cli.js`を起動して`/v1/models`のReadyを確認する。
+```text
+$HERMES_HOME/plugins/model-providers/cursor/
+```
 
-Runtime Bundleには`chrome-launcher`を含む静的依存Treeが同梱されるため、
-起動時のnpm/ネットワークは不要である。`archive.sha512`の対象はRuntime Bundleであり、
-隣接する`cursor-api-proxy-1.2.0.tgz`はUpstream Provenance専用で直接起動しない。
-既存の健全なProxy Listenerは再利用するが、別のProxyを同じPortへ重複起動しない。
-詳細は[Proxy Startup Hook](hooks/cursor-proxy-supervisor/README.md)を参照する。
+Hermes 0.19.0 は `plugin.yaml` と `__init__.py` を検出し、Provider のモデル一覧取得時に
+同梱 Node runtime を自動起動する。起動済み listener を再利用するのは、`/health` の
+service、protocol version、bundle build がすべて一致する場合だけである。
 
-## なぜAdapterが必要か
+設定例は [cursor-direct.env.example](cursor-direct.env.example) を使用する。秘密値本文を
+`.env` に書かず、次のファイルパスだけを設定する。
 
-`cursor-api-proxy`はOpenAI Tool定義をSystem Textへ変換できるが、現在の応答は通常の
-Assistant `content`と`finish_reason: stop`であり、Hermes標準Tool Loopが必要とする
-`tool_calls`を返さない。Adapterが厳格なText ProtocolをOpenAI互換Tool Callへ戻す。
+- bridge Bearer key
+- Cursor access token
+- optional Cursor refresh token
+- content-free diagnostics JSONL
 
-Adapter自身はToolを実行しない。実行、Approval、Progress、Cancel、Tool Resultの
-再投入はHermes標準Agent Loopが行う。
+子プロセスには必要な最小環境だけを渡し、資格情報本文、会話本文、ツール引数を診断ログへ
+出さない。listener は loopback 以外を拒否する。
 
-## Request処理
+## モデル選択
 
-1. Bearer Keyを検証し、Idempotency-Keyがあれば形式を検証する（欠落時はCacheしない）。
-2. Request本文の`model`を正本として、署名済みCertification CatalogのPolicy Aliasと照合する。
-3. `X-Hermes-Data-Classification`は任意だが、欠落時は`CONFIDENTIAL`へ床上げする（PUBLIC扱いにしない）。Alias許可外なら403。Header改ざんで許可を拡張できない。
-4. Guard済みAliasをCatalog内でだけRaw Cursor model IDへ変換する。
-5. Tool名、説明、JSON Schemaを正規化し、Turn Nonceを生成する。
-6. 過去のTool Call/Resultを[Adapter Protocol](adapter-protocol.md)へ直列化する。
-7. Proxyへ送信し、応答を厳格Parserで検証する。
-8. Tool EnvelopeならOpenAI `tool_calls`へ変換し、通常文なら`content`として返す。
-9. Adapter ErrorをOpenAI互換Error Envelopeへ正規化する。
+Bridge は Cursor の `GetUsableModels` を認証付きで取得する。表示名から Hermes Alias を
+生成し、同じ catalog entry の wire request ID と対で保持する。raw wire ID は
+`/v1/models` や Hermes 設定へ公開しない。
 
-## Streaming
+代表 Alias:
 
-- **Toolなし**: `adapter.py`の`AdapterRequestHandler._send`がProxy SSEを行単位で逐次転送する（supervisor hookではない）。`Content-Length`は付けず、ChunkごとにFlushする。Client切断時は上流をAbortする。`[DONE]`を転送し、上流のerror eventは成功扱いにしない。
-- **Toolあり**: 上流をBufferし、Protocol全体を検証してからSSE `delta.tool_calls`を一括生成する。検証前のTextをClientへ送らない。
-- 逐次転送中も`MAX_UPSTREAM_OUTPUT_BYTES`（2 MiB）を超えたら打ち切る。
-- SSE Keepaliveは15秒以内に送る。
-- 初期版は1 Assistant Turnにつき最大1 Tool Call。
+- Composer 2.5: `cursor-model-composer-2-5@1`
+- Grok 4.5 low: `cursor-model-cursor-grok-4-5-low@1`
 
-## Idempotency
+`Run` には catalog で解決した request model ID を protobuf の両 model field へ設定する。
+表示 Alias と wire ID の対応が消えた場合は `CURSOR_MODEL_NOT_FOUND` で fail-closed にする。
+Assistant text が一文字も得られない正常終了は成功にせず、`CURSOR_EMPTY_RESPONSE` とする。
 
-Idempotency-Keyは**任意**。欠落時はCacheせず、Replay Keyを自動生成しない。Keyが有効な場合のみ、Canonical RequestのHMAC-SHA256 Fingerprintを対応付ける。同一Key・同一Fingerprintは10分間、最大128件のメモリCacheから再応答する。同一Key・異なるFingerprintは409 `IDEMPOTENCY_CONFLICT`。空・短すぎ・長すぎのKeyは400。Cache本文をDiskへ書かない。
+## Hermes ツール境界
 
-Tool Call IDは `call_` + Request Fingerprint先頭16 byte + ordinal から決定的に
-生成する。Retryで同じTool Callが二重実行されないよう、Hermes側でもCall IDを
-重複排除する。
+Bridge が Cursor に提示する MCP 定義は、その Turn で Hermes が渡した OpenAI `tools`
+だけである。Cursor 組み込みのファイル・Shell ツールや workspace file contents は渡さない。
 
+Cursor が MCP call を返した場合、Bridge は同じ HTTP/2 Run stream を保持したまま OpenAI
+`tool_calls` を SSE で Hermes へ返す。実行、承認、進捗、取消、重複排除は Hermes Agent
+Loop が行う。次の Hermes request に含まれる `tool` result を、相関済みの同じ Run stream
+へ再投入する。未知ツール、schema 不一致、session 不一致は実行前に拒否する。
 
-## Timeout pairing
+## ストリーミング
 
-`HERMES_CURSOR_MAX_TURN_SECONDS`（1〜900、無効値は起動エラー）と`CURSOR_BRIDGE_TIMEOUT_MS`（`秒 * 1000`、最大900000）を`cursor/timeout_contract.py`でPairする。Bridge未設定時はSupervisorが`秒 * 1000`を子プロセスへ注入する。Bridgeが短いと起動エラー。Proxy Bridge側が先に切れるとAdapterは504 `UPSTREAM_TIMEOUT`を返す。
+AgentService の length-prefixed Connect frame を上限付きで逐次 decode し、text delta を
+受信するたび OpenAI SSE `delta.content` として即時 flush する。全応答の buffer は作らない。
+Client 切断は上流 Run を abort し、終了時は `[DONE]` を一度だけ送る。
 
-## Capability
+受入条件は、空でない content chunk が二つ以上観測され、各 event の `model` が要求 Alias
+と一致することである。直接 Bridge canary は `scripts/cursor_canary.py`、Hermes CLI を含む
+最終証拠は `scripts/cursor_direct_acceptance.py` が採取する。
 
-| Capability | Status |
-|---|---|
-| Text | certified |
-| Multi-turn | certified |
-| OpenAI Tool Calls | Adapter経由でcertified |
-| SSE | Text透過、Toolは検証後再生成 |
-| Vision | unsupported |
-| Parallel Tool Calls | unsupported in v1 |
-| Exact token billing | unsupported、推定値のみ |
+## 固定境界
 
-画像はHermes `vision_analyze`または認定Vision ProviderでText化し、その結果を
-Cursorへ渡す。Adapterは画像入力を黙ってText Markerへ変換しない。
+- request body: 1 MiB
+- upstream frame: 8 MiB
+- upstream output: 2 MiB
+- pending Hermes sessions: 128
+- turn timeout: 900 seconds 以下
+- heartbeat: 15 seconds 以下
 
-## Failures
+安定した error code は認証、catalog、framing、tool、timeout、empty response を区別する。
+対話 Run で別 Provider へ暗黙 fallback しない。
 
-| Adapter code | HTTP | Retry |
-|---|---:|---|
-| `INVALID_REQUEST` | 400 | no |
-| `AUTH_FAILED` | 401 | no |
-| `CLASSIFICATION_DENIED` | 403 | no |
-| `MODEL_NOT_FOUND` | 404 | after catalog refresh |
-| `IDEMPOTENCY_CONFLICT` | 409 | new key only |
-| `RATE_LIMITED` | 429 | `Retry-After` |
-| `TOOL_PROTOCOL_VIOLATION` | 422 | no automatic tool execution |
-| `UPSTREAM_UNAVAILABLE` | 502 | yes |
-| `UPSTREAM_TIMEOUT` | 504 | yes |
+## 検証
 
-対話Runは別Providerへ黙って切り替えない。定期Jobだけが設定済みFallback Chainを
-使用でき、Provider変更をAuditとUser向けWarningへ残す。
+```powershell
+cd cursor/provider-plugin/cursor/runtime
+npm test
+npm run build:check
 
-## Version gate
-
-- Hermes commit
-- Provider Plugin version
-- Adapter version
-- `cursor-api-proxy` commit/package version
-- Cursor CLI build
-- Protocol version
-
-上記を一組のCertification Recordとして保存する。いずれかを更新した場合、
-通常会話、SSE、Tool Choice、Tool Result往復、Sanitize、Classification、ARM64を
-Stagingで再検証する。固定Hermes commitについて、RequestのPolicy AliasがAdapterまで
-byte一致することと、動的Policy Headerの対応有無も契約試験する。Headerが未対応でも
-Alias正本の経路を使用し、Core Forkへ切り替えない。
-
-## Dynamic Cursor models
-
-`GET /v1/models` keeps the two certified `auto` aliases and adds a readable alias for every
-other model advertised by the Cursor proxy. The alias format is
-`cursor-model-<slug>@1` (for example `cursor-model-cursor-grok-4-5-low@1`). When the proxy
-returns separate display `name` and wire `id` fields, the alias is built from the display value
-and resolves to the wire value, matching OMP's `displayModelId`/`requestModelId` contract. The
-wire model ID never crosses the Hermes policy boundary. Select the alias returned by
-`hermes --provider cursor --model <alias> ...`. The Adapter refreshes the proxy catalog before
-resolving an alias and rejects aliases missing from that catalog. Dynamic aliases are
-`CONFIDENTIAL`-floor only; `PUBLIC` and `RESTRICTED` requests are denied.
-
-## Tool execution boundary
-
-The pinned CLI runtime has no `--no-tools` switch. The supervisor therefore forces the ACP
-route, whose initialize capabilities disable filesystem and terminal access. It also patches the
-chat-only workspace config with deny rules for `Read(**)`, `Glob(**)`, `Grep(**)`, `Write(**)`, and `Shell(*)` before
-launching the runtime. ACP model resolution keeps Cursor wire `modelId` separate from the
-display name, matching the OMP provider contract. If the pinned runtime changes its config shape, startup fails closed
-instead of starting an unguarded Cursor Agent. Hermes remains the only Tool executor; the
-Adapter only validates the nonce/schema/allowlist envelope and converts it to OpenAI
-`tool_calls`.
-
-Startup coupling: configure HERMES_CURSOR_ADAPTER_KEY_FILE and the Gateway hook starts or reuses the Adapter after the proxy is healthy. Set HERMES_CURSOR_ADAPTER_AUTOSTART=false to opt out. For CLI-only use, set HERMES_CURSOR_CLI_AUTOSTART=true; the provider starts the detached runtime supervisor during model discovery.
+cd ../../../..
+python scripts/validate_artifacts.py .
+python scripts/cursor_canary.py --key-file <bridge-key-file>
+```
