@@ -174,6 +174,8 @@ export class CursorRunSession {
     idleTimeoutMs,
     maxBlobBytes = 1024 * 1024,
     maxBlobStoreBytes = 8 * 1024 * 1024,
+    onFailure = null,
+    onDetachedExec = null,
   }) {
     this.client = client;
     this.ledger = ledger;
@@ -183,6 +185,8 @@ export class CursorRunSession {
     this.idleTimeoutMs = idleTimeoutMs;
     this.maxBlobBytes = maxBlobBytes;
     this.maxBlobStoreBytes = maxBlobStoreBytes;
+    this.onFailure = onFailure;
+    this.onDetachedExec = onDetachedExec;
     this.blobs = new Map();
     this.blobBytes = 0;
     this.pendingDescriptors = new Map();
@@ -440,15 +444,9 @@ export class CursorRunSession {
     const updateCase = update.message.case;
     if (
       this.run?.state === "AWAITING_HERMES"
-      && updateCase === "turnEnded"
-    ) {
-      return;
-    }
-    if (
-      this.run?.state === "AWAITING_HERMES"
       && ["textDelta", "thinkingDelta", "turnEnded"].includes(updateCase)
     ) {
-      throw errorWithCode("CURSOR_DETACHED_MODEL_OUTPUT");
+      return;
     }
     switch (updateCase) {
       case "textDelta":
@@ -489,7 +487,29 @@ export class CursorRunSession {
       return;
     }
     if (this.run?.state === "AWAITING_HERMES") {
-      throw errorWithCode("CURSOR_DETACHED_MODEL_OUTPUT");
+      this.onDetachedExec?.({
+        execId: String(execMessage.execId),
+        frameType: execMessage.message.case,
+      });
+      const parallel = mapExecToHermesTool(execMessage, this.tools);
+      const encoded = parallel.kind === "unsupported"
+        ? parallel.result
+        : encodeHermesResult(parallel, {
+          role: "tool",
+          is_error: true,
+          content: JSON.stringify({
+            error: "Parallel Cursor exec rejected; retry after the active tool",
+          }),
+        });
+      for (const execClientMessage of (
+        Array.isArray(encoded) ? encoded : [encoded]
+      )) {
+        this.transport.write(create(AgentClientMessageSchema, {
+          message: { case: "execClientMessage", value: execClientMessage },
+        }));
+      }
+      this.#recordDetachedControl();
+      return;
     }
     const mapped = mapExecToHermesTool(execMessage, this.tools);
     if (mapped.kind === "unsupported") {
@@ -628,6 +648,7 @@ export class CursorRunSession {
     clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
     const error = errorWithCode(code);
+    this.onFailure?.(code);
     this.writer?.failBeforeHeaders(code, 502);
     this.writer = null;
     if (this.run) {
@@ -945,6 +966,21 @@ export class CursorBridgeServer {
       client: this.client,
       ledger: this.ledger,
       ...this.sessionOptions,
+      onFailure: (code) => {
+        this.diagnostics?.emit("session_failed", {
+          correlation_id: correlationId,
+          model_alias: body.model,
+          error_code: code,
+        });
+      },
+      onDetachedExec: ({ execId, frameType }) => {
+        this.diagnostics?.emit("detached_exec_received", {
+          correlation_id: correlationId,
+          model_alias: body.model,
+          exec_id: execId,
+          frame_type: frameType,
+        });
+      },
     });
     this.activeSessions.add(session);
     try {

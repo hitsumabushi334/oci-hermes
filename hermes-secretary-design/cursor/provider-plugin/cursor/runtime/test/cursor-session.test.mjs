@@ -418,7 +418,86 @@ test("suspends for a Hermes tool result and resumes the same Cursor stream", asy
 });
 
 
-test("ignores a trailing turn end while Hermes is still executing a tool", async () => {
+test("rejects a parallel Cursor exec without aborting the active Hermes tool", async () => {
+  let parallelResult;
+  const agent = await startAgentServer((message, channel) => {
+    if (message.message.case === "runRequest") {
+      channel.send(serverMessage("execServerMessage", {
+        id: 21,
+        execId: "exec-primary-read",
+        message: {
+          case: "readArgs",
+          value: { path: "README.md", toolCallId: "cursor-primary-read" },
+        },
+      }));
+      channel.send(serverMessage("execServerMessage", {
+        id: 22,
+        execId: "exec-parallel-read",
+        message: {
+          case: "readArgs",
+          value: { path: "pyproject.toml", toolCallId: "cursor-parallel-read" },
+        },
+      }));
+      return;
+    }
+    if (message.message.case !== "execClientMessage") {
+      return;
+    }
+    const execMessage = message.message.value;
+    if (execMessage.id === 22 && execMessage.message.case === "readResult") {
+      parallelResult = execMessage.message.value;
+      return;
+    }
+    if (execMessage.id === 21 && execMessage.message.case === "readResult") {
+      channel.send(interaction("textDelta", { text: "PRIMARY_TOOL_OK" }));
+      channel.send(interaction("turnEnded"));
+      channel.endClean();
+    }
+  });
+
+  try {
+    const session = makeSession(agent.authority);
+    const firstPhase = await session.start(startRequest(writer(new FakeResponse()), {
+      tools: [{
+        type: "function",
+        function: {
+          name: "read_file",
+          description: "Read a file",
+          parameters: {
+            type: "object",
+            properties: { path: { type: "string" } },
+            required: ["path"],
+          },
+        },
+      }],
+    }));
+    assert.equal(firstPhase.status, "tool_pending");
+    await waitFor(() => parallelResult, "parallel Cursor exec rejection");
+    assert.equal(parallelResult.result.case, "error");
+
+    const secondResponse = new FakeResponse();
+    const secondPhase = await session.resume({
+      writer: writer(secondResponse),
+      openAIToolCallId: firstPhase.openAIToolCallId,
+      toolName: "read_file",
+      toolMessage: {
+        role: "tool",
+        tool_call_id: firstPhase.openAIToolCallId,
+        content: JSON.stringify({ content: "# Hermes" }),
+      },
+      hermesSessionId: "hermes-session-a",
+      modelAlias: "cursor-model-composer-2-5@1",
+      historyFingerprint: "history-a",
+    });
+
+    assert.equal(secondPhase.status, "complete");
+    assert.match(secondResponse.text(), /PRIMARY_TOOL_OK/);
+  } finally {
+    await agent.close();
+  }
+});
+
+test("ignores trailing model updates while Hermes is executing a tool", async () => {
   const agent = await startAgentServer((message, channel) => {
     if (message.message.case === "runRequest") {
       channel.send(serverMessage("execServerMessage", {
@@ -429,6 +508,8 @@ test("ignores a trailing turn end while Hermes is still executing a tool", async
           value: { path: "README.md", toolCallId: "cursor-slow-read-1" },
         },
       }));
+      channel.send(interaction("textDelta", { text: "LATE_TEXT" }));
+      channel.send(interaction("thinkingDelta", { text: "LATE_REASONING" }));
       channel.send(interaction("turnEnded"));
       return;
     }
