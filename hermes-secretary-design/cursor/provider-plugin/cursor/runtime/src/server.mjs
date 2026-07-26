@@ -4,6 +4,10 @@ export { CursorConnectClient } from "./connect-client.mjs";
 export { CursorModelCatalog } from "./model-catalog.mjs";
 export { OpenAIStreamWriter } from "./openai-sse.mjs";
 export {
+  fingerprintHistory,
+  PendingRunLedger,
+} from "./pending-ledger.mjs";
+export {
   generateCursorAuthParams,
   isTokenExpiringSoon,
   loadCredential,
