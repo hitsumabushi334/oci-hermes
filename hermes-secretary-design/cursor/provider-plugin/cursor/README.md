@@ -1,11 +1,24 @@
-# Cursor Hermes model-provider plugin
+# Cursor Direct Hermes model-provider plugin
 
-Drop-in Hermes 0.19.0 model-provider plugin that routes chat-completions traffic to the
-local Hermes Cursor Adapter.
+Hermes 0.19.0 model-provider plugin that connects directly to Cursor's
+`AgentService` over HTTP/2 Connect + protobuf. The plugin owns a loopback
+OpenAI-compatible bridge; Cursor never executes tools locally.
+
+## Requirements
+
+- Hermes CLI 0.19.0
+- Node.js 20.11 or newer
+- A Cursor credential JSON file containing `access` and, when available,
+  `refresh`
+- A random local bearer key stored in a file readable only by the current user
+
+This implementation does not use the Cursor CLI or ACP. All model-requested
+file, search, patch, and terminal operations are emitted as OpenAI tool calls
+and executed only by Hermes.
 
 ## Install
 
-Copy this directory to:
+Copy this directory, including `runtime/dist/cursor-direct-bridge.mjs`, to:
 
 ```text
 $HERMES_HOME/plugins/model-providers/cursor/
@@ -15,46 +28,50 @@ Expected layout:
 
 ```text
 cursor/
-├─ __init__.py
-├─ plugin.yaml
-└─ README.md
+|-- __init__.py
+|-- plugin.yaml
+|-- README.md
+`-- runtime/
+    `-- dist/cursor-direct-bridge.mjs
 ```
 
-Hermes discovers the plugin on the next provider load. No Hermes core edits are required.
+Hermes discovers the plugin on the next provider load. No Hermes core edits are
+required.
 
-## Required environment
+## Configuration
+
+Set these file paths in Hermes' managed `.env`:
 
 | Variable | Purpose |
 |---|---|
-| `HERMES_CURSOR_ADAPTER_KEY` | Bearer token for the loopback adapter (`/v1/chat/completions`) |
-| `HERMES_CURSOR_ADAPTER_BASE_URL` | Optional override for the adapter OpenAI base URL (defaults to `http://127.0.0.1:8764/v1`) |
+| `HERMES_CURSOR_DIRECT_AUTOSTART` | Start the checked-in Node bridge during provider discovery; defaults to enabled when the key file is configured |
+| `HERMES_CURSOR_DIRECT_NODE` | Optional Node executable path; defaults to `node` |
+| `HERMES_CURSOR_DIRECT_HOST` | Loopback bind; defaults to `127.0.0.1` |
+| `HERMES_CURSOR_DIRECT_PORT` | Loopback port; defaults to `8764` |
+| `HERMES_CURSOR_DIRECT_BUNDLE` | Optional override for the checked-in bridge bundle |
+| `HERMES_CURSOR_DIRECT_KEY_FILE` | File containing the local loopback bearer key |
+| `CURSOR_CREDENTIAL_FILE` | Cursor credential JSON file owned by the bridge |
+| `HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE` | Optional content-free JSONL diagnostics path |
+| `HERMES_CURSOR_DIRECT_LOG_FILE` | UTF-8 stdout/stderr log path for the detached bridge |
 
-The real Cursor API key stays on `cursor-api-proxy` only. Hermes never receives it.
+Only flags and file paths are hydrated from `.env`. The Cursor access and
+refresh token values are never copied into Hermes' environment or placed on the
+Node command line. The local bridge key is loaded for Hermes authentication but
+is removed from the child-process environment; the child receives its key-file
+path.
 
-Set the adapter key in the environment or via your secret manager before selecting a Cursor
-alias in `models.yml`. To use the CLI without `hermes gateway`, set
-`HERMES_CURSOR_CLI_AUTOSTART=true`; the plugin starts the installed supervisor before it
-requests the live Cursor model catalog.
+## Models and streaming
 
-## Certified policy aliases
+`GET /v1/models` is built from Cursor's live `GetUsableModels` response. Hermes
+therefore selects readable aliases such as `cursor-model-composer-2-5@1` while
+the bridge keeps the exact Cursor wire model ID internal. Composer 2.5 is not
+rewritten to `auto` or a raw model ID.
 
-The plugin exposes only certified policy aliases for catalog fallback and auxiliary tasks:
+Agent turns require streaming. Text and reasoning deltas are flushed as soon as
+Cursor sends them. When Cursor requests a tool, the first Hermes response ends
+with an ordinary OpenAI `tool_calls` delta; the next Hermes tool-result request
+resumes the same Cursor HTTP/2 stream.
 
-- `cursor-auto@1`
-- `cursor-confidential@1`
-
-Raw Cursor model IDs are not published through this plugin. Adapter certification and
-classification enforcement remain in the Hermes model-policy guard and adapter catalog.
-
-## Capabilities
-
-- Transport: `chat_completions`
-- Vision: unsupported (`supports_vision=false`)
-- Model catalog: resolved from `{HERMES_CURSOR_ADAPTER_BASE_URL or base_url}/models`
-
-## 任意Cursorモデル
-
-Adapterの`/v1/models`は、Pinned Cursor Proxyが広告する全モデルを読みやすいaliasとして返します。
-`cursor-model-<slug>@1`（例: `cursor-model-anthropic-claude-4-1-opus@1`）をそのまま`--model`へ指定してください。
-HermesのProvider/Guardへ渡しません。動的Aliasは`CONFIDENTIAL` floorで、カタログにないAliasや
-`PUBLIC`/`RESTRICTED`分類はfail-closedで拒否されます。
+The provider name aliases `cursor-direct`, `cursor-proxy`, and `cursor-adapter`
+remain accepted for configuration compatibility. They all resolve to this one
+direct runtime.

@@ -1,11 +1,11 @@
-"""Hermes model-provider plugin for the loopback Cursor adapter."""
+"""Hermes model-provider plugin for the direct Cursor AgentService bridge."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -14,95 +14,252 @@ from pathlib import Path
 from providers import register_provider
 from providers.base import ProviderProfile
 
-
 _RUNTIME_TRUE = {"1", "true", "yes", "on"}
+_PROTOCOL_VERSION = 1
+_START_TIMEOUT_SECONDS = 30.0
+_DOTENV_RUNTIME_KEYS = (
+    "HERMES_CURSOR_DIRECT_AUTOSTART",
+    "HERMES_CURSOR_DIRECT_NODE",
+    "HERMES_CURSOR_DIRECT_HOST",
+    "HERMES_CURSOR_DIRECT_PORT",
+    "HERMES_CURSOR_DIRECT_BUNDLE",
+    "HERMES_CURSOR_DIRECT_KEY_FILE",
+    "CURSOR_CREDENTIAL_FILE",
+    "HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE",
+    "HERMES_CURSOR_DIRECT_LOG_FILE",
+)
+_SECRET_ENV_KEYS = (
+    "CURSOR_ACCESS_TOKEN",
+    "CURSOR_REFRESH_TOKEN",
+    "CURSOR_API_KEY",
+    "CURSOR_API_KEY_FILE",
+    "HERMES_CURSOR_DIRECT_KEY",
+    "HERMES_CURSOR_ADAPTER_KEY",
+)
+_PLUGIN_ROOT = Path(__file__).resolve().parent
+_DEFAULT_BUNDLE = _PLUGIN_ROOT / "runtime" / "dist" / "cursor-direct-bridge.mjs"
 
 
-def _cursor_cli_autostart_requested(environ: dict[str, str] | None = None) -> bool:
-    env = os.environ if environ is None else environ
-    raw = env.get("HERMES_CURSOR_CLI_AUTOSTART", "")
-    return raw.strip().lower() in _RUNTIME_TRUE
+class CursorDirectProfile(ProviderProfile):
+    """OpenAI-compatible profile backed by the loopback direct bridge."""
+
+    def build_extra_body(
+        self, *, session_id: str | None = None, **context: object
+    ) -> dict[str, str]:
+        del context
+        return {"hermes_session_id": session_id} if session_id else {}
 
 
-def _runtime_supervisor_path(environ: dict[str, str] | None = None) -> Path:
-    env = os.environ if environ is None else environ
-    override = env.get("HERMES_CURSOR_RUNTIME_SUPERVISOR_SCRIPT", "").strip()
-    if override:
-        return Path(override)
-    return Path(__file__).resolve().parents[3] / "hooks" / "cursor-proxy-supervisor" / "runtime_supervisor.py"
-
-
-def _adapter_is_healthy(environ: dict[str, str] | None = None) -> bool:
-    env = os.environ if environ is None else environ
-    host = env.get("HERMES_CURSOR_ADAPTER_HOST", "127.0.0.1")
-    port = env.get("HERMES_CURSOR_ADAPTER_PORT", "8764")
+def _dotenv_value(name: str) -> str:
+    """Read one Hermes-managed value without logging or exposing its value."""
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/health", timeout=0.4) as response:
-            if getattr(response, "status", response.getcode()) != 200:
-                return False
-            payload = json.loads(response.read().decode("utf-8"))
-            return payload.get("status") == "ok" and payload.get("upstream") == "ok"
-    except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError):
-        return False
+        from hermes_cli.config import get_env_value_prefer_dotenv
+
+        return str(get_env_value_prefer_dotenv(name) or "").strip()
+    except Exception:  # noqa: BLE001 - provider discovery must survive config load failures
+        return ""
 
 
-def _start_cursor_runtime_for_cli(environ: dict[str, str] | None = None) -> bool:
-    """Start the detached supervisor before CLI model discovery when enabled."""
+def _hydrate_runtime_env(env: dict[str, str]) -> dict[str, str]:
+    """Hydrate only direct-runtime flags and file paths from Hermes' ``.env``."""
+    for name in _DOTENV_RUNTIME_KEYS:
+        value = _dotenv_value(name)
+        if value:
+            # Preserve the user's established rule: the managed .env owns this
+            # narrow runtime contract. Cursor token values are not allowlisted.
+            env[name] = value
+    return env
+
+
+def _direct_runtime_autostart_requested(
+    environ: dict[str, str] | None = None,
+) -> bool:
+    env = os.environ if environ is None else environ
+    raw = str(env.get("HERMES_CURSOR_DIRECT_AUTOSTART", "") or "").strip()
+    if not raw and environ is None:
+        raw = _dotenv_value("HERMES_CURSOR_DIRECT_AUTOSTART")
+    if raw:
+        return raw.lower() in _RUNTIME_TRUE
+    key_file = str(env.get("HERMES_CURSOR_DIRECT_KEY_FILE", "") or "").strip()
+    if not key_file and environ is None:
+        key_file = _dotenv_value("HERMES_CURSOR_DIRECT_KEY_FILE")
+    return bool(key_file)
+
+
+def _bundle_path(environ: dict[str, str]) -> Path:
+    configured = str(environ.get("HERMES_CURSOR_DIRECT_BUNDLE", "") or "").strip()
+    return Path(configured) if configured else _DEFAULT_BUNDLE
+
+
+def _bundle_build_id(environ: dict[str, str]) -> str:
+    bundle = _bundle_path(environ)
+    try:
+        digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise RuntimeError("CURSOR_DIRECT_BUNDLE_UNREADABLE") from exc
+    return f"sha256:{digest}"
+
+
+def _direct_runtime_health_status(environ: dict[str, str] | None = None) -> str:
     env = dict(os.environ if environ is None else environ)
-    if not _cursor_cli_autostart_requested(env) or _adapter_is_healthy(env):
+    host = str(env.get("HERMES_CURSOR_DIRECT_HOST", "127.0.0.1"))
+    port = str(env.get("HERMES_CURSOR_DIRECT_PORT", "8764"))
+    expected = {
+        "service": "hermes-cursor-direct",
+        "protocol_version": _PROTOCOL_VERSION,
+        "build": _bundle_build_id(env),
+        "status": "healthy",
+    }
+    try:
+        with urllib.request.urlopen(
+            f"http://{host}:{port}/health",
+            timeout=0.4,
+        ) as response:
+            status = getattr(response, "status", None)
+            if status is None:
+                status = response.getcode()
+            if status != 200:
+                return "foreign"
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError:
+        return "foreign"
+    except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError):
+        return "down"
+    return "healthy" if payload == expected else "foreign"
+
+
+def _direct_runtime_is_healthy(
+    environ: dict[str, str] | None = None,
+) -> bool:
+    return _direct_runtime_health_status(environ) == "healthy"
+
+
+def _load_local_key_for_hermes(env: dict[str, str]) -> None:
+    key_path = str(env.get("HERMES_CURSOR_DIRECT_KEY_FILE", "") or "").strip()
+    if not key_path:
+        return
+    try:
+        key = Path(key_path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise RuntimeError("CURSOR_DIRECT_KEY_FILE_UNREADABLE") from exc
+    if not key:
+        raise RuntimeError("CURSOR_DIRECT_KEY_FILE_EMPTY")
+    # Hermes needs the loopback bearer value. The child receives only its file
+    # path, and this internal value is explicitly removed from the child env.
+    env["HERMES_CURSOR_DIRECT_KEY"] = key
+
+
+def _start_cursor_direct_runtime(
+    environ: dict[str, str] | None = None,
+) -> bool:
+    if environ is None:
+        _hydrate_runtime_env(os.environ)
+        _load_local_key_for_hermes(os.environ)
+    env = dict(os.environ if environ is None else environ)
+    if not _direct_runtime_autostart_requested(env):
         return False
-    script = _runtime_supervisor_path(env)
-    if not script.is_file():
+
+    initial_status = _direct_runtime_health_status(env)
+    if initial_status == "healthy":
         return False
+    if initial_status == "foreign":
+        raise RuntimeError("CURSOR_DIRECT_FOREIGN_LISTENER")
+
+    bundle = _bundle_path(env)
+    key_file = Path(str(env.get("HERMES_CURSOR_DIRECT_KEY_FILE", "")))
+    credential_file = Path(str(env.get("CURSOR_CREDENTIAL_FILE", "")))
+    if not bundle.is_file():
+        raise RuntimeError("CURSOR_DIRECT_BUNDLE_MISSING")
+    if not key_file.is_file():
+        raise RuntimeError("CURSOR_DIRECT_KEY_FILE_MISSING")
+    if not credential_file.is_file():
+        raise RuntimeError("CURSOR_CREDENTIAL_FILE_MISSING")
+
+    node = str(env.get("HERMES_CURSOR_DIRECT_NODE", "node") or "node")
+    host = str(env.get("HERMES_CURSOR_DIRECT_HOST", "127.0.0.1"))
+    port = str(env.get("HERMES_CURSOR_DIRECT_PORT", "8764"))
+    args = [
+        node,
+        str(bundle),
+        "--host",
+        host,
+        "--port",
+        port,
+        "--local-key-file",
+        str(key_file),
+        "--cursor-credential-file",
+        str(credential_file),
+    ]
+    diagnostics = str(
+        env.get("HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE", "") or ""
+    ).strip()
+    if diagnostics:
+        args.extend(["--diagnostics-file", diagnostics])
+
+    log_path = Path(
+        str(env.get("HERMES_CURSOR_DIRECT_LOG_FILE", "") or "").strip()
+        or str(_PLUGIN_ROOT / "runtime" / "cursor-direct-runtime.log")
+    )
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     child_env = dict(env)
-    child_env["HERMES_CURSOR_RUNTIME_SUPERVISOR_STARTED"] = "1"
-    kwargs = {
-        "args": [sys.executable, str(script)],
+    for name in _SECRET_ENV_KEYS:
+        child_env.pop(name, None)
+
+    kwargs: dict[str, object] = {
+        "args": args,
         "env": child_env,
         "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
         "shell": False,
     }
     if os.name == "nt":
         kwargs["creationflags"] = (
-            getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+            getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
         )
     else:
         kwargs["start_new_session"] = True
-    try:
-        subprocess.Popen(**kwargs)
-    except OSError:
-        return False
-    deadline = time.monotonic() + 30.0
-    healthy = False
-    while time.monotonic() < deadline:
-        if _adapter_is_healthy(env):
-            healthy = True
-            break
-        time.sleep(0.1)
-    return healthy
 
+    try:
+        with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
+            kwargs["stdout"] = log_file
+            kwargs["stderr"] = log_file
+            subprocess.Popen(**kwargs)
+    except OSError as exc:
+        raise RuntimeError("CURSOR_DIRECT_START_FAILED") from exc
+
+    deadline = time.monotonic() + _START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        status = _direct_runtime_health_status(env)
+        if status == "healthy":
+            return True
+        if status == "foreign":
+            raise RuntimeError("CURSOR_DIRECT_FOREIGN_LISTENER")
+        time.sleep(0.1)
+    raise RuntimeError("CURSOR_DIRECT_START_TIMEOUT")
+
+
+_hydrate_runtime_env(os.environ)
+_load_local_key_for_hermes(os.environ)
+_direct_host = str(os.environ.get("HERMES_CURSOR_DIRECT_HOST", "127.0.0.1"))
+_direct_port = str(os.environ.get("HERMES_CURSOR_DIRECT_PORT", "8764"))
 
 register_provider(
-    ProviderProfile(
+    CursorDirectProfile(
         name="cursor",
-        aliases=("cursor-proxy", "cursor-adapter"),
+        aliases=("cursor-direct", "cursor-proxy", "cursor-adapter"),
         api_mode="chat_completions",
-        display_name="Cursor via Hermes Adapter",
-        description="Cursor models through the fail-closed Hermes tool-call adapter",
-        env_vars=("HERMES_CURSOR_ADAPTER_KEY", "HERMES_CURSOR_ADAPTER_BASE_URL"),
-        base_url="http://127.0.0.1:8764/v1",
+        display_name="Cursor Direct",
+        description="Cursor AgentService models through a Hermes-owned tool bridge",
+        env_vars=("HERMES_CURSOR_DIRECT_KEY",),
+        base_url=f"http://{_direct_host}:{_direct_port}/v1",
         auth_type="api_key",
         supports_vision=False,
-        fallback_models=("cursor-auto@1", "cursor-confidential@1"),
-        default_aux_model="cursor-auto@1",
+        fallback_models=(),
+        default_aux_model="",
     )
 )
 
 
-# Provider discovery is the earliest common path for `hermes model` and direct
-# CLI calls.  The operation is opt-in and only passes environment variables to
-# the detached supervisor; Cursor credentials remain owned by that child.
-_start_cursor_runtime_for_cli()
+# Provider discovery is the earliest shared path for interactive and
+# non-interactive Hermes CLI model loading.
+_start_cursor_direct_runtime()
