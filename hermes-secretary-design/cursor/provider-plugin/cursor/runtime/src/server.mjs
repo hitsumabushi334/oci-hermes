@@ -688,7 +688,7 @@ export class CursorBridgeServer {
     diagnostics,
     maxBodyBytes = 1024 * 1024,
     sessionOptions = {},
-    pendingTtlMs = 60_000,
+    pendingTtlMs = 900_000,
   }) {
     this.host = host;
     this.port = port;
@@ -872,6 +872,20 @@ export class CursorBridgeServer {
     }
   }
 
+  #streamWriter(response, modelAlias, correlationId) {
+    return new OpenAIStreamWriter(response, {
+      completionId: `chatcmpl-cursor-${randomUUID()}`,
+      model: modelAlias,
+      onEvent: (event, fields) => {
+        this.diagnostics?.emit(event, {
+          correlation_id: correlationId,
+          model_alias: modelAlias,
+          ...fields,
+        });
+      },
+    });
+  }
+
   async #chat(request, response, body) {
     if (body?.stream !== true) {
       throw new CursorBridgeError("CURSOR_STREAM_REQUIRED");
@@ -886,22 +900,29 @@ export class CursorBridgeServer {
       throw new CursorBridgeError("CURSOR_TOOLS_INVALID");
     }
     this.#sweepPending();
-    const modelRecord = await this.catalog.resolve(body.model);
-    const streamWriter = new OpenAIStreamWriter(response, {
-      completionId: `chatcmpl-cursor-${randomUUID()}`,
-      model: body.model,
-    });
     const continuation = continuationFrom(body.messages);
+    let correlationId = randomUUID();
     if (continuation) {
-      await this.#resumeChat(
-        body,
-        modelRecord,
-        continuation,
-        streamWriter,
+      const pending = this.pending.get(continuation.toolMessage.tool_call_id);
+      if (pending?.correlationId) {
+        correlationId = pending.correlationId;
+      }
+      const streamWriter = this.#streamWriter(
+        response,
+        body.model,
+        correlationId,
       );
+      await this.#resumeChat(body, continuation, streamWriter);
       return;
     }
 
+    const modelRecord = await this.catalog.resolve(body.model);
+    const streamWriter = this.#streamWriter(response, body.model, correlationId);
+    this.diagnostics?.emit("model_selected", {
+      correlation_id: correlationId,
+      model_alias: body.model,
+      catalog_generation: this.catalog.generation,
+    });
     const historyFingerprint = fingerprintHistory(body.messages);
     const hermesSessionId = (
       typeof body.hermes_session_id === "string"
@@ -927,10 +948,16 @@ export class CursorBridgeServer {
         tools: body.tools ?? [],
       });
       if (phase.status === "tool_pending") {
+        this.diagnostics?.emit("tool_requested", {
+          correlation_id: correlationId,
+          model_alias: body.model,
+          tool_name: phase.toolName,
+        });
         this.#storePending(phase, {
           session,
           hermesSessionId,
           modelAlias: body.model,
+          correlationId,
           ledgerHistoryFingerprint: historyFingerprint,
           validationFingerprint: historyFingerprint,
         });
@@ -946,7 +973,7 @@ export class CursorBridgeServer {
     }
   }
 
-  async #resumeChat(body, _modelRecord, continuation, streamWriter) {
+  async #resumeChat(body, continuation, streamWriter) {
     const openAIToolCallId = continuation.toolMessage.tool_call_id;
     const pending = this.pending.get(openAIToolCallId);
     if (!pending) {
@@ -970,6 +997,11 @@ export class CursorBridgeServer {
       throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
     }
     this.pending.delete(openAIToolCallId);
+    this.diagnostics?.emit("tool_result_received", {
+      correlation_id: pending.correlationId,
+      model_alias: pending.modelAlias,
+      tool_name: pending.toolName,
+    });
     try {
       const phase = await pending.session.resume({
         writer: streamWriter,
@@ -981,10 +1013,16 @@ export class CursorBridgeServer {
         historyFingerprint: pending.ledgerHistoryFingerprint,
       });
       if (phase.status === "tool_pending") {
+        this.diagnostics?.emit("tool_requested", {
+          correlation_id: pending.correlationId,
+          model_alias: pending.modelAlias,
+          tool_name: phase.toolName,
+        });
         this.#storePending(phase, {
           session: pending.session,
           hermesSessionId: pending.hermesSessionId,
           modelAlias: pending.modelAlias,
+          correlationId: pending.correlationId,
           ledgerHistoryFingerprint: pending.ledgerHistoryFingerprint,
           validationFingerprint: fingerprintHistory(body.messages),
         });
@@ -1048,6 +1086,7 @@ function parseMainArgs(argv) {
     "--port",
     "--local-key-file",
     "--cursor-credential-file",
+    "--cursor-api-key-file",
     "--cursor-access-token-file",
     "--cursor-refresh-token-file",
     "--diagnostics-file",
@@ -1069,12 +1108,21 @@ function parseMainArgs(argv) {
   }
   const localKeyFile = values.get("--local-key-file");
   const credentialFile = values.get("--cursor-credential-file");
+  const apiKeyFile = values.get("--cursor-api-key-file");
   const accessTokenFile = values.get("--cursor-access-token-file");
   const refreshTokenFile = values.get("--cursor-refresh-token-file");
-  if (!localKeyFile || (!credentialFile && !accessTokenFile)) {
+  const credentialSources = [
+    credentialFile,
+    apiKeyFile,
+    accessTokenFile,
+  ].filter(Boolean);
+  if (!localKeyFile || credentialSources.length === 0) {
     throw new CursorBridgeError("CURSOR_ARGUMENT_REQUIRED");
   }
-  if (credentialFile && (accessTokenFile || refreshTokenFile)) {
+  if (
+    credentialSources.length !== 1
+    || (refreshTokenFile && !accessTokenFile)
+  ) {
     throw new CursorBridgeError("CURSOR_ARGUMENT_CONFLICT");
   }
   return {
@@ -1082,6 +1130,7 @@ function parseMainArgs(argv) {
     port,
     localKeyFile,
     credentialFile,
+    apiKeyFile,
     accessTokenFile,
     refreshTokenFile,
     diagnosticsFile: values.get("--diagnostics-file"),
@@ -1097,6 +1146,7 @@ export async function main(
   const localKey = await loadLocalKey(config.localKeyFile);
   let credential = await loadCredential({
     credentialFile: config.credentialFile,
+    apiKeyFile: config.apiKeyFile,
     accessTokenFile: config.accessTokenFile,
     refreshTokenFile: config.refreshTokenFile,
   });
@@ -1121,6 +1171,7 @@ export async function main(
     authority: dependencies.authority ?? "https://api2.cursor.sh",
     getAccessToken,
     clientVersion: "cli-2026.01.09-231024f",
+    discoveryClientVersion: "cli-2026.02.13-41ac335",
   });
   const catalog = dependencies.catalog ?? new CursorModelCatalog({ client });
   const ledger = dependencies.ledger ?? new PendingRunLedger();
@@ -1177,10 +1228,22 @@ if (invokedPath === import.meta.url) {
       typeof error?.code === "string"
       && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)
     ) ? error.code : "CURSOR_BRIDGE_START_FAILED";
-    process.stderr.write(`${JSON.stringify({
+    const fatal = {
       event: "fatal",
       error_code: code,
-    })}\n`);
+    };
+    const upstreamHttpErrors = new Set([
+      "CURSOR_CONNECT_HTTP_ERROR",
+      "CURSOR_TOKEN_REFRESH_FAILED",
+      "CURSOR_AUTH_POLL_FAILED",
+    ]);
+    if (
+      upstreamHttpErrors.has(code)
+      && Number.isInteger(error?.status)
+    ) {
+      fatal.http_status = error.status;
+    }
+    process.stderr.write(`${JSON.stringify(fatal)}\n`);
     process.exitCode = 1;
   });
 }

@@ -279,3 +279,15 @@ test("fingerprints canonical history without key-order variance", () => {
     fingerprintHistory([{ role: "user", content: "different" }]),
   );
 });
+
+
+
+test("keeps a Hermes tool result pending for the full turn window", () => {
+  let now = 0;
+  const ledger = new PendingRunLedger({ now: () => now, maxRuns: 1 });
+  const { pending } = createPendingRun(ledger);
+
+  assert.equal(pending.expiresAt, 900_000);
+  now = 899_999;
+  assert.equal(ledger.claimResult(validClaim(pending)).run.state, "RUNNING_RESUMED");
+});

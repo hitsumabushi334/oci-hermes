@@ -77,6 +77,16 @@ function attachTokenPaths(credential, accessTokenFile, refreshTokenFile) {
 }
 
 
+function attachApiKeyPath(credential, apiKeyFile) {
+  Object.defineProperty(credential, "apiKeyFile", {
+    value: apiKeyFile,
+    enumerable: false,
+    writable: false,
+  });
+  return credential;
+}
+
+
 async function readRequiredSecret(path, code) {
   let value;
   try {
@@ -93,6 +103,17 @@ async function readRequiredSecret(path, code) {
 
 export async function loadCredential(config) {
   const nowMs = config.nowMs ?? Date.now();
+  if (config.apiKeyFile) {
+    const apiKey = await readRequiredSecret(
+      config.apiKeyFile,
+      "CURSOR_API_KEY_FILE_INVALID",
+    );
+    return attachApiKeyPath({
+      access: apiKey,
+      refresh: apiKey,
+      expires: 0,
+    }, config.apiKeyFile);
+  }
   if (config.credentialFile) {
     let data;
     try {
@@ -300,6 +321,9 @@ export async function refreshCursorCredential(
     expires: tokenExpiry(data.accessToken, nowMs),
   };
   attachPersistencePath(refreshed, credential.persistPath);
+  if (credential.apiKeyFile) {
+    attachApiKeyPath(refreshed, credential.apiKeyFile);
+  }
   if (credential.persistPath) {
     await persistCredential(credential.persistPath, refreshed);
   } else if (credential.accessTokenFile && credential.refreshTokenFile) {

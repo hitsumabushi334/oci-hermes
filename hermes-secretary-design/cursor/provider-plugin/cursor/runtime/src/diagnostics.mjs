@@ -2,8 +2,6 @@ const ALLOWED_FIELDS = new Set([
   "correlation_id",
   "session_id",
   "model_alias",
-  "model_display_id",
-  "request_model_id",
   "catalog_generation",
   "tool_name",
   "exec_id",

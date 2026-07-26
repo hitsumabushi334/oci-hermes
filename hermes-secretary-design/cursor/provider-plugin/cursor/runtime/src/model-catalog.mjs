@@ -119,10 +119,10 @@ export class CursorModelCatalog {
 
   async resolve(alias) {
     if (
-      this.refreshedAt !== null
-      && this.now() - this.refreshedAt > this.ttlMs
+      this.refreshedAt === null
+      || this.now() - this.refreshedAt > this.ttlMs
     ) {
-      throw new CursorModelError("CURSOR_MODEL_CATALOG_STALE");
+      await this.refresh();
     }
     const record = this.records.get(alias);
     if (!record) {

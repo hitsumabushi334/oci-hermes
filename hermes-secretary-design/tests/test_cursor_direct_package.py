@@ -1,7 +1,6 @@
 import json
 from pathlib import Path
 
-
 ROOT = Path(__file__).parents[1]
 RUNTIME = ROOT / "cursor" / "provider-plugin" / "cursor" / "runtime"
 
@@ -53,7 +52,6 @@ def test_cursor_direct_runtime_never_executes_model_requested_tools() -> None:
             assert "from 'node:fs" not in text, source
 
 
-
 def test_no_cursor_cli_proxy_or_adapter_runtime_remains() -> None:
     forbidden = [
         ROOT / "cursor" / "adapter.py",
@@ -76,3 +74,27 @@ def test_direct_environment_and_openapi_replace_adapter_contracts() -> None:
     assert (ROOT / "cursor" / "cursor-direct.env.example").is_file()
     assert (ROOT / "api" / "cursor-direct-provider.openapi.yaml").is_file()
     assert not (ROOT / "cursor" / "cursor-adapter.env.example").exists()
+
+
+
+def test_live_install_and_noninteractive_acceptance_are_reproducible() -> None:
+    installer = (ROOT / "scripts" / "install_cursor_direct.ps1").read_text(
+        encoding="utf-8"
+    )
+    acceptance = (ROOT / "scripts" / "cursor_direct_acceptance.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "cursor-plugin-old" in installer
+    assert "HERMES_CURSOR_DIRECT_AUTOSTART=true" in installer
+    assert "CURSOR_API_KEY_FILE=" in installer
+    assert "Get-NetTCPConnection" in installer
+    assert "cursor-direct-bridge.mjs" in installer
+    assert "Stop-Process" in installer
+    assert "Refusing to stop a foreign listener" in installer
+    assert '"chat",' in acceptance
+    assert '"-q",' in acceptance
+    assert '"--cli",' in acceptance
+    assert "cursor-model-composer-2-5@1" in acceptance
+    assert "tool_result_received" in acceptance
+    assert "content_chunk" in acceptance

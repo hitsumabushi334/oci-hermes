@@ -68,7 +68,8 @@ test("discovers models over h2c and keeps the wire model ID internal", async () 
     const client = new CursorConnectClient({
       authority,
       accessToken: "test-token",
-      clientVersion: "2026.07.26",
+      clientVersion: "run-2026.07.26",
+      discoveryClientVersion: "catalog-2026.07.26",
       timeoutMs: 2_000,
       maxResponseBytes: 64 * 1024,
     });
@@ -85,8 +86,13 @@ test("discovers models over h2c and keeps the wire model ID internal", async () 
     );
     assert.equal(requestHeaders.authorization, "Bearer test-token");
     assert.equal(requestHeaders["x-ghost-mode"], "true");
-    assert.equal(requestHeaders["x-cursor-client-version"], "2026.07.26");
+    assert.equal(
+      requestHeaders["x-cursor-client-version"],
+      "catalog-2026.07.26",
+    );
     assert.equal(requestHeaders["x-cursor-client-type"], "cli");
+    assert.equal(requestHeaders.te, "trailers");
+    assert.equal(Object.hasOwn(requestHeaders, "connect-protocol-version"), false);
     assert.equal(record.requestModelId, "wire-composer-2-5-202607");
     assert.equal(record.displayModelId, "composer-2.5");
     assert.equal(openAIModel.id, "cursor-model-composer-2-5@1");
@@ -185,4 +191,33 @@ test("retains a last good catalog only inside its TTL", async () => {
     catalog.resolve("cursor-model-composer@1"),
     (error) => error.code === "CURSOR_MODEL_CATALOG_STALE",
   );
+});
+
+
+
+test("refreshes an expired catalog before resolving an alias", async () => {
+  let now = 1_000;
+  let calls = 0;
+  const client = {
+    unary: async () => {
+      calls += 1;
+      return modelResponse([{
+        modelId: "wire-composer",
+        displayName: "Composer",
+      }]);
+    },
+  };
+  const catalog = new CursorModelCatalog({
+    client,
+    ttlMs: 100,
+    now: () => now,
+  });
+  await catalog.refresh();
+  now = 1_101;
+
+  const record = await catalog.resolve("cursor-model-composer@1");
+
+  assert.equal(record.requestModelId, "wire-composer");
+  assert.equal(calls, 2);
+  assert.equal(catalog.generation, 2);
 });

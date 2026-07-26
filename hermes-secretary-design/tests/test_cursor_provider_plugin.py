@@ -150,6 +150,7 @@ def test_readme_documents_direct_runtime_without_cursor_cli_or_acp() -> None:
 
     assert "$HERMES_HOME/plugins/model-providers/cursor/" in readme
     assert "HERMES_CURSOR_DIRECT_KEY_FILE" in readme
+    assert "CURSOR_API_KEY_FILE" in readme
     assert "CURSOR_ACCESS_TOKEN_FILE" in readme
     assert "CURSOR_REFRESH_TOKEN_FILE" in readme
     assert "Node.js 20.11" in readme
@@ -191,6 +192,35 @@ def test_cli_autostart_launches_checked_in_node_bundle(monkeypatch, tmp_path) ->
     assert "--local-key-file" in launched["args"]
     assert "--cursor-access-token-file" in launched["args"]
     assert "--cursor-refresh-token-file" in launched["args"]
+
+
+def test_cli_autostart_accepts_cursor_api_key_file(monkeypatch, tmp_path) -> None:
+    module, _, _ = _cursor_profile(monkeypatch)
+    env = _direct_env(tmp_path)
+    api_key_file = tmp_path / "cursor-api.key"
+    api_key_file.write_text("opaque-api-key\n", encoding="utf-8")
+    env.pop("CURSOR_ACCESS_TOKEN_FILE")
+    env.pop("CURSOR_REFRESH_TOKEN_FILE")
+    env["CURSOR_API_KEY_FILE"] = str(api_key_file)
+    states = iter(["down", "healthy"])
+    launched = {}
+
+    monkeypatch.setattr(
+        module,
+        "_direct_runtime_health_status",
+        lambda _env: next(states),
+    )
+    monkeypatch.setattr(
+        module.subprocess,
+        "Popen",
+        lambda **kwargs: launched.update(kwargs) or FakeProcess(),
+    )
+    monkeypatch.setattr(module.time, "sleep", lambda _seconds: None)
+
+    assert module._start_cursor_direct_runtime(env) is True
+    assert "--cursor-api-key-file" in launched["args"]
+    assert "--cursor-access-token-file" not in launched["args"]
+    assert "opaque-api-key" not in " ".join(launched["args"])
 
 
 def test_cli_autostart_defaults_to_direct_key_file_from_dotenv(monkeypatch) -> None:

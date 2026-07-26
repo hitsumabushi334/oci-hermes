@@ -136,3 +136,28 @@ test("uses a JSON error before headers and an SSE error after streaming starts",
   assert.match(afterResponse.chunks.at(-1), /\[DONE\]/);
   assert.equal(afterResponse.endCount, 1);
 });
+
+
+
+test("reports content-free streaming evidence for every flushed delta", () => {
+  const response = new FakeResponse();
+  const events = [];
+  const writer = new OpenAIStreamWriter(response, {
+    completionId: "chatcmpl-evidence",
+    model: "cursor-model-composer-2-5@1",
+    now: () => 1_700_000_000_000,
+    onEvent: (event, fields) => events.push({ event, ...fields }),
+  });
+
+  writer.writeText("A");
+  writer.writeText("β");
+  writer.finish("stop");
+
+  assert.deepEqual(events, [
+    { event: "content_chunk", byte_count: 1 },
+    { event: "content_chunk", byte_count: 2 },
+    { event: "stream_completed", state: "stop" },
+  ]);
+  assert.equal(JSON.stringify(events).includes("A"), false);
+  assert.equal(JSON.stringify(events).includes("β"), false);
+});

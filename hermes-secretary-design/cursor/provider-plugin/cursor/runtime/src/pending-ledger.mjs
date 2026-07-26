@@ -59,7 +59,7 @@ export function fingerprintHistory(history) {
 export class PendingRunLedger {
   constructor({
     now = Date.now,
-    toolTtlMs = 30_000,
+    toolTtlMs = 900_000,
     maxRuns = 16,
     maxDetachedBytes = 64 * 1024,
     randomBytes: randomBytesImpl = randomBytes,

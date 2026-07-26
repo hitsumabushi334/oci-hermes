@@ -8,7 +8,7 @@ OpenAI-compatible bridge; Cursor never executes tools locally.
 
 - Hermes CLI 0.19.0
 - Node.js 20.11 or newer
-- Cursor access-token and optional refresh-token files
+- Cursor API-key file, or OAuth access-token and optional refresh-token files
 - A random local bearer key stored in a file readable only by the current user
 
 This implementation does not use the Cursor CLI or ACP. All model-requested
@@ -48,13 +48,16 @@ Set these file paths in Hermes' managed `.env`:
 | `HERMES_CURSOR_DIRECT_HOST` | Loopback bind; defaults to `127.0.0.1` |
 | `HERMES_CURSOR_DIRECT_PORT` | Loopback port; defaults to `8764` |
 | `HERMES_CURSOR_DIRECT_KEY_FILE` | File containing the local loopback bearer key |
-| `CURSOR_ACCESS_TOKEN_FILE` | Cursor access-token file owned by the bridge |
-| `CURSOR_REFRESH_TOKEN_FILE` | Optional Cursor refresh-token file for rotation |
+| `CURSOR_API_KEY_FILE` | Opaque Cursor API-key file; exchanged through Cursor's OAuth endpoint at startup without overwriting the source file |
+| `CURSOR_ACCESS_TOKEN_FILE` | Alternative OAuth access-token file owned by the bridge |
+| `CURSOR_REFRESH_TOKEN_FILE` | Optional OAuth refresh-token file; valid only with `CURSOR_ACCESS_TOKEN_FILE` |
 | `HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE` | Optional content-free JSONL diagnostics path |
 
-Only flags and file paths are hydrated from `.env`. The Cursor access and
-refresh token values are never copied into Hermes' environment or placed on the
-Node command line. The local bridge key is loaded for Hermes authentication but
+Only flags and file paths are hydrated from `.env`. Cursor API-key, access-token,
+and refresh-token values are never copied into Hermes' environment or placed on
+the Node command line. API keys follow OMP's `exchange_user_api_key` flow; the
+returned OAuth tokens remain in the bridge process and the source key file is
+not modified. The local bridge key is loaded for Hermes authentication but
 is removed from the child-process environment; the child receives its key-file
 path.
 

@@ -27,6 +27,7 @@ export class CursorConnectClient {
     accessToken,
     getAccessToken,
     clientVersion,
+    discoveryClientVersion = clientVersion,
     timeoutMs = 30_000,
     maxResponseBytes = 8 * 1024 * 1024,
     ghostMode = true,
@@ -34,6 +35,7 @@ export class CursorConnectClient {
     this.authority = authority;
     this.getAccessToken = getAccessToken ?? (async () => accessToken);
     this.clientVersion = clientVersion;
+    this.discoveryClientVersion = discoveryClientVersion;
     this.timeoutMs = timeoutMs;
     this.maxResponseBytes = maxResponseBytes;
     this.ghostMode = ghostMode;
@@ -85,10 +87,10 @@ export class CursorConnectClient {
         ":method": "POST",
         ":path": path,
         "content-type": "application/proto",
-        "connect-protocol-version": "1",
+        te: "trailers",
         authorization: `Bearer ${accessToken}`,
         "x-ghost-mode": String(this.ghostMode),
-        "x-cursor-client-version": this.clientVersion,
+        "x-cursor-client-version": this.discoveryClientVersion,
         "x-cursor-client-type": "cli",
       });
 

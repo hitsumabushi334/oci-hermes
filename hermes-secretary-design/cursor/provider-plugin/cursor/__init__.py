@@ -23,6 +23,7 @@ _DOTENV_RUNTIME_KEYS = (
     "HERMES_CURSOR_DIRECT_HOST",
     "HERMES_CURSOR_DIRECT_PORT",
     "HERMES_CURSOR_DIRECT_KEY_FILE",
+    "CURSOR_API_KEY_FILE",
     "CURSOR_ACCESS_TOKEN_FILE",
     "CURSOR_REFRESH_TOKEN_FILE",
     "HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE",
@@ -166,14 +167,23 @@ def _start_cursor_direct_runtime(
 
     bundle = _bundle_path(env)
     key_file = Path(str(env.get("HERMES_CURSOR_DIRECT_KEY_FILE", "")))
-    access_token_file = Path(str(env.get("CURSOR_ACCESS_TOKEN_FILE", "")))
+    api_key_value = str(env.get("CURSOR_API_KEY_FILE", "") or "").strip()
+    access_token_value = str(
+        env.get("CURSOR_ACCESS_TOKEN_FILE", "") or ""
+    ).strip()
+    api_key_file = Path(api_key_value) if api_key_value else None
+    access_token_file = Path(access_token_value) if access_token_value else None
     refresh_token_value = str(env.get("CURSOR_REFRESH_TOKEN_FILE", "") or "")
     refresh_token_file = Path(refresh_token_value) if refresh_token_value else None
     if not bundle.is_file():
         raise RuntimeError("CURSOR_DIRECT_BUNDLE_MISSING")
     if not key_file.is_file():
         raise RuntimeError("CURSOR_DIRECT_KEY_FILE_MISSING")
-    if not access_token_file.is_file():
+    if (api_key_file is None) == (access_token_file is None):
+        raise RuntimeError("CURSOR_CREDENTIAL_FILE_CONFLICT")
+    if api_key_file is not None and not api_key_file.is_file():
+        raise RuntimeError("CURSOR_API_KEY_FILE_MISSING")
+    if access_token_file is not None and not access_token_file.is_file():
         raise RuntimeError("CURSOR_ACCESS_TOKEN_FILE_MISSING")
     if refresh_token_file is not None and not refresh_token_file.is_file():
         raise RuntimeError("CURSOR_REFRESH_TOKEN_FILE_MISSING")
@@ -190,9 +200,14 @@ def _start_cursor_direct_runtime(
         port,
         "--local-key-file",
         str(key_file),
-        "--cursor-access-token-file",
-        str(access_token_file),
     ]
+    if api_key_file is not None:
+        args.extend(["--cursor-api-key-file", str(api_key_file)])
+    else:
+        args.extend([
+            "--cursor-access-token-file",
+            str(access_token_file),
+        ])
     if refresh_token_file is not None:
         args.extend(["--cursor-refresh-token-file", str(refresh_token_file)])
     diagnostics = str(

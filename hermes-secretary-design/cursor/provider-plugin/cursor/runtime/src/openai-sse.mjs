@@ -11,11 +11,13 @@ export class OpenAIStreamWriter {
     completionId,
     model,
     now = Date.now,
+    onEvent = null,
   }) {
     this.response = response;
     this.completionId = completionId;
     this.model = model;
     this.now = now;
+    this.onEvent = typeof onEvent === "function" ? onEvent : null;
     this.started = false;
     this.closed = false;
     this.sentRole = false;
@@ -34,6 +36,7 @@ export class OpenAIStreamWriter {
         finish_reason: null,
       }],
     });
+    this.#emit("content_chunk", { byte_count: Buffer.byteLength(text, "utf8") });
   }
 
   writeReasoning(text) {
@@ -48,6 +51,7 @@ export class OpenAIStreamWriter {
         finish_reason: null,
       }],
     });
+    this.#emit("reasoning_chunk", { byte_count: Buffer.byteLength(text, "utf8") });
   }
 
   writeToolCall({
@@ -88,6 +92,7 @@ export class OpenAIStreamWriter {
       }],
     });
     this.#writeRaw("data: [DONE]\n\n");
+    this.#emit("stream_completed", { state: reason });
     this.closed = true;
     this.response.end();
   }
@@ -118,6 +123,14 @@ export class OpenAIStreamWriter {
     this.#writeRaw("data: [DONE]\n\n");
     this.closed = true;
     this.response.end();
+  }
+
+  #emit(event, fields) {
+    try {
+      this.onEvent?.(event, fields);
+    } catch {
+      // Diagnostics are deliberately non-authoritative for request success.
+    }
   }
 
   #start() {

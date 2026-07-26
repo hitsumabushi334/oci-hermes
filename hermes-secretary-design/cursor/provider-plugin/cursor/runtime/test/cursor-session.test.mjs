@@ -535,6 +535,7 @@ test("OpenAI loopback API resumes a Hermes tool on one Cursor HTTP/2 stream", as
   let cursorStream;
   let cursorStreamCount = 0;
   let readResult;
+  const diagnosticRecords = [];
   const agent = await startAgentServer((message, channel) => {
     if (message.message.case === "runRequest") {
       runRequest = message.message.value;
@@ -571,6 +572,11 @@ test("OpenAI loopback API resumes a Hermes tool on one Cursor HTTP/2 stream", as
       clientVersion: "cli-test",
       timeoutMs: 1_000,
     }),
+    diagnostics: {
+      emit(event, fields = {}) {
+        diagnosticRecords.push({ event, ...fields });
+      },
+    },
   }));
   await bridge.listen();
 
@@ -639,6 +645,23 @@ test("OpenAI loopback API resumes a Hermes tool on one Cursor HTTP/2 stream", as
     assert.match(secondText, /"content":"STREAM_OK"/);
     assert.equal(readResult.result.case, "success");
     assert.equal(cursorStreamCount, 1);
+
+    const selected = diagnosticRecords.find((record) => record.event === "model_selected");
+    assert.equal(selected.model_alias, "cursor-model-composer-2-5@1");
+    assert.equal(selected.catalog_generation, 7);
+    const correlated = diagnosticRecords.filter(
+      (record) => record.correlation_id === selected.correlation_id,
+    );
+    assert.equal(correlated.some((record) => record.event === "tool_requested"), true);
+    assert.equal(correlated.some((record) => record.event === "tool_result_received"), true);
+    assert.equal(
+      correlated.filter((record) => record.event === "content_chunk").length,
+      2,
+    );
+    assert.equal(
+      correlated.some((record) => Object.hasOwn(record, "content")),
+      false,
+    );
   } finally {
     await bridge.close();
     await agent.close();

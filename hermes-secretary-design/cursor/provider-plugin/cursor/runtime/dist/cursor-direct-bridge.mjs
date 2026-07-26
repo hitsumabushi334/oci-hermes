@@ -4551,6 +4551,14 @@ function attachTokenPaths(credential, accessTokenFile, refreshTokenFile) {
   });
   return credential;
 }
+function attachApiKeyPath(credential, apiKeyFile) {
+  Object.defineProperty(credential, "apiKeyFile", {
+    value: apiKeyFile,
+    enumerable: false,
+    writable: false
+  });
+  return credential;
+}
 async function readRequiredSecret(path, code) {
   let value;
   try {
@@ -4565,6 +4573,17 @@ async function readRequiredSecret(path, code) {
 }
 async function loadCredential(config) {
   const nowMs = config.nowMs ?? Date.now();
+  if (config.apiKeyFile) {
+    const apiKey = await readRequiredSecret(
+      config.apiKeyFile,
+      "CURSOR_API_KEY_FILE_INVALID"
+    );
+    return attachApiKeyPath({
+      access: apiKey,
+      refresh: apiKey,
+      expires: 0
+    }, config.apiKeyFile);
+  }
   if (config.credentialFile) {
     let data;
     try {
@@ -4742,6 +4761,9 @@ async function refreshCursorCredential(credential, fetchImpl = fetch, nowMs = Da
     expires: tokenExpiry(data.accessToken, nowMs)
   };
   attachPersistencePath(refreshed, credential.persistPath);
+  if (credential.apiKeyFile) {
+    attachApiKeyPath(refreshed, credential.apiKeyFile);
+  }
   if (credential.persistPath) {
     await persistCredential(credential.persistPath, refreshed);
   } else if (credential.accessTokenFile && credential.refreshTokenFile) {
@@ -4966,6 +4988,7 @@ var CursorConnectClient = class {
     accessToken,
     getAccessToken,
     clientVersion,
+    discoveryClientVersion = clientVersion,
     timeoutMs = 3e4,
     maxResponseBytes = 8 * 1024 * 1024,
     ghostMode = true
@@ -4973,6 +4996,7 @@ var CursorConnectClient = class {
     this.authority = authority;
     this.getAccessToken = getAccessToken ?? (async () => accessToken);
     this.clientVersion = clientVersion;
+    this.discoveryClientVersion = discoveryClientVersion;
     this.timeoutMs = timeoutMs;
     this.maxResponseBytes = maxResponseBytes;
     this.ghostMode = ghostMode;
@@ -5019,10 +5043,10 @@ var CursorConnectClient = class {
         ":method": "POST",
         ":path": path,
         "content-type": "application/proto",
-        "connect-protocol-version": "1",
+        te: "trailers",
         authorization: `Bearer ${accessToken}`,
         "x-ghost-mode": String(this.ghostMode),
-        "x-cursor-client-version": this.clientVersion,
+        "x-cursor-client-version": this.discoveryClientVersion,
         "x-cursor-client-type": "cli"
       });
       stream.setTimeout(this.timeoutMs, () => {
@@ -5335,8 +5359,6 @@ var ALLOWED_FIELDS = /* @__PURE__ */ new Set([
   "correlation_id",
   "session_id",
   "model_alias",
-  "model_display_id",
-  "request_model_id",
   "catalog_generation",
   "tool_name",
   "exec_id",
@@ -5463,8 +5485,8 @@ var CursorModelCatalog = class {
     }
   }
   async resolve(alias) {
-    if (this.refreshedAt !== null && this.now() - this.refreshedAt > this.ttlMs) {
-      throw new CursorModelError("CURSOR_MODEL_CATALOG_STALE");
+    if (this.refreshedAt === null || this.now() - this.refreshedAt > this.ttlMs) {
+      await this.refresh();
     }
     const record = this.records.get(alias);
     if (!record) {
@@ -5491,12 +5513,14 @@ var OpenAIStreamWriter = class {
   constructor(response, {
     completionId,
     model,
-    now = Date.now
+    now = Date.now,
+    onEvent = null
   }) {
     this.response = response;
     this.completionId = completionId;
     this.model = model;
     this.now = now;
+    this.onEvent = typeof onEvent === "function" ? onEvent : null;
     this.started = false;
     this.closed = false;
     this.sentRole = false;
@@ -5514,6 +5538,7 @@ var OpenAIStreamWriter = class {
         finish_reason: null
       }]
     });
+    this.#emit("content_chunk", { byte_count: Buffer.byteLength(text, "utf8") });
   }
   writeReasoning(text) {
     if (!text) {
@@ -5527,6 +5552,7 @@ var OpenAIStreamWriter = class {
         finish_reason: null
       }]
     });
+    this.#emit("reasoning_chunk", { byte_count: Buffer.byteLength(text, "utf8") });
   }
   writeToolCall({
     id,
@@ -5565,6 +5591,7 @@ var OpenAIStreamWriter = class {
       }]
     });
     this.#writeRaw("data: [DONE]\n\n");
+    this.#emit("stream_completed", { state: reason });
     this.closed = true;
     this.response.end();
   }
@@ -5596,6 +5623,12 @@ var OpenAIStreamWriter = class {
     this.#writeRaw("data: [DONE]\n\n");
     this.closed = true;
     this.response.end();
+  }
+  #emit(event, fields) {
+    try {
+      this.onEvent?.(event, fields);
+    } catch {
+    }
   }
   #start() {
     if (this.started) {
@@ -5688,7 +5721,7 @@ function fingerprintHistory(history) {
 var PendingRunLedger = class {
   constructor({
     now = Date.now,
-    toolTtlMs = 3e4,
+    toolTtlMs = 9e5,
     maxRuns = 16,
     maxDetachedBytes = 64 * 1024,
     randomBytes: randomBytesImpl = randomBytes2
@@ -7041,7 +7074,7 @@ var CursorBridgeServer = class {
     diagnostics,
     maxBodyBytes = 1024 * 1024,
     sessionOptions = {},
-    pendingTtlMs = 6e4
+    pendingTtlMs = 9e5
   }) {
     this.host = host;
     this.port = port;
@@ -7207,6 +7240,19 @@ var CursorBridgeServer = class {
       throw new CursorBridgeError("CURSOR_REQUEST_JSON_INVALID");
     }
   }
+  #streamWriter(response, modelAlias, correlationId) {
+    return new OpenAIStreamWriter(response, {
+      completionId: `chatcmpl-cursor-${randomUUID2()}`,
+      model: modelAlias,
+      onEvent: (event, fields) => {
+        this.diagnostics?.emit(event, {
+          correlation_id: correlationId,
+          model_alias: modelAlias,
+          ...fields
+        });
+      }
+    });
+  }
   async #chat(request, response, body) {
     if (body?.stream !== true) {
       throw new CursorBridgeError("CURSOR_STREAM_REQUIRED");
@@ -7221,21 +7267,28 @@ var CursorBridgeServer = class {
       throw new CursorBridgeError("CURSOR_TOOLS_INVALID");
     }
     this.#sweepPending();
-    const modelRecord = await this.catalog.resolve(body.model);
-    const streamWriter = new OpenAIStreamWriter(response, {
-      completionId: `chatcmpl-cursor-${randomUUID2()}`,
-      model: body.model
-    });
     const continuation = continuationFrom(body.messages);
+    let correlationId = randomUUID2();
     if (continuation) {
-      await this.#resumeChat(
-        body,
-        modelRecord,
-        continuation,
-        streamWriter
+      const pending = this.pending.get(continuation.toolMessage.tool_call_id);
+      if (pending?.correlationId) {
+        correlationId = pending.correlationId;
+      }
+      const streamWriter2 = this.#streamWriter(
+        response,
+        body.model,
+        correlationId
       );
+      await this.#resumeChat(body, continuation, streamWriter2);
       return;
     }
+    const modelRecord = await this.catalog.resolve(body.model);
+    const streamWriter = this.#streamWriter(response, body.model, correlationId);
+    this.diagnostics?.emit("model_selected", {
+      correlation_id: correlationId,
+      model_alias: body.model,
+      catalog_generation: this.catalog.generation
+    });
     const historyFingerprint = fingerprintHistory(body.messages);
     const hermesSessionId = typeof body.hermes_session_id === "string" && body.hermes_session_id || typeof request.headers["x-hermes-session-id"] === "string" && request.headers["x-hermes-session-id"] || `hermes-${randomUUID2()}`;
     const session = new CursorRunSession({
@@ -7255,10 +7308,16 @@ var CursorBridgeServer = class {
         tools: body.tools ?? []
       });
       if (phase.status === "tool_pending") {
+        this.diagnostics?.emit("tool_requested", {
+          correlation_id: correlationId,
+          model_alias: body.model,
+          tool_name: phase.toolName
+        });
         this.#storePending(phase, {
           session,
           hermesSessionId,
           modelAlias: body.model,
+          correlationId,
           ledgerHistoryFingerprint: historyFingerprint,
           validationFingerprint: historyFingerprint
         });
@@ -7273,7 +7332,7 @@ var CursorBridgeServer = class {
       );
     }
   }
-  async #resumeChat(body, _modelRecord, continuation, streamWriter) {
+  async #resumeChat(body, continuation, streamWriter) {
     const openAIToolCallId = continuation.toolMessage.tool_call_id;
     const pending = this.pending.get(openAIToolCallId);
     if (!pending) {
@@ -7291,6 +7350,11 @@ var CursorBridgeServer = class {
       throw new CursorBridgeError("CURSOR_PENDING_RESULT_MISMATCH", 409);
     }
     this.pending.delete(openAIToolCallId);
+    this.diagnostics?.emit("tool_result_received", {
+      correlation_id: pending.correlationId,
+      model_alias: pending.modelAlias,
+      tool_name: pending.toolName
+    });
     try {
       const phase = await pending.session.resume({
         writer: streamWriter,
@@ -7302,10 +7366,16 @@ var CursorBridgeServer = class {
         historyFingerprint: pending.ledgerHistoryFingerprint
       });
       if (phase.status === "tool_pending") {
+        this.diagnostics?.emit("tool_requested", {
+          correlation_id: pending.correlationId,
+          model_alias: pending.modelAlias,
+          tool_name: phase.toolName
+        });
         this.#storePending(phase, {
           session: pending.session,
           hermesSessionId: pending.hermesSessionId,
           modelAlias: pending.modelAlias,
+          correlationId: pending.correlationId,
           ledgerHistoryFingerprint: pending.ledgerHistoryFingerprint,
           validationFingerprint: fingerprintHistory(body.messages)
         });
@@ -7363,6 +7433,7 @@ function parseMainArgs(argv) {
     "--port",
     "--local-key-file",
     "--cursor-credential-file",
+    "--cursor-api-key-file",
     "--cursor-access-token-file",
     "--cursor-refresh-token-file",
     "--diagnostics-file"
@@ -7384,12 +7455,18 @@ function parseMainArgs(argv) {
   }
   const localKeyFile = values.get("--local-key-file");
   const credentialFile = values.get("--cursor-credential-file");
+  const apiKeyFile = values.get("--cursor-api-key-file");
   const accessTokenFile = values.get("--cursor-access-token-file");
   const refreshTokenFile = values.get("--cursor-refresh-token-file");
-  if (!localKeyFile || !credentialFile && !accessTokenFile) {
+  const credentialSources = [
+    credentialFile,
+    apiKeyFile,
+    accessTokenFile
+  ].filter(Boolean);
+  if (!localKeyFile || credentialSources.length === 0) {
     throw new CursorBridgeError("CURSOR_ARGUMENT_REQUIRED");
   }
-  if (credentialFile && (accessTokenFile || refreshTokenFile)) {
+  if (credentialSources.length !== 1 || refreshTokenFile && !accessTokenFile) {
     throw new CursorBridgeError("CURSOR_ARGUMENT_CONFLICT");
   }
   return {
@@ -7397,6 +7474,7 @@ function parseMainArgs(argv) {
     port,
     localKeyFile,
     credentialFile,
+    apiKeyFile,
     accessTokenFile,
     refreshTokenFile,
     diagnosticsFile: values.get("--diagnostics-file")
@@ -7407,6 +7485,7 @@ async function main(argv = process.argv.slice(2), dependencies = {}) {
   const localKey = await loadLocalKey(config.localKeyFile);
   let credential = await loadCredential({
     credentialFile: config.credentialFile,
+    apiKeyFile: config.apiKeyFile,
     accessTokenFile: config.accessTokenFile,
     refreshTokenFile: config.refreshTokenFile
   });
@@ -7423,7 +7502,8 @@ async function main(argv = process.argv.slice(2), dependencies = {}) {
   const client = dependencies.client ?? new CursorConnectClient({
     authority: dependencies.authority ?? "https://api2.cursor.sh",
     getAccessToken,
-    clientVersion: "cli-2026.01.09-231024f"
+    clientVersion: "cli-2026.01.09-231024f",
+    discoveryClientVersion: "cli-2026.02.13-41ac335"
   });
   const catalog = dependencies.catalog ?? new CursorModelCatalog({ client });
   const ledger = dependencies.ledger ?? new PendingRunLedger();
@@ -7473,10 +7553,19 @@ if (invokedPath === import.meta.url) {
     });
   }).catch((error) => {
     const code = typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : "CURSOR_BRIDGE_START_FAILED";
-    process.stderr.write(`${JSON.stringify({
+    const fatal = {
       event: "fatal",
       error_code: code
-    })}
+    };
+    const upstreamHttpErrors = /* @__PURE__ */ new Set([
+      "CURSOR_CONNECT_HTTP_ERROR",
+      "CURSOR_TOKEN_REFRESH_FAILED",
+      "CURSOR_AUTH_POLL_FAILED"
+    ]);
+    if (upstreamHttpErrors.has(code) && Number.isInteger(error?.status)) {
+      fatal.http_status = error.status;
+    }
+    process.stderr.write(`${JSON.stringify(fatal)}
 `);
     process.exitCode = 1;
   });

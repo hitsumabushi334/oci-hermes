@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 ROOT = Path(__file__).parents[1]
 
 
@@ -24,8 +23,7 @@ def test_cursor_direct_environment_is_path_only() -> None:
         "HERMES_CURSOR_DIRECT_HOST",
         "HERMES_CURSOR_DIRECT_PORT",
         "HERMES_CURSOR_DIRECT_KEY_FILE",
-        "CURSOR_ACCESS_TOKEN_FILE",
-        "CURSOR_REFRESH_TOKEN_FILE",
+        "CURSOR_API_KEY_FILE",
         "HERMES_CURSOR_DIRECT_DIAGNOSTICS_FILE",
     }
     assert "CURSOR_ACCESS_TOKEN=" not in env_text
