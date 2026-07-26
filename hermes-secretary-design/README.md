@@ -54,6 +54,8 @@ uv sync --group dev
 uv run pytest -p no:cacheprovider -q
 
 uv run python scripts/validate_artifacts.py .
+
+uv run python scripts/cursor_canary.py
 ```
 
 実際の資格情報、Discord ID、外部Resource IDは例へ記載しない。`<...>`値は

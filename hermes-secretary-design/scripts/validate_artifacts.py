@@ -27,6 +27,22 @@ EXPECTED_PROFILES = {
 }
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
+SKIP_PARSE_DIR_NAMES = frozenset({
+    ".git",
+    ".venv",
+    ".pytest_cache",
+    "__pycache__",
+    "node_modules",
+})
+
+
+def _is_skippable_parse_path(path: Path, root: Path) -> bool:
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        parts = path.parts
+    return any(part in SKIP_PARSE_DIR_NAMES for part in parts)
+
 
 
 def load_yaml(path: Path) -> Any:
@@ -45,6 +61,8 @@ def add_error(errors: list[str], path: str, message: str) -> None:
 
 def validate_parseable_files(root: Path, errors: list[str]) -> None:
     for path in sorted(root.rglob("*.json")):
+        if _is_skippable_parse_path(path, root):
+            continue
         try:
             load_json(path)
         except (OSError, json.JSONDecodeError) as exc:
@@ -52,6 +70,8 @@ def validate_parseable_files(root: Path, errors: list[str]) -> None:
 
     for pattern in ("*.yml", "*.yaml"):
         for path in sorted(root.rglob(pattern)):
+            if _is_skippable_parse_path(path, root):
+                continue
             try:
                 load_yaml(path)
             except (OSError, yaml.YAMLError) as exc:

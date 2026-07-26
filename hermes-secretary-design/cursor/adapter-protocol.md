@@ -96,6 +96,21 @@ Prototype Key、NaN/Infinity、重複JSON Keyを拒否する。
 
 通常Textは`finish_reason: stop`。Tool Envelopeの一部を通常Textとして返さない。
 
+## Data Classification (Adapter defense-in-depth)
+
+`X-Hermes-Data-Classification` is optional. When absent, the Adapter floors the effective
+classification to `CONFIDENTIAL` (never `PUBLIC`).
+
+| Alias | Allowed when header absent | Allowed with explicit header |
+|---|---|---|
+| `cursor-auto@1` | denied | `PUBLIC`, `INTERNAL` |
+| `cursor-confidential@1` | allowed (floor) | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL` |
+
+`RESTRICTED` is always denied. Header spoofing cannot expand an alias allowlist.
+This boundary is enforced in `adapter.py` itself and does not depend on the Hermes-side
+`runtime_guard` being wired.
+
+
 ## Limits
 
 | Item | Limit |
@@ -106,6 +121,16 @@ Prototype Key、NaN/Infinity、重複JSON Keyを拒否する。
 | Tool arguments | 1 MiB |
 | Tool calls per assistant turn | 1 |
 | Upstream buffered output | 2 MiB |
-| Adapter timeout | Profile deadline以下、最大900秒 |
+| Adapter timeout | `HERMES_CURSOR_MAX_TURN_SECONDS`（1〜900）と`CURSOR_BRIDGE_TIMEOUT_MS`（`秒 * 1000`、最大900000）を共有契約でPair。短いBridgeは拒否 |
 
 上限超過はToolを実行せず`INVALID_REQUEST`または`TOOL_PROTOCOL_VIOLATION`とする。
+
+
+## Streaming
+
+| Mode | Behavior |
+|---|---|
+| Toolなし (`stream=true`) | 上流SSEを行単位で逐次転送。Client切断で上流Abort。`[DONE]`転送。 |
+| Toolあり (`stream=true`) | 上流をBufferし、Protocol検証後にSSE `delta.tool_calls`を一括生成。 |
+
+JSON Schema検証はDraft 2020-12（`jsonschema`）を使用する。Prototype Key、Schema/Argumentsサイズ上限、Remote `$ref`禁止を維持する。

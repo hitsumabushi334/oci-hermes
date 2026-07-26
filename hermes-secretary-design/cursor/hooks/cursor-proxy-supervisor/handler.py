@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import importlib.util
 import io
 import ipaddress
+import json
 import logging
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import time
 import urllib.error
@@ -20,6 +23,7 @@ from pathlib import Path, PurePosixPath
 logger = logging.getLogger("hooks.cursor-proxy-supervisor")
 
 HOOK_DIR = Path(__file__).resolve().parent
+CURSOR_DIR = HOOK_DIR.parents[1]
 ARCHIVE_NAME = "cursor-api-proxy-runtime-1.2.0.tgz"
 ARCHIVE_PATH = HOOK_DIR / "proxy" / ARCHIVE_NAME
 DIGEST_PATH = HOOK_DIR / "proxy" / "archive.sha512"
@@ -34,7 +38,6 @@ DEFAULT_PORT = 8765
 HEALTH_PATH = "/v1/models"
 HEALTH_TIMEOUT_SECONDS = 0.75
 TERMINATE_TIMEOUT_SECONDS = 5.0
-
 ALLOWED_ENV_KEYS = frozenset(
     {
         "PATH",
@@ -42,6 +45,7 @@ ALLOWED_ENV_KEYS = frozenset(
         "CURSOR_API_KEY_FILE",
         "CURSOR_BRIDGE_HOST",
         "CURSOR_BRIDGE_PORT",
+        "CURSOR_BRIDGE_TIMEOUT_MS",
         "CURSOR_BRIDGE_CHAT_ONLY_WORKSPACE",
         "CURSOR_BRIDGE_MODE",
         "CURSOR_BRIDGE_FORCE",
@@ -61,10 +65,19 @@ LOCKED_POLICY_VALUES = {
     "CURSOR_BRIDGE_SANITIZE_POLICY": "telemetry-only",
 }
 
-FORBIDDEN_ENV_KEYS = frozenset({"HERMES_CURSOR_ADAPTER_KEY"})
+FORBIDDEN_ENV_KEYS = frozenset(
+    {
+        "HERMES_CURSOR_ADAPTER_KEY",
+        "HERMES_CURSOR_ADAPTER_KEY_FILE",
+        "CURSOR_API_KEY",
+        "CURSOR_AUTH_TOKEN",
+    }
+)
 
 _owned_child: subprocess.Popen[str] | None = None
 _atexit_registered = False
+_provider_availability = None
+_timeout_contract = None
 
 
 class UnsafeArchiveError(ValueError):
@@ -75,12 +88,70 @@ class ArchiveDigestError(ValueError):
     """Raised when archive bytes do not match the pinned digest."""
 
 
+class CursorApiKeyError(ValueError):
+    """Raised when the Cursor API key file cannot be used."""
+
+
 @dataclass(frozen=True)
 class ProxyStartupResult:
     reused_existing: bool
     spawned: bool
     extract_dir: Path | None = None
     child_pid: int | None = None
+
+
+def _load_provider_availability():
+    global _provider_availability
+    if _provider_availability is not None:
+        return _provider_availability
+    module_path = CURSOR_DIR / "provider_availability.py"
+    module_name = "cursor_provider_availability"
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load provider availability from {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    _provider_availability = module
+    return module
+
+
+def _load_timeout_contract():
+    global _timeout_contract
+    if _timeout_contract is not None:
+        return _timeout_contract
+    module_path = CURSOR_DIR / "timeout_contract.py"
+    module_name = "cursor_timeout_contract"
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load timeout contract from {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    _timeout_contract = module
+    return module
+
+def _safe_failure_reason(exc: BaseException) -> str:
+    return str(exc)
+
+
+def read_cursor_api_key_secret(source: dict[str, str]) -> str:
+    key_file = source.get("CURSOR_API_KEY_FILE", "").strip()
+    if not key_file:
+        raise CursorApiKeyError("CURSOR_API_KEY_FILE is required")
+    path = Path(key_file)
+    try:
+        secret = path.read_text(encoding="utf-8").rstrip("\n")
+    except FileNotFoundError as exc:
+        raise CursorApiKeyError(f"CURSOR_API_KEY_FILE not found: {key_file}") from exc
+    except PermissionError as exc:
+        raise CursorApiKeyError(f"CURSOR_API_KEY_FILE not readable: {key_file}") from exc
+    except OSError as exc:
+        raise CursorApiKeyError(f"CURSOR_API_KEY_FILE unreadable: {key_file}") from exc
+    if not secret.strip():
+        raise CursorApiKeyError("CURSOR_API_KEY_FILE is empty")
+    return secret
+
 
 
 def read_pinned_digest(path: Path = DIGEST_PATH) -> str:
@@ -170,6 +241,8 @@ def extract_archive_atomically(
 
 
 def build_proxy_env(source: dict[str, str]) -> dict[str, str]:
+    pair = _load_timeout_contract().resolve_timeout_pair(source)
+    secret = read_cursor_api_key_secret(source)
     env: dict[str, str] = {}
     for key in ALLOWED_ENV_KEYS:
         if key in source and key not in FORBIDDEN_ENV_KEYS:
@@ -177,6 +250,9 @@ def build_proxy_env(source: dict[str, str]) -> dict[str, str]:
     env.update(LOCKED_POLICY_VALUES)
     if "CURSOR_BRIDGE_PORT" not in env:
         env["CURSOR_BRIDGE_PORT"] = str(DEFAULT_PORT)
+    env["CURSOR_API_KEY"] = secret
+    env["CURSOR_AUTH_TOKEN"] = secret
+    env["CURSOR_BRIDGE_TIMEOUT_MS"] = str(pair.bridge_timeout_ms)
     return env
 
 
@@ -185,18 +261,65 @@ def proxy_launch_argv(extract_dir: Path) -> list[str]:
     return ["node", str(CLI_RELATIVE_PATH).replace("\\", "/")]
 
 
+def _health_payload_is_valid(
+    payload: object,
+    *,
+    expected_model_ids: frozenset[str] | None = None,
+) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("object") != "list":
+        return False
+    data = payload.get("data")
+    if not isinstance(data, list) or not data:
+        return False
+    model_ids: set[str] = set()
+    for entry in data:
+        if not isinstance(entry, dict):
+            return False
+        model_id = entry.get("id")
+        if not isinstance(model_id, str) or not model_id.strip():
+            return False
+        model_ids.add(model_id)
+    if expected_model_ids is not None and not expected_model_ids.intersection(model_ids):
+        return False
+    return True
+
+
 def probe_loopback_health(
     host: str,
     port: int,
     *,
     path: str = HEALTH_PATH,
     opener=urllib.request.urlopen,
+    expected_model_ids: frozenset[str] | None = None,
 ) -> bool:
     url = f"http://{host}:{port}{path}"
     try:
         with opener(url, timeout=HEALTH_TIMEOUT_SECONDS) as response:
-            return 200 <= getattr(response, "status", response.getcode()) < 500
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            status = getattr(response, "status", response.getcode())
+            if status != 200:
+                return False
+            content_type = response.headers.get("Content-Type", "")
+            if "application/json" not in content_type.lower():
+                return False
+            raw = response.read()
+            if not raw or raw.lstrip().startswith(b"<"):
+                return False
+            payload = json.loads(raw.decode("utf-8"))
+            return _health_payload_is_valid(
+                payload,
+                expected_model_ids=expected_model_ids,
+            )
+    except (
+        urllib.error.URLError,
+        urllib.error.HTTPError,
+        TimeoutError,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+        UnicodeDecodeError,
+    ):
         return False
 
 
@@ -271,6 +394,7 @@ def wait_for_proxy_health(
         if time.monotonic() >= deadline:
             return False
         time.sleep(min(interval, max(deadline - time.monotonic(), 0.0)))
+
 
 def ensure_proxy_running(
     *,
@@ -352,18 +476,29 @@ def bootstrap_proxy_from_contract(
 async def handle(event_type: str, context: dict) -> None:
     if event_type != "gateway:startup":
         return
+
+    availability = _load_provider_availability()
+    state_path = availability.resolve_state_path()
     try:
         result = bootstrap_proxy_from_contract()
-    except FileNotFoundError as exc:
-        logger.error("cursor proxy bootstrap failed: %s", exc)
-        raise
-    except ArchiveDigestError as exc:
-        logger.error("cursor proxy archive rejected: %s", exc)
-        raise
-    except UnsafeArchiveError as exc:
-        logger.error("cursor proxy archive unsafe: %s", exc)
-        raise
+    except (
+        ArchiveDigestError,
+        CursorApiKeyError,
+        FileNotFoundError,
+        OSError,
+        RuntimeError,
+        UnsafeArchiveError,
+        ValueError,
+    ) as exc:
+        reason = _safe_failure_reason(exc)
+        availability.mark_cursor_unavailable(reason=reason, path=state_path)
+        logger.error(
+            "cursor proxy bootstrap failed; cursor aliases unavailable: %s",
+            reason,
+        )
+        return
 
+    availability.mark_cursor_available(path=state_path)
     if result.reused_existing:
         logger.info("reusing healthy cursor-api-proxy on loopback")
     else:

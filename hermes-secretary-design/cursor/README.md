@@ -63,9 +63,9 @@ Adapter自身はToolを実行しない。実行、Approval、Progress、Cancel�
 
 ## Request処理
 
-1. Bearer KeyとIdempotency-Keyを検証する。
+1. Bearer Keyを検証し、Idempotency-Keyがあれば形式を検証する（欠落時はCacheしない）。
 2. Request本文の`model`を正本として、署名済みCertification CatalogのPolicy Aliasと照合する。
-3. 任意のAlias/Class Headerがある場合は一致・縮小方向だけを検証し、欠落時も許可を拡張しない。
+3. `X-Hermes-Data-Classification`は任意だが、欠落時は`CONFIDENTIAL`へ床上げする（PUBLIC扱いにしない）。Alias許可外なら403。Header改ざんで許可を拡張できない。
 4. Guard済みAliasをCatalog内でだけRaw Cursor model IDへ変換する。
 5. Tool名、説明、JSON Schemaを正規化し、Turn Nonceを生成する。
 6. 過去のTool Call/Resultを[Adapter Protocol](adapter-protocol.md)へ直列化する。
@@ -75,22 +75,24 @@ Adapter自身はToolを実行しない。実行、Approval、Progress、Cancel�
 
 ## Streaming
 
-- ToolなしRequestはProxy SSEを互換確認後に透過する。
-- ToolありRequestは上流をBufferし、Protocol全体を検証してからSSE
-  `delta.tool_calls`を生成する。
-- ToolありRequestで検証前のTextをClientへ送らない。
+- **Toolなし**: `adapter.py`の`AdapterRequestHandler._send`がProxy SSEを行単位で逐次転送する（supervisor hookではない）。`Content-Length`は付けず、ChunkごとにFlushする。Client切断時は上流をAbortする。`[DONE]`を転送し、上流のerror eventは成功扱いにしない。
+- **Toolあり**: 上流をBufferし、Protocol全体を検証してからSSE `delta.tool_calls`を一括生成する。検証前のTextをClientへ送らない。
+- 逐次転送中も`MAX_UPSTREAM_OUTPUT_BYTES`（2 MiB）を超えたら打ち切る。
 - SSE Keepaliveは15秒以内に送る。
 - 初期版は1 Assistant Turnにつき最大1 Tool Call。
 
 ## Idempotency
 
-Idempotency-KeyとCanonical RequestのHMAC-SHA256 Fingerprintを対応付ける。同一Key・
-同一Fingerprintは10分間、最大128件のメモリCacheから再応答する。同一Key・異なる
-Fingerprintは409 `IDEMPOTENCY_CONFLICT`。Cache本文をDiskへ書かない。
+Idempotency-Keyは**任意**。欠落時はCacheせず、Replay Keyを自動生成しない。Keyが有効な場合のみ、Canonical RequestのHMAC-SHA256 Fingerprintを対応付ける。同一Key・同一Fingerprintは10分間、最大128件のメモリCacheから再応答する。同一Key・異なるFingerprintは409 `IDEMPOTENCY_CONFLICT`。空・短すぎ・長すぎのKeyは400。Cache本文をDiskへ書かない。
 
 Tool Call IDは `call_` + Request Fingerprint先頭16 byte + ordinal から決定的に
 生成する。Retryで同じTool Callが二重実行されないよう、Hermes側でもCall IDを
 重複排除する。
+
+
+## Timeout pairing
+
+`HERMES_CURSOR_MAX_TURN_SECONDS`（1〜900、無効値は起動エラー）と`CURSOR_BRIDGE_TIMEOUT_MS`（`秒 * 1000`、最大900000）を`cursor/timeout_contract.py`でPairする。Bridge未設定時はSupervisorが`秒 * 1000`を子プロセスへ注入する。Bridgeが短いと起動エラー。Proxy Bridge側が先に切れるとAdapterは504 `UPSTREAM_TIMEOUT`を返す。
 
 ## Capability
 

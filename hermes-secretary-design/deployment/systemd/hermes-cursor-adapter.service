@@ -1,7 +1,10 @@
 [Unit]
 Description=Hermes Cursor Tool-call Adapter
 After=network.target
-# Cursor proxy startup is owned by the Hermes gateway hook.
+# Do NOT add systemd Requires= on cursor-api-proxy. Proxy lifecycle is owned exclusively by
+# either cursor-proxy-supervisor (gateway hook, default) or cursor-api-proxy.service
+# (alternate-only). Enabling both proxy launch paths is unsupported.
+# Optional ordering only: Wants=network-online.target After=network-online.target
 
 [Service]
 Type=simple

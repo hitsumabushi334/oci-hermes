@@ -50,7 +50,8 @@ paths:
       parameters:
         - name: Idempotency-Key
           in: header
-          required: true
+          required: false
+          description: Optional replay key. When omitted the adapter does not cache or auto-generate a key.
           schema: {type: string, minLength: 8, maxLength: 128}
         - name: X-Hermes-Model-Alias
           in: header
@@ -62,7 +63,7 @@ paths:
         - name: X-Hermes-Data-Classification
           in: header
           required: false
-          description: Optional trusted policy metadata; absence never expands the model alias allowance.
+          description: Optional trusted policy metadata. When absent the Adapter floors classification to CONFIDENTIAL (never PUBLIC); cursor-auto@1 is denied unless PUBLIC/INTERNAL is explicit.
           schema:
             enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED]
       requestBody:

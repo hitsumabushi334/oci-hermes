@@ -32,6 +32,10 @@ def test_dynamic_policy_headers_are_optional_defense_in_depth() -> None:
 
     assert parameters["X-Hermes-Model-Alias"]["required"] is False
     assert parameters["X-Hermes-Data-Classification"]["required"] is False
+    description = parameters["X-Hermes-Data-Classification"]["description"].lower()
+    assert "confidential" in description
+    assert "public" in description
+    assert "cursor-auto@1" in parameters["X-Hermes-Data-Classification"]["description"]
 
 
 def test_provider_plugin_uses_certified_alias_ids() -> None:

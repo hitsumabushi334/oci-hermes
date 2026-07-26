@@ -5,6 +5,8 @@ import yaml
 
 
 ROOT = Path(__file__).parents[1]
+SKIP_DIR_NAMES = frozenset({".git", ".venv", ".pytest_cache", "__pycache__", "node_modules"})
+
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 
 
@@ -13,6 +15,8 @@ def test_markdown_local_links_resolve() -> None:
     broken: list[str] = []
 
     for document in ROOT.rglob("*.md"):
+        if any(part in SKIP_DIR_NAMES for part in document.relative_to(ROOT).parts):
+            continue
         text = document.read_text(encoding="utf-8")
         for raw_target in MARKDOWN_LINK.findall(text):
             target = raw_target.strip().split(maxsplit=1)[0].strip("<>")

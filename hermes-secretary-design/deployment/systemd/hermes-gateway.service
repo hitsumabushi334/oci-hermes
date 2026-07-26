@@ -2,6 +2,10 @@
 Description=Hermes Secretary Multiplex Gateway
 After=network-online.target hermes-profile-manager.service hermes-shared-reference.service
 Wants=network-online.target
+# Cursor proxy bootstrap is owned by cursor-proxy-supervisor (gateway:startup hook).
+# Do NOT add systemd Requires= or After= on cursor-api-proxy — Alias fail-closed marks Cursor
+# aliases unavailable when proxy bootstrap fails instead of blocking Gateway startup.
+# Optional ordering only: Wants=hermes-cursor-adapter.service After=hermes-cursor-adapter.service
 
 [Service]
 Type=simple

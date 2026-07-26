@@ -8,6 +8,7 @@ text envelopes back to OpenAI tool calls.
 from __future__ import annotations
 
 import base64
+import importlib.util
 import ipaddress
 import hashlib
 import hmac
@@ -16,16 +17,36 @@ import logging
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from http.client import HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Iterable
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError, ValidationError
+
+
+def _resolve_timeout_pair(env: Mapping[str, str]):
+    module_path = Path(__file__).resolve().parent / "timeout_contract.py"
+    module_name = "cursor_timeout_contract_adapter_runtime"
+    module = sys.modules.get(module_name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(module_name, module_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"cannot load timeout contract from {module_path}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+    return module.resolve_timeout_pair(dict(env))
 
 LOGGER = logging.getLogger("hermes.cursor.adapter")
 
@@ -98,10 +119,17 @@ class AdapterError(Exception):
 
 
 @dataclass(frozen=True)
+class UpstreamStream:
+    iterator: Iterable[bytes]
+    close: Callable[[], Any] | None = None
+
+
+@dataclass(frozen=True)
 class AdapterResponse:
     status: int
     body: dict[str, Any] | str
     headers: dict[str, str] = field(default_factory=dict)
+    stream: UpstreamStream | None = None
 
 
 @dataclass(frozen=True)
@@ -150,7 +178,7 @@ class AdapterConfig:
             max_concurrency=_env_int(env, "HERMES_CURSOR_MAX_CONCURRENCY", DEFAULT_MAX_CONCURRENCY, minimum=1, maximum=32),
             idempotency_ttl_seconds=_env_int(env, "HERMES_CURSOR_IDEMPOTENCY_TTL_SECONDS", DEFAULT_IDEMPOTENCY_TTL_SECONDS, minimum=1, maximum=86400),
             idempotency_max_entries=_env_int(env, "HERMES_CURSOR_IDEMPOTENCY_MAX_ENTRIES", DEFAULT_IDEMPOTENCY_MAX_ENTRIES, minimum=1, maximum=4096),
-            max_turn_seconds=_env_int(env, "HERMES_CURSOR_MAX_TURN_SECONDS", DEFAULT_MAX_TURN_SECONDS, minimum=1, maximum=900),
+            max_turn_seconds=_resolve_timeout_pair(env).max_turn_seconds,
             max_tool_calls_per_turn=_env_int(env, "HERMES_CURSOR_MAX_TOOL_CALLS_PER_TURN", 1, minimum=1, maximum=1),
             tool_protocol_version=_env_int(env, "HERMES_CURSOR_TOOL_PROTOCOL_VERSION", PROTOCOL_VERSION, minimum=1, maximum=1),
             log_content=env.get("HERMES_CURSOR_LOG_CONTENT", "false").lower() == "true",
@@ -206,68 +234,62 @@ def _json_bytes(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def _schema_type_matches(value: Any, expected: str) -> bool:
-    return {
-        "object": isinstance(value, dict),
-        "array": isinstance(value, list),
-        "string": isinstance(value, str),
-        "number": isinstance(value, (int, float)) and not isinstance(value, bool),
-        "integer": isinstance(value, int) and not isinstance(value, bool),
-        "boolean": isinstance(value, bool),
-        "null": value is None,
-    }.get(expected, True)
+def _schema_has_remote_ref(schema: Any) -> bool:
+    if isinstance(schema, dict):
+        ref = schema.get("$ref")
+        if isinstance(ref, str) and ("://" in ref or ref.startswith("//")):
+            return True
+        return any(_schema_has_remote_ref(value) for value in schema.values())
+    if isinstance(schema, list):
+        return any(_schema_has_remote_ref(item) for item in schema)
+    return False
+
+
+def _format_schema_path(path: str, error: ValidationError) -> str:
+    parts = [path]
+    for part in error.absolute_path:
+        if isinstance(part, int):
+            parts.append(f"[{part}]")
+        else:
+            parts.append(f".{part}")
+    return "".join(parts)
+
+
+def _sanitize_schema_error(error: ValidationError, path: str) -> str:
+    # Errors must not echo full argument payloads or secrets.
+    location = _format_schema_path(path, error)
+    if error.validator == "type":
+        return f"{location}: type mismatch"
+    if error.validator in {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"}:
+        return f"{location}: numeric constraint failed"
+    if error.validator in {"oneOf", "anyOf", "allOf", "not"}:
+        return f"{location}: composition failed"
+    return f"{location}: schema validation failed"
 
 
 def validate_json_schema(value: Any, schema: dict[str, Any], path: str = "arguments") -> str | None:
     if not isinstance(schema, dict):
         return None
-    if "const" in schema and value != schema["const"]:
-        return f"{path}: const mismatch"
-    if "enum" in schema and value not in schema["enum"]:
-        return f"{path}: enum mismatch"
-    expected = schema.get("type")
-    if expected is not None:
-        types = expected if isinstance(expected, list) else [expected]
-        if not any(_schema_type_matches(value, item) for item in types):
-            return f"{path}: type mismatch"
-    if isinstance(value, str):
-        if "minLength" in schema and len(value) < schema["minLength"]:
-            return f"{path}: too short"
-        if "maxLength" in schema and len(value) > schema["maxLength"]:
-            return f"{path}: too long"
-        if "pattern" in schema and re.search(schema["pattern"], value) is None:
-            return f"{path}: pattern mismatch"
-    if isinstance(value, list):
-        if "minItems" in schema and len(value) < schema["minItems"]:
-            return f"{path}: too few items"
-        if "maxItems" in schema and len(value) > schema["maxItems"]:
-            return f"{path}: too many items"
-        item_schema = schema.get("items")
-        if isinstance(item_schema, dict):
-            for index, item in enumerate(value):
-                error = validate_json_schema(item, item_schema, f"{path}[{index}]")
-                if error:
-                    return error
-    if isinstance(value, dict):
-        if _contains_prototype_key(value):
-            return f"{path}: prototype key rejected"
-        required = schema.get("required", [])
-        for key in required:
-            if key not in value:
-                return f"{path}: missing {key}"
-        properties = schema.get("properties", {})
-        additional = schema.get("additionalProperties", True)
-        if additional is False:
-            unknown = set(value) - set(properties)
-            if unknown:
-                return f"{path}: unknown properties"
-        for key, item in value.items():
-            child_schema = properties.get(key)
-            if isinstance(child_schema, dict):
-                error = validate_json_schema(item, child_schema, f"{path}.{key}")
-                if error:
-                    return error
-    return None
+    if _contains_prototype_key(value):
+        return f"{path}: prototype key rejected"
+    try:
+        Draft202012Validator.check_schema(schema)
+        validator = Draft202012Validator(schema)
+        error = next(validator.iter_errors(value), None)
+    except SchemaError:
+        return f"{path}: invalid schema"
+    if error is None:
+        return None
+    return _sanitize_schema_error(error, path)
+
+
+def _validate_tool_schema_object(schema: dict[str, Any]) -> None:
+    if _schema_has_remote_ref(schema):
+        raise AdapterError(400, "INVALID_REQUEST", "tool schema remote $ref is not allowed", retryable=False)
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as exc:
+        raise AdapterError(400, "INVALID_REQUEST", "tool parameters must be a JSON schema object", retryable=False) from exc
 
 
 def _tool_error(reason: str, message: str) -> ProtocolResult:
@@ -359,6 +381,7 @@ def normalize_tools(tools: Any) -> tuple[list[dict[str, Any]], dict[str, dict[st
             raise AdapterError(400, "INVALID_REQUEST", "tool name is invalid or duplicated", retryable=False)
         if not isinstance(parameters, dict) or _contains_prototype_key(parameters):
             raise AdapterError(400, "INVALID_REQUEST", "tool parameters must be a JSON schema object", retryable=False)
+        _validate_tool_schema_object(parameters)
         description = function.get("description", "")
         if not isinstance(description, str):
             raise AdapterError(400, "INVALID_REQUEST", "tool description must be text", retryable=False)
@@ -465,6 +488,21 @@ def _error_response(error: AdapterError) -> AdapterResponse:
     return error.response()
 
 
+
+def _iter_http_sse_chunks(response: Any) -> Iterable[bytes]:
+    buffer = b""
+    while True:
+        line = response.readline()
+        if not line:
+            if buffer:
+                yield buffer
+            break
+        buffer += line
+        if buffer.endswith(b"\n\n"):
+            yield buffer
+            buffer = b""
+
+
 class CursorAdapter:
     def __init__(
         self,
@@ -483,18 +521,20 @@ class CursorAdapter:
         if not hmac.compare_digest(provided, self.config.adapter_key):
             raise AdapterError(401, "AUTH_FAILED", "invalid Adapter credential", retryable=False)
 
-    def _idempotency_fingerprint(self, request: dict[str, Any], headers: dict[str, str]) -> tuple[str, str]:
-        key = _header(headers, "Idempotency-Key") or ""
-        size = len(key.encode("utf-8"))
-        if size < MIN_IDEMPOTENCY_KEY_BYTES or size > MAX_IDEMPOTENCY_KEY_BYTES:
-            raise AdapterError(400, "INVALID_REQUEST", "Idempotency-Key must be 8-128 bytes", retryable=False)
+    def _idempotency_fingerprint(self, request: dict[str, Any], headers: dict[str, str]) -> tuple[str | None, str]:
+        key_header = _header(headers, "Idempotency-Key")
         canonical = {
             "body": request,
             "alias_header": _header(headers, "X-Hermes-Model-Alias"),
             "classification_header": _header(headers, "X-Hermes-Data-Classification"),
         }
         digest = hmac.new(self.config.adapter_key.encode("utf-8"), _json_bytes(canonical), hashlib.sha256).hexdigest()
-        return key, digest
+        if key_header is None:
+            return None, digest
+        size = len(key_header.encode("utf-8"))
+        if size < MIN_IDEMPOTENCY_KEY_BYTES or size > MAX_IDEMPOTENCY_KEY_BYTES:
+            raise AdapterError(400, "INVALID_REQUEST", "Idempotency-Key must be 8-128 bytes", retryable=False)
+        return key_header, digest
 
     def _get_cached(self, key: str, fingerprint: str) -> AdapterResponse | None:
         now = time.monotonic()
@@ -525,7 +565,7 @@ class CursorAdapter:
         alias_header = _header(headers, "X-Hermes-Model-Alias")
         if alias_header is not None and alias_header != model:
             raise AdapterError(400, "INVALID_REQUEST", "X-Hermes-Model-Alias must equal body.model", retryable=False)
-        classification = (_header(headers, "X-Hermes-Data-Classification") or "PUBLIC").upper()
+        classification = (_header(headers, "X-Hermes-Data-Classification") or "CONFIDENTIAL").upper()
         if classification not in CLASSIFICATIONS:
             raise AdapterError(400, "INVALID_REQUEST", "invalid data classification", retryable=False)
         allowed = CERTIFIED_MODELS[model]["allowed_classifications"]
@@ -536,7 +576,7 @@ class CursorAdapter:
     def _validate_tool_choice(self, tool_choice: Any, tool_names: set[str]) -> Any:
         if tool_choice is None:
             return "auto" if tool_names else "none"
-        if tool_choice in {"none", "auto", "required"}:
+        if isinstance(tool_choice, str) and tool_choice in {"none", "auto", "required"}:
             if tool_choice == "required" and not tool_names:
                 raise AdapterError(400, "INVALID_REQUEST", "required tool_choice needs tools", retryable=False)
             return tool_choice
@@ -567,9 +607,10 @@ class CursorAdapter:
                 raise AdapterError(400, "INVALID_REQUEST", "request body must be an object", retryable=False)
             self._authenticate(headers)
             key, fingerprint = self._idempotency_fingerprint(request, headers)
-            cached = self._get_cached(key, fingerprint)
-            if cached is not None:
-                return cached
+            if key is not None:
+                cached = self._get_cached(key, fingerprint)
+                if cached is not None:
+                    return cached
             model, upstream_model, _ = self._validate_model(request, headers)
             tools, schemas = normalize_tools(request.get("tools"))
             tool_choice = self._validate_tool_choice(request.get("tool_choice"), set(schemas))
@@ -580,6 +621,21 @@ class CursorAdapter:
                 upstream_response = self._upstream_call(upstream_request)
             finally:
                 self._semaphore.release()
+            stream_body = upstream_response.get("_stream")
+            if isinstance(stream_body, UpstreamStream):
+                if not request.get("stream") or tools:
+                    if stream_body.close is not None:
+                        stream_body.close()
+                    raise AdapterError(400, "INVALID_REQUEST", "streaming is only supported for toolless requests", retryable=False)
+                response = AdapterResponse(
+                    200,
+                    "",
+                    {"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
+                    stream=stream_body,
+                )
+                if key is not None:
+                    self._put_cached(key, fingerprint, response)
+                return response
             content = _extract_upstream_content(upstream_response)
             parsed = parse_upstream_text(
                 content,
@@ -603,7 +659,8 @@ class CursorAdapter:
                 )
             else:
                 response = self._completion_response(model, request, parsed, fingerprint)
-            self._put_cached(key, fingerprint, response)
+            if key is not None:
+                self._put_cached(key, fingerprint, response)
             return response
         except AdapterError as exc:
             return _error_response(exc)
@@ -707,11 +764,19 @@ class CursorAdapter:
             headers["Content-Type"] = "application/json"
         http_request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(http_request, timeout=self.config.max_turn_seconds) as response:
+            response = urllib.request.urlopen(http_request, timeout=self.config.max_turn_seconds)
+            content_type = response.headers.get("content-type", "")
+            if method == "POST" and request.get("stream") and "text/event-stream" in content_type:
+                return {
+                    "_stream": UpstreamStream(
+                        iterator=_iter_http_sse_chunks(response),
+                        close=response.close,
+                    )
+                }
+            with response:
                 raw = response.read(MAX_UPSTREAM_OUTPUT_BYTES + 1)
                 if len(raw) > MAX_UPSTREAM_OUTPUT_BYTES:
                     raise AdapterError(502, "UPSTREAM_UNAVAILABLE", "upstream response exceeds the limit", retryable=True)
-                content_type = response.headers.get("content-type", "")
                 if "text/event-stream" in content_type:
                     decoded = raw.decode("utf-8")
                     return {
@@ -825,6 +890,22 @@ class AdapterRequestHandler(BaseHTTPRequestHandler):
         LOGGER.info("adapter_http %s", format % args)
 
     def _send(self, response: AdapterResponse) -> None:
+        if response.stream is not None:
+            self.send_response(response.status)
+            content_type = response.headers.get("Content-Type", "text/event-stream")
+            self.send_header("Content-Type", content_type)
+            for key, value in response.headers.items():
+                if key.lower() not in {"content-type", "content-length"}:
+                    self.send_header(key, value)
+            self.end_headers()
+            try:
+                for chunk in response.stream.iterator:
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionAbortedError):
+                if response.stream.close is not None:
+                    response.stream.close()
+            return
         if isinstance(response.body, str):
             payload = response.body.encode("utf-8")
             content_type = response.headers.get("Content-Type", "application/json")

@@ -2,6 +2,8 @@
 Description=Pinned cursor-api-proxy for Hermes (alternate-only; do not enable with cursor-proxy-supervisor)
 After=network-online.target
 Wants=network-online.target
+# Alternate-only launch path when the gateway hook is intentionally omitted.
+# Never enable together with cursor-proxy-supervisor; both bind 127.0.0.1:8765.
 
 [Service]
 Type=simple

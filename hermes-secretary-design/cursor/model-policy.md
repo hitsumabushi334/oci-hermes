@@ -3,17 +3,22 @@
 ## Purpose
 
 HermesのProvider Pluginをセキュリティ境界にしない。Cursor利用可否はProvider呼出前の
-`Profile Model Policy Guard`、Adapterの認定Alias Catalog、Tool Registryの三層で
-fail-closedに強制する。
+Runtime Classification Guard（`cursor/runtime_guard.py` の `evaluate_cursor_access`）、
+Adapterの認定Alias Catalog、Tool Registryの三層でfail-closedに強制する。
 
 ## Authority chain
 
 1. Shared Reference、Evidence Bundle、Attachment Relayは型付き
    `classification`を返す。
-2. 自由入力、分類欠落、複数入力の混在は、Profile Model Policy Guardが
+2. 自由入力、分類欠落、複数入力の混在は、Runtime Classification Guardが
    `CONFIDENTIAL`へ引き上げる。複数分類は最も厳しい値を採る。
-3. Guardは`models.yml`のProfile別`selectable_aliases`とAlias別
-   `allowed_classifications`を検査する。
+3. Guardは`config/models.yml`のProfile別`selectable_aliases`とAlias別
+   `allowed_classifications`を検査する。拒否時はCursor adapter/provider HTTPを0回とし、
+   別Providerへ暗黙Fallbackしない。
+3a. SupervisorRuntimeが書き込む`cursor.provider_availability`状態（
+   `read_cursor_availability()`）で`available=false`のときは`PROVIDER_UNAVAILABLE`
+   または永続化された`reason`で拒否する。状態ファイル未作成時は並行導入中とみなし
+   Guard単体ではfail-openしない（分類・Alias検査は継続）。
 4. `RESTRICTED`が一つでも含まれる場合は、Cursor Providerを候補から除外する。
    明示的にCursorを指定された場合も`CLASSIFICATION_DENIED`で停止する。
 5. Rendererは認定Policy Aliasを、そのままOpenAI Requestの`model`へ設定する。
@@ -33,8 +38,9 @@ Provider Pluginで確実に伝搬する値はOpenAI Requestの`model`である�
 `X-Hermes-Model-Alias`と`X-Hermes-Data-Classification`は必須にしない。
 
 - `X-Hermes-Model-Alias`がある場合は本文`model`との一致を要求する。
-- `X-Hermes-Data-Classification`がある場合は追加の縮小判定にだけ使う。
-- Header欠落、改変、古いPluginはAliasの許可範囲を拡張しない。
+- `X-Hermes-Data-Classification`がある場合は追加の縮小判定にだけ使う（typed入力より
+  緩くできない）。Runtime Guardは`claimed_data_classification`として同じ規則を適用する。
+- Header欠落はAdapter側で`CONFIDENTIAL`へ床上げする（PUBLIC扱いにしない）。`cursor-auto@1`は拒否され、`cursor-confidential@1`のみ通過する。改変・古いPluginも許可を拡張できない。
 - AdapterはPayloadの意味から分類を推測しない。上流Guardを回避できる経路を
   Loopbackにも作らない。
 

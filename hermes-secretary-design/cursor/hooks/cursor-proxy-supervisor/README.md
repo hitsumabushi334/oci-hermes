@@ -27,12 +27,31 @@ On `gateway:startup`, the hook:
 3. Rejects links, devices, FIFOs, absolute paths, and traversal members before extraction.
 4. Extracts atomically into `$HERMES_CURSOR_PROXY_CACHE/<digest>` or
    `~/.cache/hermes-secretary/cursor-api-proxy/<digest>`.
-5. Starts `node package/dist/cli.js` with `shell=False` and waits for `/v1/models`.
-6. Terminates only the child process owned by this hook during shutdown or failed readiness.
+5. Reads `CURSOR_API_KEY_FILE`, strips the trailing newline, and sets child-only
+   `CURSOR_API_KEY` and `CURSOR_AUTH_TOKEN` from that secret.
+6. Starts `node package/dist/cli.js` with `shell=False` and waits for a strict
+   `/v1/models` health response.
+7. Terminates only the child process owned by this hook during shutdown or failed readiness.
+8. Writes Cursor provider availability to the state file API.
 
-A digest mismatch, unsafe archive, missing runtime dependency, or failed readiness check
-fails gateway startup. The hook never falls back to an unverified archive or an external
-proxy host.
+A digest mismatch, unsafe archive, missing runtime dependency, unreadable API key file,
+or failed readiness check marks Cursor aliases unavailable. The Gateway continues
+running; there is no implicit fallback to another provider.
+
+## Alias fail-closed
+
+Proxy失敗時の挙動:
+
+- Cursor Aliasは選択不能になる（`available=false` を state file へ書き込む）
+- Gatewayは継続する
+- 暗黙Fallbackは行わない
+- unavailable 状態を state file で明示する
+
+Provider availability state path resolution:
+
+1. `HERMES_CURSOR_PROVIDER_AVAILABILITY_FILE` when set
+2. otherwise `$HERMES_HOME/state/cursor-provider-availability.json`
+3. otherwise `~/.cache/hermes-secretary/cursor-provider-availability.json`
 
 ## Environment
 
@@ -40,12 +59,19 @@ Only the following source variables are forwarded to the child:
 
 - `CURSOR_API_KEY_FILE`: Cursor API key file consumed by the proxy.
 - `CURSOR_BRIDGE_PORT`: optional local port override; default `8765`.
+- `HERMES_CURSOR_MAX_TURN_SECONDS` / `CURSOR_BRIDGE_TIMEOUT_MS`: paired via
+  `cursor/timeout_contract.py` (`bridge_ms = turn_seconds * 1000`, max 900000). When
+  `CURSOR_BRIDGE_TIMEOUT_MS` is omitted, the supervisor derives `turn_seconds * 1000`
+  and injects it into the child. A bridge timeout shorter than the adapter turn window
+  is rejected at startup.
 - `CURSOR_BRIDGE_VERBOSE`: optional diagnostic logging flag.
 - `HOME`, `PATH`, and the explicitly documented bridge variables.
 
 The hook forces loopback binding, Ask mode, chat-only workspace mode, no force mode,
 no MCP approval, no content logging, and `telemetry-only` sanitization. The Hermes
 adapter credential (`HERMES_CURSOR_ADAPTER_KEY`) is never forwarded to the proxy.
+Child startup reads `CURSOR_API_KEY_FILE` and injects `CURSOR_API_KEY` and
+`CURSOR_AUTH_TOKEN`; the adapter key is never passed through.
 
 The Cursor provider plugin and Adapter remain separate installables. Install
 `cursor/provider-plugin/cursor/` under `$HERMES_HOME/plugins/model-providers/cursor/`

@@ -33,8 +33,8 @@ def test_cursor_proxy_launch_modes_are_exclusive() -> None:
     proxy = (SYSTEMD / "cursor-api-proxy.service").read_text(encoding="utf-8")
     runbook = (ROOT / "deployment" / "runbook.md").read_text(encoding="utf-8")
 
-    assert "Requires=cursor-api-proxy.service" not in adapter
-    assert "After=network.target cursor-api-proxy.service" not in adapter
+    assert "\nRequires=cursor-api-proxy.service" not in adapter
+    assert "\nAfter=network.target cursor-api-proxy.service" not in adapter
     assert "alternate-only" in proxy
     assert "cursor-proxy-supervisor" in proxy
     assert "ExecStart=/usr/bin/python3 /opt/hermes-secretary/scripts/hermes_cursor_adapter.py" in adapter
@@ -68,3 +68,18 @@ def test_x86_acceptance_gate_is_explicit() -> None:
     assert "20通常会話＋20 Tool往復" in runbook
     assert "Peak RSS 850MiB未満" in runbook
     assert "OOM/Service restart 0" in runbook
+
+
+def test_alias_fail_closed_documented_in_runbook_and_units() -> None:
+    """Break caught: operators add Requires=cursor-api-proxy and block Gateway on proxy loss."""
+    gateway = (SYSTEMD / "hermes-gateway.service").read_text(encoding="utf-8")
+    adapter = (SYSTEMD / "hermes-cursor-adapter.service").read_text(encoding="utf-8")
+    runbook = (ROOT / "deployment" / "runbook.md").read_text(encoding="utf-8")
+
+    assert "\nRequires=cursor-api-proxy.service" not in gateway
+    assert "\nRequires=cursor-api-proxy.service" not in adapter
+    assert "Alias fail-closed" in runbook
+    assert "fail-closed" in runbook.lower()
+    assert "暗黙Provider切替なし" in runbook or "implicit fallback" in runbook.lower()
+    assert "Alias fail-closed" in gateway or "fail-closed" in gateway.lower()
+    assert "alternate-only" in adapter or "alternate-only" in (SYSTEMD / "cursor-api-proxy.service").read_text(encoding="utf-8")

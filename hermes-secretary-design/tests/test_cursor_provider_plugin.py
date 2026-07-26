@@ -142,3 +142,29 @@ def test_plugin_readme_documents_install_path_and_required_env_vars() -> None:
     assert "cursor-auto@1" in readme
     assert "cursor-confidential@1" in readme
     assert "cursor-auto" not in readme.replace("cursor-auto@1", "")
+
+
+def test_plugin_import_documents_hermes_providers_stub_in_ci(monkeypatch) -> None:
+    """Hermes 0.19 providers module is unavailable in CI; tests use a minimal registry stub."""
+    module, registry = _load_plugin_module(monkeypatch)
+    assert module is not None
+    assert "cursor" in registry
+    assert "providers" in sys.modules
+
+
+def test_profile_default_aux_model_is_certified_policy_alias(monkeypatch) -> None:
+    profile, _ = _cursor_profile(monkeypatch)
+    assert profile.default_aux_model in CERTIFIED_POLICY_ALIASES
+
+
+def test_profile_fallback_models_are_certified_policy_aliases(monkeypatch) -> None:
+    profile, _ = _cursor_profile(monkeypatch)
+    assert profile.fallback_models == CERTIFIED_POLICY_ALIASES
+
+
+def test_get_provider_profile_resolves_cursor_aliases(monkeypatch) -> None:
+    _, registry = _load_plugin_module(monkeypatch)
+    from providers import get_provider_profile
+
+    assert get_provider_profile("cursor-proxy").name == "cursor"
+    assert get_provider_profile("cursor-adapter").name == "cursor"

@@ -141,3 +141,78 @@ A1でCursor CLIが非対応の場合、`VM.Standard.E2.1.Micro`を同一VCNのPr
 | Cursor Adapter不調 | Cursor Aliasだけ停止。暗黙Provider切替なし |
 | Discussion MoA不調 | MoA未使用と明示し、Discussion単一Model経路を継続 |
 | Gateway停止 | 全Discord Profile停止として通知し、Supervisor Restart |
+
+## Alias fail-closed
+
+Cursor Provider / Alias availability is **not** coupled to `Requires=cursor-api-proxy.service` on
+`hermes-gateway` or `hermes-cursor-adapter`. When proxy bootstrap or adapter health fails:
+
+- `cursor-proxy-supervisor` writes `available=false` to the provider availability state file.
+- Gateway keeps running; only Cursor aliases/routes are disabled.
+- No implicit fallback to another provider or raw Cursor model ID.
+- Recovery requires fixing proxy/adapter health, then re-running bootstrap/canary.
+
+State path resolution: `HERMES_CURSOR_PROVIDER_AVAILABILITY_FILE` →
+`$HERMES_HOME/state/cursor-provider-availability.json` →
+`~/.cache/hermes-secretary/cursor-provider-availability.json`.
+
+## Timeout canon
+
+| Surface | Variable | Canon |
+|---|---|---|
+| Adapter upstream HTTP | `HERMES_CURSOR_MAX_TURN_SECONDS` | default `900`; invalid values fail startup |
+| Proxy bridge | `CURSOR_BRIDGE_TIMEOUT_MS` | default `900000`; max `900000`; positive integer only |
+| systemd stop | `TimeoutStopSec` | Gateway `60s`, proxy `30s` |
+
+Adapter timeouts surface as `504 UPSTREAM_TIMEOUT`. Proxy bridge timeouts must not silently clamp.
+
+## Auth environment
+
+| Credential | Variable | Consumer |
+|---|---|---|
+| Adapter Bearer | `HERMES_CURSOR_ADAPTER_KEY_FILE` (preferred) or `HERMES_CURSOR_ADAPTER_KEY` | Hermes provider plugin → Adapter |
+| Cursor API key | `CURSOR_API_KEY_FILE` | Proxy hook / `cursor-api-proxy.service` only |
+
+`HERMES_CURSOR_ADAPTER_KEY` is **never** forwarded to the proxy child. `CURSOR_API_KEY` /
+`CURSOR_AUTH_TOKEN` are injected only inside the proxy process from `CURSOR_API_KEY_FILE`.
+
+## Health strictness
+
+- Adapter `/health` and `/v1/health` return HTTP 200 always, but `status=ok` only when upstream
+  `GET /v1/models` returns a **non-empty** `data` list.
+- Empty catalog, transport errors, or proxy auth failures mark `upstream=unavailable` or
+  `upstream=unauthorized` while keeping the adapter process alive.
+- `GET /v1/models` on the adapter requires Adapter Bearer auth and returns `502` when upstream
+  catalog is empty/unavailable.
+
+## Streaming modes
+
+| Request | Adapter behavior |
+|---|---|
+| `stream=true`, no tools | Pass-through SSE from proxy; no `Content-Length`; flush per chunk; abort upstream on client disconnect |
+| `stream=true`, with tools | Adapter-generated SSE chunks after full upstream completion (tool envelope parsing) |
+| `stream=false` | JSON `chat.completion` with `Content-Length` |
+
+Tool-less streaming must deliver the first SSE chunk before the upstream body completes.
+
+## Cursor canary
+
+Run after install, config apply, or proxy/adapter incidents:
+
+```bash
+uv sync --group dev
+uv run python scripts/cursor_canary.py \
+  --adapter-base-url http://127.0.0.1:8764/v1 \
+  --proxy-base-url http://127.0.0.1:8765/v1
+```
+
+Dry/local fake mode is the default when URLs are omitted (CI/dev). Set `REAL_CURSOR=1` to add
+20× chat + 20× tool soak steps against a live Cursor account.
+
+Canary logs only: `request_id`, `model_alias`, `status`, `duration_ms`, `response_bytes`,
+`estimated_usage`, `error_code`. It never logs bodies or secrets.
+
+Steps: proxy models → adapter models → sync completion → tool-less SSE → tool round-trip →
+Japanese body → brand byte-preserving string
+`Claude Code、Anthropic、anthropic.com、claude.aiについて比較する。`
+
