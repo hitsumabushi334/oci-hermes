@@ -37,3 +37,17 @@ def test_cursor_protocol_and_install_bundle_are_checked_in() -> None:
         "667111575ebba136dadfd6989379e7f67e0d40d9"
         in notice.read_text(encoding="utf-8")
     )
+
+
+def test_cursor_direct_runtime_never_executes_model_requested_tools() -> None:
+    """Break caught: the bridge imports a filesystem or subprocess executor."""
+    source_directory = RUNTIME / "src"
+    tool_bridge = source_directory / "tool-bridge.mjs"
+    assert tool_bridge.is_file()
+
+    for source in source_directory.glob("*.mjs"):
+        text = source.read_text(encoding="utf-8")
+        assert "node:child_process" not in text, source
+        if source.name != "auth.mjs":
+            assert 'from "node:fs' not in text, source
+            assert "from 'node:fs" not in text, source

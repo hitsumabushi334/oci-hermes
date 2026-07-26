@@ -8,6 +8,11 @@ export {
   PendingRunLedger,
 } from "./pending-ledger.mjs";
 export {
+  buildMcpToolDefinitions,
+  encodeHermesResult,
+  mapExecToHermesTool,
+} from "./tool-bridge.mjs";
+export {
   generateCursorAuthParams,
   isTokenExpiringSoon,
   loadCredential,
