@@ -65,6 +65,32 @@ test("loads an opaque Cursor API key as a refresh bootstrap without mutating it"
   assert.equal(await readFile(apiKeyFile, "utf8"), "opaque-api-key\n");
 });
 
+test("reuses the opaque Cursor API key for every access token exchange", async () => {
+  const directory = await fixtureDirectory();
+  const apiKeyFile = join(directory, "cursor-api-key");
+  await writeFile(apiKeyFile, "opaque-api-key\n", "utf8");
+  const authorizations = [];
+  let exchange = 0;
+  const fetchImpl = async (_url, options) => {
+    authorizations.push(options.headers.authorization);
+    exchange += 1;
+    return Response.json({
+      accessToken: `short-lived-access-${exchange}`,
+      refreshToken: `rotated-refresh-${exchange}`,
+    });
+  };
+
+  let credential = await loadCredential({ apiKeyFile });
+  credential = await refreshCursorCredential(credential, fetchImpl);
+  credential = await refreshCursorCredential(credential, fetchImpl);
+
+  assert.deepEqual(authorizations, [
+    "Bearer opaque-api-key",
+    "Bearer opaque-api-key",
+  ]);
+  assert.equal(credential.access, "short-lived-access-2");
+  assert.equal(await readFile(apiKeyFile, "utf8"), "opaque-api-key\n");
+});
 
 test("detects a JWT inside and outside the refresh threshold", () => {
   const payload = Buffer.from(JSON.stringify({ exp: 1_700_000_600 }))

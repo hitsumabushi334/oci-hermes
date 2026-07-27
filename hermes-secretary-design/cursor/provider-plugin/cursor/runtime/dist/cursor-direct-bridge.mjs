@@ -4718,7 +4718,11 @@ async function persistCredential(path, credential) {
   await persistSecret(path, body);
 }
 async function refreshCursorCredential(credential, fetchImpl = fetch, nowMs = Date.now()) {
-  if (typeof credential.refresh !== "string" || !credential.refresh) {
+  const exchangeToken = credential.apiKeyFile ? await readRequiredSecret(
+    credential.apiKeyFile,
+    "CURSOR_API_KEY_FILE_INVALID"
+  ) : credential.refresh;
+  if (typeof exchangeToken !== "string" || !exchangeToken) {
     throw new CursorCredentialError("CURSOR_REFRESH_TOKEN_REQUIRED");
   }
   let response;
@@ -4726,7 +4730,7 @@ async function refreshCursorCredential(credential, fetchImpl = fetch, nowMs = Da
     response = await fetchImpl(CURSOR_REFRESH_URL, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${credential.refresh}`,
+        authorization: `Bearer ${exchangeToken}`,
         "content-type": "application/json"
       },
       body: "{}"
