@@ -12,6 +12,7 @@ import yaml
 @dataclass(frozen=True, slots=True)
 class RuntimeSettings:
     discord_guild_id: str
+    general_channel_id: str
     calendar_channel_id: str
     api_key: str = ""
     model: str = ""
@@ -22,6 +23,7 @@ class RuntimeSettings:
     def from_environment(cls) -> RuntimeSettings:
         return cls(
             discord_guild_id=os.environ["DISCORD_GUILD_ID"],
+            general_channel_id=os.environ["DISCORD_GENERAL_CHANNEL_ID"],
             calendar_channel_id=os.environ["DISCORD_CALENDAR_CHANNEL_ID"],
             api_key=os.getenv("HERMES_API_KEY", ""),
             model=os.getenv("HERMES_MODEL", ""),
@@ -49,16 +51,32 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
             "multiplex_profiles": True,
             "profile_routes": [
                 {
+                    "name": "general-channel",
+                    "platform": "discord",
+                    "guild_id": settings.discord_guild_id,
+                    "chat_id": settings.general_channel_id,
+                    "profile": "general",
+                    "enabled": True,
+                },
+                {
                     "name": "calendar-channel",
                     "platform": "discord",
                     "guild_id": settings.discord_guild_id,
                     "chat_id": settings.calendar_channel_id,
                     "profile": "calendar",
                     "enabled": True,
-                }
+                },
             ],
         },
         "profile_routes": [
+            {
+                "name": "general-channel",
+                "platform": "discord",
+                "guild_id": settings.discord_guild_id,
+                "chat_id": settings.general_channel_id,
+                "profile": "general",
+                "enabled": True,
+            },
             {
                 "name": "calendar-channel",
                 "platform": "discord",
@@ -66,11 +84,14 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
                 "chat_id": settings.calendar_channel_id,
                 "profile": "calendar",
                 "enabled": True,
-            }
+            },
         ],
         "discord": {
             "require_mention": True,
-            "allowed_channels": settings.calendar_channel_id,
+            "allowed_channels": [
+                settings.general_channel_id,
+                settings.calendar_channel_id,
+            ],
             "auto_thread": True,
             "history_backfill": True,
         },

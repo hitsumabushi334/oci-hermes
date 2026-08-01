@@ -2,8 +2,12 @@
 
 ## Status
 
-Proposed. The directory layout and the core retention rule were approved during
-design discussion; implementation has not started.
+Implemented in-repo (local verification only). The five Calendar-agent tools,
+Google and fake provider adapters, SQLite shared-reference repository,
+event-end-plus-two-local-calendar-days retention job, and Hermes plugin bridge
+(`plugins/secretary_calendar/`) live under `tools/Calendar-agent/` and are
+covered by local unit tests. OCI deployment wiring and end-to-end operation on
+real A1 hardware remain separate follow-ups and are not production-verified.
 
 ## Goal
 

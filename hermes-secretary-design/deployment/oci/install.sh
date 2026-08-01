@@ -57,21 +57,69 @@ for plugin_name in secretary_time secretary_calendar secretary_invoke; do
   cp -a "${DESIGN_ROOT}/plugins/${plugin_name}" "${HERMES_HOME}/plugins/"
 done
 
-# Keep the two runtime profiles intentionally small. Existing operator files
-# are preserved; the templates are only installed when a profile is absent.
+# Install profile assets from design profiles when absent. Existing operator
+# files are never overwritten. OCI-only templates under SCRIPT_DIR/profiles are
+# used only when the matching design profile file is missing.
+install_profile_assets() {
+  local profile_name="$1"
+  local profile_dir="${HERMES_HOME}/profiles/${profile_name}"
+  local design_profile_dir="${DESIGN_ROOT}/profiles/${profile_name}"
+  local oci_profile_dir="${SCRIPT_DIR}/profiles/${profile_name}"
+
+  install -d -o hermes -g hermes -m 0750 "${profile_dir}"
+
+  local design_system_prompt="${design_profile_dir}/system-prompt.md"
+  local oci_system_prompt="${oci_profile_dir}/system-prompt.md"
+  local design_soul="${design_profile_dir}/SOUL.md"
+  local oci_soul="${oci_profile_dir}/SOUL.md"
+
+  if [[ ! -f "${profile_dir}/system-prompt.md" ]]; then
+    if [[ -f "${design_system_prompt}" ]]; then
+      install -o hermes -g hermes -m 0640 \
+        "${design_system_prompt}" \
+        "${profile_dir}/system-prompt.md"
+    elif [[ -f "${oci_system_prompt}" ]]; then
+      install -o hermes -g hermes -m 0640 \
+        "${oci_system_prompt}" \
+        "${profile_dir}/system-prompt.md"
+    fi
+  fi
+
+  if [[ ! -f "${profile_dir}/SOUL.md" ]]; then
+    local soul_source=""
+    local system_prompt_source=""
+    if [[ -f "${design_soul}" ]]; then
+      soul_source="${design_soul}"
+    elif [[ -f "${oci_soul}" ]]; then
+      soul_source="${oci_soul}"
+    fi
+    if [[ -f "${design_system_prompt}" ]]; then
+      system_prompt_source="${design_system_prompt}"
+    elif [[ -f "${oci_system_prompt}" ]]; then
+      system_prompt_source="${oci_system_prompt}"
+    fi
+
+    if [[ -n "${soul_source}" ]]; then
+      if [[ -n "${system_prompt_source}" ]]; then
+        {
+          cat "${soul_source}"
+          printf '\n'
+          cat "${system_prompt_source}"
+        } > "${profile_dir}/SOUL.md"
+        chown hermes:hermes "${profile_dir}/SOUL.md"
+        chmod 0640 "${profile_dir}/SOUL.md"
+      else
+        install -o hermes -g hermes -m 0640 \
+          "${soul_source}" \
+          "${profile_dir}/SOUL.md"
+      fi
+    fi
+  fi
+}
+
 for profile_name in general calendar; do
-  install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/${profile_name}"
+  install_profile_assets "${profile_name}"
 done
-if [[ ! -f "${HERMES_HOME}/profiles/general/SOUL.md" ]]; then
-  install -o hermes -g hermes -m 0640 \
-    "${SCRIPT_DIR}/profiles/general/SOUL.md" \
-    "${HERMES_HOME}/profiles/general/SOUL.md"
-fi
-if [[ ! -f "${HERMES_HOME}/profiles/calendar/SOUL.md" ]]; then
-  install -o hermes -g hermes -m 0640 \
-    "${SCRIPT_DIR}/profiles/calendar/SOUL.md" \
-    "${HERMES_HOME}/profiles/calendar/SOUL.md"
-fi
 
 # The env file is shell-compatible and is only sourced in this process for
 # preflight/config generation; it is never copied into the repository or logs.
@@ -99,12 +147,21 @@ chmod 0600 "${ENV_FILE}"
 install -o root -g root -m 0644 \
   "${SCRIPT_DIR}/hermes-secretary-minimal.service" \
   /etc/systemd/system/hermes-secretary-minimal.service
+install -o root -g root -m 0644 \
+  "${SCRIPT_DIR}/hermes-secretary-calendar-retention.service" \
+  /etc/systemd/system/hermes-secretary-calendar-retention.service
+install -o root -g root -m 0644 \
+  "${SCRIPT_DIR}/hermes-secretary-calendar-retention.timer" \
+  /etc/systemd/system/hermes-secretary-calendar-retention.timer
 systemctl daemon-reload
 systemctl enable hermes-secretary-minimal.service
+systemctl enable hermes-secretary-calendar-retention.timer
 if [[ "${START_SERVICE:-1}" == "1" ]]; then
   systemctl restart hermes-secretary-minimal.service
+  systemctl start hermes-secretary-calendar-retention.timer
 fi
 
 echo "Installed Hermes Secretary minimal runtime."
 echo "Check: systemctl status hermes-secretary-minimal.service"
+echo "Retention timer: systemctl list-timers hermes-secretary-calendar-retention.timer"
 echo "Smoke: ${SCRIPT_DIR}/smoke-test.sh"

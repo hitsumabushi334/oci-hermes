@@ -168,7 +168,7 @@ class GoogleCalendarProvider:
                 from google.oauth2.service_account import Credentials
             except ImportError as exc:  # pragma: no cover - environment dependent
                 raise GoogleCalendarError(
-                    "google-auth is required for CALENDAR_PROVIDER=google"
+                    "google-auth[requests] (with requests) is required for CALENDAR_PROVIDER=google"
                 ) from exc
             credentials_info: dict[str, Any] | None = None
             if self._service_account_json:

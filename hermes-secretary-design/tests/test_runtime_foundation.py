@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 import json
 
 import pytest
@@ -71,6 +72,7 @@ def test_profile_invoker_rejects_unknown_or_unsafe_profile() -> None:
 def test_runtime_config_contains_only_minimal_profiles_and_routes() -> None:
     settings = RuntimeSettings(
         discord_guild_id="guild-1",
+        general_channel_id="general-1",
         calendar_channel_id="calendar-1",
         api_key="api-key",
         model="gpt-4o-mini",
@@ -85,7 +87,14 @@ def test_runtime_config_contains_only_minimal_profiles_and_routes() -> None:
         "secretary_calendar",
         "secretary_invoke",
     ]
-    assert gateway["profile_routes"][0]["profile"] == "calendar"
+    profile_routes = gateway["profile_routes"]
+    assert len(profile_routes) == 2
+    assert {route["name"]: route["profile"] for route in profile_routes} == {
+        "general-channel": "general",
+        "calendar-channel": "calendar",
+    }
+    assert gateway["gateway"]["profile_routes"] == profile_routes
+    assert set(gateway["discord"]["allowed_channels"]) == {"general-1", "calendar-1"}
     assert set(profiles) == {"general", "calendar"}
     assert "secretary_calendar" in profiles["calendar"]["toolsets"]
     assert "secretary_calendar" not in profiles["general"]["toolsets"]
@@ -98,6 +107,7 @@ def test_preflight_rejects_placeholders_and_missing_calendar_credentials() -> No
             {
                 "DISCORD_BOT_TOKEN": "",
                 "DISCORD_GUILD_ID": "<guild>",
+                "DISCORD_GENERAL_CHANNEL_ID": "<general>",
                 "DISCORD_CALENDAR_CHANNEL_ID": "<channel>",
                 "HERMES_API_KEY": "",
                 "HERMES_MODEL": "gpt-4o-mini",
@@ -112,6 +122,7 @@ def test_preflight_accepts_service_account_deployment_environment() -> None:
         {
             "DISCORD_BOT_TOKEN": "discord-token",
             "DISCORD_GUILD_ID": "guild-1",
+            "DISCORD_GENERAL_CHANNEL_ID": "general-1",
             "DISCORD_CALENDAR_CHANNEL_ID": "calendar-1",
             "HERMES_API_KEY": "hermes-key",
             "HERMES_MODEL": "gpt-4o-mini",
@@ -121,3 +132,56 @@ def test_preflight_accepts_service_account_deployment_environment() -> None:
     )
 
     assert result["calendar_credentials"] == "inline_json"
+
+
+def _block_authorized_session_import(
+    name: str,
+    globals: dict | None = None,
+    locals: dict | None = None,
+    fromlist: tuple[str, ...] = (),
+    level: int = 0,
+) -> object:
+    if name == "google.auth.transport.requests" or "AuthorizedSession" in fromlist:
+        raise ImportError("No module named 'google.auth.transport.requests'")
+    return builtins.__import__(name, globals, locals, fromlist, level)
+
+
+def _base_preflight_env() -> dict[str, str]:
+    return {
+        "DISCORD_BOT_TOKEN": "discord-token",
+        "DISCORD_GUILD_ID": "guild-1",
+        "DISCORD_GENERAL_CHANNEL_ID": "general-1",
+        "DISCORD_CALENDAR_CHANNEL_ID": "calendar-1",
+        "HERMES_API_KEY": "hermes-key",
+        "HERMES_MODEL": "gpt-4o-mini",
+        "GOOGLE_CALENDAR_ID": "primary",
+    }
+
+
+def test_preflight_fake_provider_skips_authorized_session_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(builtins, "__import__", _block_authorized_session_import)
+
+    result = validate_environment(
+        {
+            **_base_preflight_env(),
+            "CALENDAR_PROVIDER": "fake",
+        }
+    )
+
+    assert result["calendar_credentials"] == "fake"
+
+
+def test_preflight_google_provider_requires_authorized_session_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(builtins, "__import__", _block_authorized_session_import)
+
+    with pytest.raises(PreflightError, match="google-auth\\[requests\\]"):
+        validate_environment(
+            {
+                **_base_preflight_env(),
+                "GOOGLE_SERVICE_ACCOUNT_JSON": "{\"type\":\"service_account\"}",
+            }
+        )

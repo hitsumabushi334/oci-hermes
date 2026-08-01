@@ -23,6 +23,19 @@ export HERMES_HOME
 export PYTHONPATH="${PREFIX}/runtime:${PREFIX}/lib${PYTHONPATH:+:${PYTHONPATH}}"
 
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
+
+calendar_provider="${CALENDAR_PROVIDER:-google}"
+if [[ "${calendar_provider}" == "google" ]]; then
+  "${PYTHON_BIN}" -c "from google.auth.transport.requests import AuthorizedSession"
+fi
+
+for profile_name in general calendar; do
+  if [[ ! -f "${HERMES_HOME}/profiles/${profile_name}/system-prompt.md" ]]; then
+    echo "missing ${HERMES_HOME}/profiles/${profile_name}/system-prompt.md" >&2
+    exit 1
+  fi
+done
+
 "${HERMES_BIN}" plugins list
 "${HERMES_BIN}" tools list | grep -E 'secretary_(calendar|invoke|time)'
 

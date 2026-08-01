@@ -37,6 +37,7 @@ def validate_environment(
     for name in (
         "DISCORD_BOT_TOKEN",
         "DISCORD_GUILD_ID",
+        "DISCORD_GENERAL_CHANNEL_ID",
         "DISCORD_CALENDAR_CHANNEL_ID",
         "HERMES_MODEL",
         "GOOGLE_CALENDAR_ID",
@@ -72,6 +73,15 @@ def validate_environment(
         raise PreflightError(
             "one of GOOGLE_SERVICE_ACCOUNT_JSON or GOOGLE_SERVICE_ACCOUNT_FILE is required"
         )
+
+    if provider_name == "google":
+        try:
+            from google.auth.transport.requests import AuthorizedSession  # noqa: F401
+        except ImportError as exc:
+            raise PreflightError(
+                "google-auth[requests] is required for CALENDAR_PROVIDER=google; "
+                "install google-auth[requests] or ensure runtime requirements are installed"
+            ) from exc
 
     return {
         "calendar_credentials": credential_source,
