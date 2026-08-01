@@ -44,6 +44,10 @@ class CalendarToolset:
                 calendar_id=str(arguments["calendar_id"])
                 if arguments.get("calendar_id") is not None
                 else None,
+                page_size=int(arguments.get("page_size", 50)),
+                page_token=str(arguments["page_token"])
+                if arguments.get("page_token") is not None
+                else None,
             )
         elif name == "calendar_get_event":
             result = self.service.get_event(

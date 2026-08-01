@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+"""Expose the repository's existing CalendarToolset to Hermes.
+
+This plugin deliberately contains no calendar business logic. It injects a
+stable owner namespace and delegates every operation to CalendarToolset, which
+in turn coordinates CalendarService, the provider, and SQLite references.
+"""
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from tools.registry import tool_error, tool_result
+
+_COMMON_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+}
+
+
+SCHEMAS: dict[str, dict[str, Any]] = {
+    "calendar_list_events": {
+        **_COMMON_SCHEMA,
+        "description": "List bounded calendar candidates. Resolve ambiguous targets before mutation.",
+        "properties": {
+            "query": {"type": ["string", "null"]},
+            "calendar_id": {"type": ["string", "null"]},
+            "page_size": {"type": "integer", "minimum": 1, "maximum": 100},
+            "page_token": {"type": ["string", "null"]},
+        },
+    },
+    "calendar_get_event": {
+        **_COMMON_SCHEMA,
+        "description": "Get one latest calendar event by reference or external id.",
+        "oneOf": [{"required": ["reference_id"]}, {"required": ["external_event_id"]}],
+        "properties": {
+            "reference_id": {"type": ["string", "null"]},
+            "external_event_id": {"type": ["string", "null"]},
+        },
+    },
+    "calendar_create_event": {
+        **_COMMON_SCHEMA,
+        "description": "Create a calendar event and its searchable reference at the service boundary.",
+        "required": ["calendar_id", "summary", "start_at", "end_at", "timezone"],
+        "properties": {
+            "source_profile_id": {"const": "calendar"},
+            "calendar_id": {"type": "string", "minLength": 1},
+            "summary": {"type": "string", "minLength": 1},
+            "start_at": {"type": "string", "format": "date-time"},
+            "end_at": {"type": "string", "format": "date-time"},
+            "timezone": {"type": "string", "minLength": 1},
+            "recurring_parent_id": {"type": ["string", "null"]},
+            "has_future_occurrences": {"type": "boolean"},
+            "is_all_day": {"type": "boolean"},
+            "operation_id": {"type": ["string", "null"]},
+        },
+    },
+    "calendar_update_event": {
+        **_COMMON_SCHEMA,
+        "description": "Refresh the latest event and update it with its searchable reference.",
+        "required": ["reference_id", "patch"],
+        "properties": {
+            "reference_id": {"type": "string", "minLength": 1},
+            "patch": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "summary": {"type": ["string", "null"]},
+                    "start_at": {"type": ["string", "null"], "format": "date-time"},
+                    "end_at": {"type": ["string", "null"], "format": "date-time"},
+                    "timezone": {"type": ["string", "null"]},
+                    "is_all_day": {"type": ["boolean", "null"]},
+                },
+            },
+            "operation_id": {"type": ["string", "null"]},
+        },
+    },
+    "calendar_delete_event": {
+        **_COMMON_SCHEMA,
+        "description": "Delete the latest event and remove its searchable reference.",
+        "required": ["reference_id"],
+        "properties": {
+            "reference_id": {"type": "string", "minLength": 1},
+            "operation_id": {"type": ["string", "null"]},
+        },
+    },
+}
+
+
+def _owner_id(kwargs: dict[str, Any]) -> str:
+    configured = os.getenv("CALENDAR_OWNER_ID")
+    if configured and configured.strip():
+        return configured.strip()
+    session_id = kwargs.get("session_id")
+    if isinstance(session_id, str) and session_id.strip():
+        return f"hermes-session:{session_id.strip()}"
+    guild_id = os.getenv("DISCORD_GUILD_ID", "default")
+    return f"discord-guild:{guild_id}"
+
+
+@lru_cache(maxsize=1)
+def _toolset():
+    try:
+        from calendar_adapter.fake import FakeCalendarProvider
+        from calendar_adapter.google import GoogleCalendarProvider
+        from calendar_tool.service import CalendarService
+        from calendar_tool.toolset import CalendarToolset
+        from shared_reference.repository import ReferenceRepository
+    except ImportError as exc:  # pragma: no cover - deployment wiring failure
+        raise RuntimeError("Calendar-agent packages are not on PYTHONPATH") from exc
+
+    provider_name = os.getenv("CALENDAR_PROVIDER", "google").strip().lower()
+    if provider_name == "fake":
+        provider = FakeCalendarProvider()
+    elif provider_name == "google":
+        provider = GoogleCalendarProvider()
+    else:
+        raise RuntimeError("CALENDAR_PROVIDER must be google or fake")
+
+    database = os.getenv("CALENDAR_REFERENCE_DB")
+    if not database:
+        hermes_home = Path(os.getenv("HERMES_HOME", "/opt/hermes"))
+        database = str(hermes_home / "data" / "calendar-references.db")
+    database_path = Path(database)
+    if database != ":memory:":
+        database_path.parent.mkdir(parents=True, exist_ok=True)
+    return CalendarToolset(
+        CalendarService(
+            provider=provider,
+            references=ReferenceRepository(database),
+        )
+    )
+
+
+def _handle(name: str, args: dict[str, Any], **kwargs: Any) -> str:
+    try:
+        arguments = dict(args or {})
+        arguments.pop("owner_user_id", None)
+        arguments["owner_user_id"] = _owner_id(kwargs)
+        return tool_result(_toolset().invoke(name, arguments))
+    except (ValueError, TypeError) as exc:
+        return tool_error(str(exc))
+    except Exception as exc:  # noqa: BLE001 - plugin boundary
+        return tool_error(f"calendar tool failed: {type(exc).__name__}")
+
+
+def register(ctx) -> None:
+    for name, schema in SCHEMAS.items():
+        ctx.register_tool(
+            name=name,
+            toolset="secretary_calendar",
+            schema=schema,
+            handler=lambda args, _name=name, **kwargs: _handle(_name, args, **kwargs),
+            emoji="📅",
+        )
+

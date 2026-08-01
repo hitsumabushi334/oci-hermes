@@ -1,16 +1,16 @@
 # Graph Report - oci-hermes  (2026-08-01)
 
 ## Corpus Check
-- 100 files · ~65,338 words
+- 125 files · ~71,490 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 2252 nodes · 2668 edges · 207 communities (194 shown, 13 thin omitted)
-- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 36 edges (avg confidence: 0.88)
+- 2530 nodes · 3153 edges · 224 communities (209 shown, 15 thin omitted)
+- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 62 edges (avg confidence: 0.72)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `29a17507`
+- Built from commit: `2a84a399`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -18,7 +18,7 @@
 - Security Controls
 - Security Controls Cluster 1
 - Schema Contracts
-- Profile Policies
+- properties
 - Validation Tests
 - Profile Policies Cluster 5
 - models.schema.json
@@ -31,7 +31,7 @@
 - Validation Tests Cluster 13
 - Cursor Provider Plugin
 - Cursor Runtime Cluster 15
-- Profile Policies Cluster 16
+- required
 - Hermes Secretary Design Requirements Index
 - API Contracts Cluster 18
 - Validation Tests Cluster 19
@@ -43,7 +43,7 @@
 - Schema Contracts Cluster 25
 - API Contracts Cluster 26
 - Profile Policies Cluster 27
-- Profile Policies Cluster 28
+- enum
 - Schema Contracts Cluster 29
 - required
 - Cursor Runtime Cluster 31
@@ -153,7 +153,7 @@
 - Profile Policies Cluster 135
 - Schema Contracts Cluster 136
 - Profile Policies Cluster 137
-- Schema Contracts Cluster 138
+- mailDetail
 - Validation Tests Cluster 139
 - Validation Tests Cluster 140
 - Validation Tests Cluster 141
@@ -200,35 +200,57 @@
 - Implementation Details Cluster 185
 - Implementation Details Cluster 186
 - Architecture Docs
-- enum
+- ExternalCalendarEvent
 - max_reference_models
+- calendar_update_event.json
+- ReferenceRepository
+- properties
+- calendar_list_events.json
+- CalendarService
+- calendar_delete_event.json
+- calendar_get_event.json
+- _datetime
+- required
+- Global Constraints
+- actor
+- calendar_create_event.json
+- test_calendar_domain.py
+- Calendar Agent tools
+- jobs/__init__.py
+- jobs/README.md
 
 ## God Nodes (most connected - your core abstractions)
-1. `enum` - 23 edges
-2. `required` - 19 edges
-3. `Hermes Secretary Design Requirements Index` - 18 edges
-4. `CursorRunSession` - 16 edges
-5. `PendingRunLedger` - 15 edges
-6. `required` - 14 edges
-7. `Hermes Secretary Common Policy Overlay` - 14 edges
-8. `OpenAIStreamWriter` - 13 edges
-9. `CursorBridgeServer` - 13 edges
-10. `validate_package()` - 13 edges
+1. `ReferenceRepository` - 32 edges
+2. `CalendarService` - 27 edges
+3. `_datetime()` - 26 edges
+4. `enum` - 23 edges
+5. `ExternalCalendarEvent` - 21 edges
+6. `EventDraft` - 19 edges
+7. `EventReference` - 19 edges
+8. `required` - 19 edges
+9. `Hermes Secretary Design Requirements Index` - 18 edges
+10. `FakeCalendarProvider` - 17 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `required` --extends--> `source_profile_id`  [EXTRACTED]
+  hermes-secretary-design/schemas/shared-reference.schema.json → tools/Calendar-agent/schemas/calendar_create_event.json
+- `type` --extends--> `boolean`  [EXTRACTED]
+  hermes-secretary-design/schemas/audit-event.schema.json → tools/Calendar-agent/schemas/calendar_update_event.json
+- `required` --extends--> `calendar_id`  [EXTRACTED]
+  hermes-secretary-design/schemas/shared-reference.schema.json → tools/Calendar-agent/schemas/calendar_create_event.json
+- `required` --extends--> `timezone`  [EXTRACTED]
+  hermes-secretary-design/schemas/shared-reference.schema.json → tools/Calendar-agent/schemas/calendar_create_event.json
 - `Independent Agent Router` --semantically_similar_to--> `Hermes Multiplex Gateway`  [INFERRED] [semantically similar]
   hermes-secretary-design/要件定義書/hermes_secretary_requirements_v2_1.md → hermes-secretary-design/architecture/architecture.md
-- `Trusted Routing Metadata` --semantically_similar_to--> `invoke_profile Plugin`  [INFERRED] [semantically similar]
-  hermes-secretary-design/要件定義書/hermes_secretary_requirements_v2_1.md → hermes-secretary-design/architecture/architecture.md
-- `Custom SSE proxy/store` --semantically_similar_to--> `Shared API Listener`  [INFERRED] [semantically similar]
-  hermes-secretary-design/要件定義書/hermes_secretary_requirements_v2_1.md → hermes-secretary-design/architecture/architecture.md
-- `Per-profile fixed API port` --semantically_similar_to--> `Shared API Listener`  [INFERRED] [semantically similar]
-  hermes-secretary-design/要件定義書/hermes_secretary_requirements_v2_1.md → hermes-secretary-design/architecture/architecture.md
-- `Custom MoA fan-out/aggregator` --semantically_similar_to--> `Hermes standard MoA`  [INFERRED] [semantically similar]
-  hermes-secretary-design/要件定義書/hermes_secretary_requirements_v2_1.md → hermes-secretary-design/要件定義書/hermes_secretary_requirements_v2_3.md
 
 ## Import Cycles
-- None detected.
+- 2-file cycle: `tools/Calendar-agent/calendar_tool/models.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/models.py`
+- 2-file cycle: `tools/Calendar-agent/calendar_tool/service.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/service.py`
+- 3-file cycle: `tools/Calendar-agent/calendar_tool/service.py -> tools/Calendar-agent/shared_reference/repository.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/service.py`
+- 3-file cycle: `tools/Calendar-agent/calendar_tool/models.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/service.py -> tools/Calendar-agent/calendar_tool/models.py`
+- 3-file cycle: `tools/Calendar-agent/calendar_tool/service.py -> tools/Calendar-agent/shared_reference/models.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/service.py`
+- 4-file cycle: `tools/Calendar-agent/calendar_tool/service.py -> tools/Calendar-agent/shared_reference/repository.py -> tools/Calendar-agent/shared_reference/models.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/service.py`
+- 4-file cycle: `tools/Calendar-agent/calendar_adapter/protocol.py -> tools/Calendar-agent/calendar_tool/models.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/service.py -> tools/Calendar-agent/calendar_adapter/protocol.py`
 
 ## Hyperedges (group relationships)
 - **Single gateway profile runtime flow** — hermes_secretary_design_architecture_architecture_hermes_multiplex_gateway, hermes_secretary_design_architecture_architecture_profile_scoped_agent, hermes_secretary_design_architecture_architecture_invoke_profile, hermes_secretary_design_architecture_architecture_shared_reference_service, hermes_secretary_design_architecture_architecture_cursor_provider_plugin, hermes_secretary_design_architecture_architecture_profile_manager_control_plane [EXTRACTED 1.00]
@@ -238,7 +260,7 @@
 - **Discussion Evidence Pipeline** — hermes_secretary_design_profiles_discussion_system_prompt_discussion_contract, hermes_secretary_design_profiles_researcher_system_prompt_researcher_contract, hermes_secretary_design_profiles_analysis_system_prompt_analysis_contract, hermes_secretary_design_profiles_librarian_system_prompt_librarian_contract, hermes_secretary_design_profiles_discussion_moa_system_prompt_discussion_moa_contract [EXTRACTED 1.00]
 - **Briefing Collection and Delivery Pipeline** — hermes_secretary_design_profiles_briefing_system_prompt_briefing_contract, hermes_secretary_design_profiles_briefing_system_prompt_cron_job, hermes_secretary_design_profiles_briefing_system_prompt_shared_reference, hermes_secretary_design_profiles_briefing_system_prompt_delivery_relay [EXTRACTED 1.00]
 
-## Communities (207 total, 13 thin omitted)
+## Communities (224 total, 15 thin omitted)
 
 ### Community 0 - "Security Controls"
 Cohesion: 0.00
@@ -252,9 +274,9 @@ Nodes (33): AgentRunRequestSchema, ClientHeartbeatSchema, ConversationActionSche
 Cohesion: 0.07
 Nodes (27): const, const, maximum, minimum, type, additionalProperties, properties, required (+19 more)
 
-### Community 3 - "Profile Policies"
-Cohesion: 0.08
-Nodes (25): type, scheduleDetail, format, type, type, event_id, calendar_id, end_at_snapshot (+17 more)
+### Community 3 - "properties"
+Cohesion: 0.13
+Nodes (15): type, format, type, type, calendar_id, end_at_snapshot, event_id, start_at_snapshot (+7 more)
 
 ### Community 4 - "Validation Tests"
 Cohesion: 0.14
@@ -304,9 +326,9 @@ Nodes (19): Hermes Secretary Design Api Cursor Direct Provider Openapi, ChatComp
 Cohesion: 0.18
 Nodes (17): ExecClientMessageSchema, McpToolDefinitionSchema, advertisedTools(), buildMcpToolDefinitions(), CursorToolBridgeError, decodeMcpValue(), descriptor(), encodeHermesResult() (+9 more)
 
-### Community 16 - "Profile Policies Cluster 16"
+### Community 16 - "required"
 Cohesion: 0.11
-Nodes (19): classification, state, required, created_at, display_label, external_resource_id, external_system, last_operation_at (+11 more)
+Nodes (18): classification, state, required, created_at, display_label, external_resource_id, external_system, last_operation_at (+10 more)
 
 ### Community 17 - "Hermes Secretary Design Requirements Index"
 Cohesion: 0.15
@@ -321,8 +343,8 @@ Cohesion: 0.16
 Nodes (9): GetUsableModelsRequestSchema, GetUsableModelsResponseSchema, buildCatalog(), CursorModelCatalog, CursorModelError, modelBindingSha256(), slugify(), waitFor() (+1 more)
 
 ### Community 20 - "type"
-Cohesion: 0.13
-Nodes (18): type, pattern, type, minimum, type, null, string, additionalProperties (+10 more)
+Cohesion: 0.14
+Nodes (17): type, pattern, type, minimum, type, null, string, additionalProperties (+9 more)
 
 ### Community 21 - "Schema Contracts Cluster 21"
 Cohesion: 0.11
@@ -352,9 +374,9 @@ Nodes (15): Hermes Secretary Design Api Control Plane Openapi, applyConfigPlan, 
 Cohesion: 0.13
 Nodes (15): $ref, $ref, $ref, $ref, const, properties, agreements, decisive_criteria (+7 more)
 
-### Community 28 - "Profile Policies Cluster 28"
-Cohesion: 0.13
-Nodes (15): additionalProperties, properties, required, type, minLength, type, id, type (+7 more)
+### Community 28 - "enum"
+Cohesion: 0.22
+Nodes (9): properties, minLength, type, id, type, enum, profile, system (+1 more)
 
 ### Community 29 - "Schema Contracts Cluster 29"
 Cohesion: 0.13
@@ -457,8 +479,8 @@ Cohesion: 0.23
 Nodes (12): type, type, null, string, decision_record_id, draft_id, source_thread_id, thread_id (+4 more)
 
 ### Community 55 - "enum"
-Cohesion: 0.29
-Nodes (7): ACTIVE, state, enum, DELETED, STALE, UNAVAILABLE, UNKNOWN
+Cohesion: 0.17
+Nodes (12): enum, ACTIVE, ARCHIVED, decision_state, state, enum, DECIDED, DELETED (+4 more)
 
 ### Community 56 - "Hermes Secretary Design Architecture Threat Model"
 Cohesion: 0.14
@@ -682,7 +704,7 @@ Nodes (6): Mail Agent, Recipient Safety, Draft and Send Workflow, Gmail Mail Ope
 
 ### Community 112 - "$defs"
 Cohesion: 0.29
-Nodes (7): additionalProperties, type, $defs, artifactDetail, mailDetail, additionalProperties, type
+Nodes (7): additionalProperties, type, $defs, artifactDetail, scheduleDetail, additionalProperties, type
 
 ### Community 113 - "Profile Policies Cluster 113"
 Cohesion: 0.33
@@ -780,9 +802,9 @@ Nodes (5): enum, CONFIDENTIAL, INTERNAL, PUBLIC, RESTRICTED
 Cohesion: 0.40
 Nodes (5): profileId, pattern, not, pattern, type
 
-### Community 138 - "Schema Contracts Cluster 138"
-Cohesion: 0.40
-Nodes (5): thread_id, required, draft_id, recipient_labels, subject_snapshot
+### Community 138 - "mailDetail"
+Cohesion: 0.25
+Nodes (8): mailDetail, thread_id, additionalProperties, required, type, draft_id, recipient_labels, subject_snapshot
 
 ### Community 139 - "Validation Tests Cluster 139"
 Cohesion: 0.40
@@ -928,33 +950,89 @@ Nodes (3): source_session_id, minLength, type
 Cohesion: 0.67
 Nodes (3): updated_at, format, type
 
-### Community 205 - "enum"
-Cohesion: 0.40
-Nodes (5): enum, ARCHIVED, decision_state, DECIDED, OPEN
+### Community 205 - "ExternalCalendarEvent"
+Cohesion: 0.14
+Nodes (14): Protocol, RuntimeError, FakeCalendarProvider, Deterministic provider used by contract tests and local development., Provider adapter boundary for calendar operations., CalendarProvider, ExternalCalendarEvent, ProviderOutcomeUnknown (+6 more)
 
 ### Community 206 - "max_reference_models"
 Cohesion: 0.50
 Nodes (4): maximum, minimum, type, max_reference_models
 
+### Community 207 - "calendar_update_event.json"
+Cohesion: 0.07
+Nodes (35): boolean, patch, additionalProperties, format, type, $id, type, null (+27 more)
+
+### Community 208 - "ReferenceRepository"
+Cohesion: 0.12
+Nodes (13): Row, Local searchable references owned by the Calendar Agent., EventReference, OperationRecord, Minimal local reference used to search and reconcile external events., ReferencePage, _require_aware(), _iso() (+5 more)
+
+### Community 209 - "properties"
+Cohesion: 0.06
+Nodes (31): minLength, type, format, type, default, type, default, type (+23 more)
+
+### Community 210 - "calendar_list_events.json"
+Cohesion: 0.09
+Nodes (24): additionalProperties, type, $id, null, owner_user_id, string, minLength, type (+16 more)
+
+### Community 211 - "CalendarService"
+Cohesion: 0.22
+Nodes (9): CalendarCandidate, Any, ToolResult, CalendarService, Composite Calendar tool service.      Each write owns both provider coordination, CalendarToolset, Stable agent-facing names over the composite CalendarService., test_list_reads_searchable_reference_and_runs_retention_cleanup() (+1 more)
+
+### Community 212 - "calendar_delete_event.json"
+Cohesion: 0.10
+Nodes (19): additionalProperties, $id, null, owner_user_id, reference_id, string, type, minLength (+11 more)
+
+### Community 213 - "calendar_get_event.json"
+Cohesion: 0.12
+Nodes (18): additionalProperties, type, $id, null, owner_user_id, string, oneOf, minLength (+10 more)
+
+### Community 214 - "_datetime"
+Cohesion: 0.21
+Nodes (14): _datetime(), calculate_purge_at(), purge_expired(), Return event-end plus two *local calendar days* in the event timezone., Remove expired searchable references while preserving recurring parents., main(), Path, Run one idempotent retention sweep for a Calendar Agent database. (+6 more)
+
+### Community 215 - "required"
+Cohesion: 0.17
+Nodes (13): event_id, required, calendar_id, end_at, end_at_snapshot, source_profile_id, start_at, start_at_snapshot (+5 more)
+
+### Community 216 - "Global Constraints"
+Cohesion: 0.22
+Nodes (8): Calendar Agent Tools and System Prompt Implementation Plan, Global Constraints, Plan self-review, Task 1: Add failing contracts for Calendar Prompt and Tool behavior, Task 2: Implement shared-reference persistence and retention, Task 3: Implement Calendar provider boundary and composite domain service, Task 4: Redesign Calendar System Prompt and behavior cases, Task 5: Add MCP-facing launcher, documentation, and repository validation
+
+### Community 217 - "actor"
+Cohesion: 0.33
+Nodes (6): additionalProperties, required, type, id, type, actor
+
+### Community 218 - "calendar_create_event.json"
+Cohesion: 0.33
+Nodes (5): additionalProperties, $id, $schema, title, type
+
+### Community 219 - "test_calendar_domain.py"
+Cohesion: 0.73
+Nodes (5): _load_domain_modules(), _service(), test_ambiguous_list_returns_candidates_without_mutation(), test_create_is_idempotent_and_commits_reference_once(), test_provider_uncertainty_is_not_reported_as_success()
+
+### Community 220 - "Calendar Agent tools"
+Cohesion: 0.40
+Nodes (4): Calendar Agent tools, Layout, Local verification, Operation semantics
+
 ## Knowledge Gaps
-- **1281 isolated node(s):** `Status`, `Goal`, `Scope and placement`, `Agent-facing operations`, `Mutation workflow` (+1276 more)
+- **1365 isolated node(s):** `Task 1: Add failing contracts for Calendar Prompt and Tool behavior`, `Task 2: Implement shared-reference persistence and retention`, `Task 3: Implement Calendar provider boundary and composite domain service`, `Task 4: Redesign Calendar System Prompt and behavior cases`, `Task 5: Add MCP-facing launcher, documentation, and repository validation` (+1360 more)
   These have ≤1 connection - possible missing edges or undocumented components.
-- **13 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **15 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `$defs` connect `Profile Policies Cluster 91` to `Profile Policies Cluster 121`, `Profile Policies Cluster 137`, `Schema Contracts Cluster 79`?**
-  _High betweenness centrality (0.005) - this node is a cross-community bridge._
-- **Why does `properties` connect `Profile Policies Cluster 92` to `Profile Policies Cluster 99`, `Profile Policies Cluster 121`, `API Contracts Cluster 90`, `Schema Contracts Cluster 59`?**
-  _High betweenness centrality (0.005) - this node is a cross-community bridge._
+- **Why does `CursorBridgeServer` connect `Cursor Runtime Cluster 24` to `Security Controls Cluster 1`?**
+  _High betweenness centrality (0.006) - this node is a cross-community bridge._
 - **Why does `OpenAIStreamWriter` connect `Cursor Runtime Cluster 32` to `Security Controls Cluster 1`?**
-  _High betweenness centrality (0.005) - this node is a cross-community bridge._
-- **What connects `Status`, `Goal`, `Scope and placement` to the rest of the system?**
-  _1281 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `Security Controls` be split into smaller, more focused modules?**
-  _Cohesion score 0.003898635477582846 - nodes in this community are weakly interconnected._
-- **Should `Security Controls Cluster 1` be split into smaller, more focused modules?**
-  _Cohesion score 0.10510510510510511 - nodes in this community are weakly interconnected._
-- **Should `Schema Contracts` be split into smaller, more focused modules?**
-  _Cohesion score 0.07407407407407407 - nodes in this community are weakly interconnected._
+  _High betweenness centrality (0.004) - this node is a cross-community bridge._
+- **Why does `properties` connect `properties` to `calendar_create_event.json`?**
+  _High betweenness centrality (0.004) - this node is a cross-community bridge._
+- **Are the 4 inferred relationships involving `ReferenceRepository` (e.g. with `CalendarService` and `EventReference`) actually correct?**
+  _`ReferenceRepository` has 4 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 9 inferred relationships involving `CalendarService` (e.g. with `CalendarProvider` and `ExternalCalendarEvent`) actually correct?**
+  _`CalendarService` has 9 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 4 inferred relationships involving `ExternalCalendarEvent` (e.g. with `FakeCalendarProvider` and `EventDraft`) actually correct?**
+  _`ExternalCalendarEvent` has 4 INFERRED edges - model-reasoned connections that need verification._
+- **What connects `Task 1: Add failing contracts for Calendar Prompt and Tool behavior`, `Task 2: Implement shared-reference persistence and retention`, `Task 3: Implement Calendar provider boundary and composite domain service` to the rest of the system?**
+  _1365 weakly-connected nodes found - possible documentation gaps or missing edges._

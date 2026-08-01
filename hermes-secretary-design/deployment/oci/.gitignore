@@ -1,0 +1,7 @@
+# Operator-only deployment material
+gateway.env
+*.tfvars
+!terraform/terraform.tfvars.example
+*.tfstate
+*.tfstate.*
+.terraform/

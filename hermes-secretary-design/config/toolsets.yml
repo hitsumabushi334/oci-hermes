@@ -11,6 +11,7 @@ toolset_catalog:
   secretary_invoke: {kind: hermes_plugin, plugin: invoke_profile}
   secretary_control_plane: {kind: hermes_plugin, plugin: profile_manager_tools}
   secretary_reference_read: {kind: custom_toolset, sidecar: shared-reference-service}
+  secretary_current_datetime: {kind: hermes_plugin, plugin: secretary_time, default_timezone: Asia/Tokyo}
   secretary_calendar: {kind: mcp, server: google-calendar-specialist}
   secretary_mail: {kind: mcp, server: gmail-specialist}
   secretary_research_browser: {kind: custom_toolset, sidecar: readonly-browser}
@@ -22,32 +23,32 @@ toolset_catalog:
 
 profile_toolsets:
   general:
-    allow: [clarify, memory, session_search, todo, secretary_invoke, secretary_control_plane, secretary_reference_read]
+    allow: [clarify, memory, session_search, todo, secretary_current_datetime, secretary_invoke, secretary_control_plane, secretary_reference_read]
     disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
     credential_scopes: [control-plane-client, shared-reference-read]
 
   calendar:
-    allow: [clarify, secretary_calendar]
+    allow: [clarify, secretary_current_datetime, secretary_calendar]
     disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
     credential_scopes: [google-calendar]
 
   mail:
-    allow: [clarify, secretary_mail]
+    allow: [clarify, secretary_current_datetime, secretary_mail]
     disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
     credential_scopes: [gmail]
 
   researcher:
-    allow: [web, secretary_research_browser, secretary_attachment_read]
+    allow: [secretary_current_datetime, web, secretary_research_browser, secretary_attachment_read]
     disabled_tools: [terminal, file, discord_admin, code_execution, moa]
     credential_scopes: []
 
   discussion:
-    allow: [clarify, secretary_invoke, secretary_reference_read]
+    allow: [clarify, secretary_current_datetime, secretary_invoke, secretary_reference_read]
     disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
     credential_scopes: [shared-reference-discussion]
 
   discussion_moa:
-    allow: [moa]
+    allow: [moa, secretary_current_datetime]
     disabled_tools: [clarify, memory, session_search, todo, terminal, file, browser, web, discord_admin, code_execution, secretary_invoke, secretary_control_plane, secretary_reference_read, secretary_calendar, secretary_mail, secretary_research_browser, secretary_attachment_read, secretary_artifact_workspace, secretary_librarian, secretary_delivery, secretary_ops]
     credential_scopes: [model-provider-only]
     plugins: []
@@ -55,21 +56,21 @@ profile_toolsets:
     skills: []
 
   analysis:
-    allow: [code_execution, secretary_artifact_workspace]
+    allow: [secretary_current_datetime, code_execution, secretary_artifact_workspace]
     disabled_tools: [terminal, browser, web, discord_admin, moa]
     credential_scopes: [artifact-store]
 
   librarian:
-    allow: [secretary_librarian, secretary_reference_read]
+    allow: [secretary_current_datetime, secretary_librarian, secretary_reference_read]
     disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
     credential_scopes: [obsidian-vault, git-remote, shared-reference-note]
 
   briefing:
-    allow: [secretary_invoke, secretary_reference_read, secretary_delivery]
+    allow: [secretary_current_datetime, secretary_invoke, secretary_reference_read, secretary_delivery]
     disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
     credential_scopes: [shared-reference-read, delivery-relay-client]
 
   ops:
-    allow: [secretary_ops]
+    allow: [secretary_current_datetime, secretary_ops]
     disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
     credential_scopes: [observability-read, supervisor-request]

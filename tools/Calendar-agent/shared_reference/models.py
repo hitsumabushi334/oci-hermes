@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TypeVar
+from typing import Generic, TypeVar
 
 
 def _require_aware(value: datetime, field_name: str) -> None:
@@ -46,7 +46,7 @@ T = TypeVar("T")
 
 
 @dataclass(frozen=True, slots=True)
-class ReferencePage[T]:
+class ReferencePage(Generic[T]):
     items: tuple[T, ...]
     next_page_token: str | None = None
 

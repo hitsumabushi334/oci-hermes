@@ -1,5 +1,12 @@
 # Hermes Secretary deployment runbook
 
+## Shared temporal plugin
+
+Every Profile must load the self-contained `secretary_time` plugin. Copy `plugins/secretary_time/` into `$HERMES_HOME/plugins/secretary_time/`, then enable it with `hermes plugins enable secretary_time`.
+
+The plugin registers `secretary_current_datetime`. Calls default to `Asia/Tokyo`; pass an explicit IANA timezone only when the user requests another timezone. Verify with `hermes tools` and a live tool call before enabling Discord traffic.
+
+
 ## Cursor Direct provider
 
 Install `cursor/provider-plugin/cursor/` under

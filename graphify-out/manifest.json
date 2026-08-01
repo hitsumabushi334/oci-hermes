@@ -120,9 +120,9 @@
     "semantic_hash": "eb11535679bd1bc57ad5d53eaa1d6bcd"
   },
   "hermes-secretary-design/pyproject.toml": {
-    "mtime": 1785024701.152116,
-    "ast_hash": "5f74a7176e3cb98d693fc38084fba819",
-    "semantic_hash": "5f74a7176e3cb98d693fc38084fba819"
+    "mtime": 1785542524.1013,
+    "ast_hash": "57585ebd8d0c5a8c093132e9e1f12a2a",
+    "semantic_hash": ""
   },
   "hermes-secretary-design/schemas/aggregated-discussion.schema.json": {
     "mtime": 1784965473.7061563,
@@ -445,13 +445,13 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/profiles/calendar/SOUL.md": {
-    "mtime": 1784964171.1663575,
-    "ast_hash": "7a11973e92e2c7ee44312135cb33d1d7",
+    "mtime": 1785542524.0881338,
+    "ast_hash": "db4bbf831695377734a643ae4e235156",
     "semantic_hash": ""
   },
   "hermes-secretary-design/profiles/calendar/system-prompt.md": {
-    "mtime": 1784964171.1673534,
-    "ast_hash": "efd5235990952c5b5e9a725d1b9047e8",
+    "mtime": 1785542524.0871377,
+    "ast_hash": "663d9c4cb50f32a1f46e21dbc29e93b7",
     "semantic_hash": ""
   },
   "hermes-secretary-design/profiles/common/ephemeral-contract.md": {
@@ -545,8 +545,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/testing/profile-behavior-cases.yml": {
-    "mtime": 1784966098.6226604,
-    "ast_hash": "f5fe7cc45e05094c86078f3576d1ef52",
+    "mtime": 1785542524.0982192,
+    "ast_hash": "f5837be60c4747362daf3b3aec428d4e",
     "semantic_hash": ""
   },
   "hermes-secretary-design/traceability.md": {
@@ -567,6 +567,131 @@
   "hermes-secretary-design/\u8981\u4ef6\u5b9a\u7fa9\u66f8/hermes_secretary_requirements_v2_3.md": {
     "mtime": 1784962138.1075566,
     "ast_hash": "537c2ee0bba32c962f92477918f75464",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/calendar_adapter/__init__.py": {
+    "mtime": 1785542189.0029392,
+    "ast_hash": "23b5c2a689c7add270dff31846175157",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/calendar_adapter/fake.py": {
+    "mtime": 1785543018.4092474,
+    "ast_hash": "035236dccce949c4589f74422a4ac85a",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/calendar_adapter/protocol.py": {
+    "mtime": 1785543010.4505434,
+    "ast_hash": "2832c756b1ca58d9729540ff6109ffb1",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/calendar_tool/__init__.py": {
+    "mtime": 1785542270.6298301,
+    "ast_hash": "138525df942b7d90431d7c8eee2488b1",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/calendar_tool/models.py": {
+    "mtime": 1785543018.4072416,
+    "ast_hash": "b9ad7ea6a560b33c0777daad2ffcf096",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/calendar_tool/service.py": {
+    "mtime": 1785543038.9446287,
+    "ast_hash": "237422dddaf4fa448e55ca7c56070a25",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/calendar_tool/toolset.py": {
+    "mtime": 1785543018.4072416,
+    "ast_hash": "9b54157fe025222d96fd4e6db149fa2b",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/jobs/__init__.py": {
+    "mtime": 1785542189.001428,
+    "ast_hash": "7a535f020412d3813d326c9a2a113321",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/jobs/retention.py": {
+    "mtime": 1785543038.9466314,
+    "ast_hash": "4c0b5fb8b030d1810548e0551f893952",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/jobs/retention_runner.py": {
+    "mtime": 1785543080.0368338,
+    "ast_hash": "79d2e7390cb0b555c1caf43957f937fb",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/schemas/calendar_create_event.json": {
+    "mtime": 1785542614.1670039,
+    "ast_hash": "f4db047b87994ff872b6db587a0caec5",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/schemas/calendar_delete_event.json": {
+    "mtime": 1785542614.1680036,
+    "ast_hash": "405370e061cc18948ee9559e0aba004e",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/schemas/calendar_get_event.json": {
+    "mtime": 1785542614.1659975,
+    "ast_hash": "00019b52102981ea076f92dedfd35159",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/schemas/calendar_list_events.json": {
+    "mtime": 1785542614.1659975,
+    "ast_hash": "2255657a358e1e403c537acf4189e299",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/schemas/calendar_update_event.json": {
+    "mtime": 1785542614.1680036,
+    "ast_hash": "0c532e3f3a34fff4c6b3766df70653cf",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/shared_reference/__init__.py": {
+    "mtime": 1785542188.9984221,
+    "ast_hash": "ff39dea750bfdabf234dd179c590851b",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/shared_reference/models.py": {
+    "mtime": 1785543025.6404076,
+    "ast_hash": "91d22294fd6b013039b1a4d265a2346f",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/shared_reference/repository.py": {
+    "mtime": 1785543018.4132469,
+    "ast_hash": "28143d6d36f011ebf1d5356bea2588e1",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/tests/test_calendar_domain.py": {
+    "mtime": 1785543025.6409397,
+    "ast_hash": "970aa5559942eb451777ab0219ff9cc4",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/tests/test_prompt_contract.py": {
+    "mtime": 1785543018.406572,
+    "ast_hash": "68310bf869098c8f17c7d9c6681074cb",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/tests/test_shared_reference.py": {
+    "mtime": 1785543018.4082482,
+    "ast_hash": "7795fd4b61ac80fc5b8b67eb579e7118",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/tests/test_toolset_surface.py": {
+    "mtime": 1785543018.4152477,
+    "ast_hash": "1cec2c26cee9fd322b25fd2b7baf6952",
+    "semantic_hash": ""
+  },
+  "hermes-secretary-design/docs/superpowers/plans/2026-08-01-calendar-agent-tools-plan.md": {
+    "mtime": 1785541631.247402,
+    "ast_hash": "320f860da2aa9c7e367841ea9a9439cb",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/README.md": {
+    "mtime": 1785542614.1695075,
+    "ast_hash": "38d628ea4de0a9598c882092c7b484e0",
+    "semantic_hash": ""
+  },
+  "tools/Calendar-agent/jobs/README.md": {
+    "mtime": 1785543069.448148,
+    "ast_hash": "3a53eb73ce103bed9e8a784dff4b1294",
     "semantic_hash": ""
   }
 }

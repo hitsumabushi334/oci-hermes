@@ -324,6 +324,12 @@ def validate_toolsets(
     for profile_id, policy in policies.items():
         allowed = set(policy.get("allow", []))
         disabled = set(policy.get("disabled_tools", []))
+        if "secretary_current_datetime" not in allowed:
+            add_error(
+                errors,
+                f"profile_toolsets.{profile_id}.allow",
+                "must include secretary_current_datetime",
+            )
         unknown = allowed - catalog
         if unknown:
             add_error(errors, f"profile_toolsets.{profile_id}.allow", f"unknown toolsets: {sorted(unknown)}")
@@ -332,8 +338,8 @@ def validate_toolsets(
             add_error(errors, f"profile_toolsets.{profile_id}", f"allowed tools are also disabled: {sorted(overlap)}")
 
     moa = policies.get("discussion_moa", {})
-    if moa.get("allow") != ["moa"]:
-        add_error(errors, "profile_toolsets.discussion_moa.allow", "must contain only moa")
+    if moa.get("allow") != ["moa", "secretary_current_datetime"]:
+        add_error(errors, "profile_toolsets.discussion_moa.allow", "must contain only moa and secretary_current_datetime")
     for field in ("plugins", "mcp_servers", "skills"):
         if moa.get(field) != []:
             add_error(errors, f"profile_toolsets.discussion_moa.{field}", "must be empty")

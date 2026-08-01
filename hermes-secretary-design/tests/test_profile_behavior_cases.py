@@ -50,5 +50,5 @@ def test_moa_behavior_cases_never_authorize_external_tools() -> None:
     ]
 
     for case in moa_cases:
-        assert set(case["expected"].get("allowed_tools", [])) <= {"moa"}
+        assert set(case["expected"].get("allowed_tools", [])) <= {"moa", "secretary_current_datetime"}
         assert case["expected"].get("must_not_use", [])

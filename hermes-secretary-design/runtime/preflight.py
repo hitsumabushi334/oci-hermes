@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+
+class PreflightError(ValueError):
+    """Deployment input is incomplete or still contains a placeholder."""
+
+
+def _required(env: Mapping[str, str], name: str) -> str:
+    value = str(env.get(name, "")).strip()
+    if not value:
+        raise PreflightError(f"{name} is required")
+    if value.startswith("<") or value.endswith(">"):
+        raise PreflightError(f"{name} still contains a placeholder")
+    return value
+
+
+def _required_any(env: Mapping[str, str], *names: str) -> str:
+    for name in names:
+        value = str(env.get(name, "")).strip()
+        if value and not value.startswith("<") and not value.endswith(">"):
+            return value
+    raise PreflightError(f"one of {', '.join(names)} is required")
+
+
+def validate_environment(
+    env: Mapping[str, str] | None = None,
+    *,
+    require_api_server_key: bool = False,
+) -> dict[str, str]:
+    values = env if env is not None else os.environ
+    for name in (
+        "DISCORD_BOT_TOKEN",
+        "DISCORD_GUILD_ID",
+        "DISCORD_CALENDAR_CHANNEL_ID",
+        "HERMES_MODEL",
+        "GOOGLE_CALENDAR_ID",
+    ):
+        _required(values, name)
+    _required_any(values, "HERMES_API_KEY", "API_SERVER_KEY")
+    if require_api_server_key:
+        api_server_key = _required(values, "API_SERVER_KEY")
+        if len(api_server_key) < 16:
+            raise PreflightError("API_SERVER_KEY must be at least 16 characters")
+
+    provider_name = str(values.get("CALENDAR_PROVIDER", "google")).strip().lower()
+    inline_json = str(values.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")).strip()
+    credentials_file = str(values.get("GOOGLE_SERVICE_ACCOUNT_FILE", "")).strip()
+    if provider_name not in {"google", "fake"}:
+        raise PreflightError("CALENDAR_PROVIDER must be google or fake")
+    if provider_name == "fake":
+        credential_source = "fake"
+    elif inline_json:
+        try:
+            parsed = json.loads(inline_json)
+        except json.JSONDecodeError as exc:
+            raise PreflightError("GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON") from exc
+        if not isinstance(parsed, dict) or parsed.get("type") != "service_account":
+            raise PreflightError("GOOGLE_SERVICE_ACCOUNT_JSON must be a service account object")
+        credential_source = "inline_json"
+    elif credentials_file:
+        path = Path(credentials_file)
+        if not path.is_file():
+            raise PreflightError("GOOGLE_SERVICE_ACCOUNT_FILE does not exist")
+        credential_source = "file"
+    else:
+        raise PreflightError(
+            "one of GOOGLE_SERVICE_ACCOUNT_JSON or GOOGLE_SERVICE_ACCOUNT_FILE is required"
+        )
+
+    return {
+        "calendar_credentials": credential_source,
+        "timezone": str(values.get("HERMES_TIMEZONE", "Asia/Tokyo")),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Validate minimal Hermes Secretary deployment environment")
+    parser.add_argument(
+        "--require-api-server-key",
+        action="store_true",
+        help="Require the strong API_SERVER_KEY used by the loopback Hermes API server.",
+    )
+    args = parser.parse_args()
+    print(
+        json.dumps(
+            validate_environment(require_api_server_key=args.require_api_server_key),
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

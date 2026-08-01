@@ -7,6 +7,7 @@ dependencies = [
     "basedpyright>=1.39.9",
     "jsonschema>=4.23.0",
     "ruff>=0.16.0",
+    "tzdata>=2024.1",
 ]
 
 [dependency-groups]

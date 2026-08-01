@@ -1,0 +1,7 @@
+name: secretary_time
+version: 1.0.0
+description: "Shared current date, time, timezone, and weekday tool for every Hermes Profile."
+author: Hermes Secretary
+kind: standalone
+provides_tools:
+  - secretary_current_datetime
