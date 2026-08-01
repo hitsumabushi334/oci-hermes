@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calendar_delete_event",
+  "title": "Delete a calendar event and its searchable reference",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["owner_user_id", "reference_id"],
+  "properties": {
+    "owner_user_id": {"type": "string", "minLength": 1},
+    "reference_id": {"type": "string", "minLength": 1},
+    "operation_id": {"type": ["string", "null"]}
+  }
+}

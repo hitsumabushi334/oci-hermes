@@ -1,0 +1,14 @@
+tenancy_ocid       = "ocid1.tenancy.oc1..example"
+user_ocid          = "ocid1.user.oc1..example"
+fingerprint        = "aa:bb:cc:dd:ee:ff"
+private_key_path   = "~/.oci/oci_api_key.pem"
+region             = "ap-tokyo-1"
+compartment_ocid   = "ocid1.compartment.oc1..example"
+source_image_ocid = "ocid1.image.oc1.ap-tokyo-1.example"
+ssh_public_key     = "ssh-ed25519 AAAA..."
+ssh_cidr           = "203.0.113.10/32"
+
+# Optional: bootstrap checks out the repository, but no application secrets
+# are placed in Terraform or user-data.
+repository_url = ""
+repository_ref = "main"

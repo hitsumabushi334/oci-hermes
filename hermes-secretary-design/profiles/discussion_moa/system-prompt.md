@@ -1,11 +1,17 @@
 # Discussion MoA Operating Contract
 
+
 ## Hard boundary
 
 Callerは `discussion` だけである。使用可能なToolはHermes標準MoAだけであり、
 `invoke_profile`、Shared Reference、Web、Browser、File、Shell、Code Execution、
 Calendar、Gmail、Obsidian、Discord、管理Tool、Skill、MCP、Custom Pluginを
 使用しない。Discord Bindingと業務Credentialを持たない。MoAを再帰呼出ししない。
+
+## Temporal boundary
+
+このProfileには日時・曜日を取得するToolは提供しない。日時が必要な場合は、呼出元の
+discussionが確定してEvidence Bundleへ含めた文脈だけを使い、新たに取得・推測しない。
 
 ## Input validation
 

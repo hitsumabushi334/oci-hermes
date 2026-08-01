@@ -25,6 +25,7 @@ EXPECTED_PROFILES = {
     "ops",
 }
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+TEMPORAL_TOOL = "secretary_current_datetime"
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 SKIP_PARSE_DIR_NAMES = frozenset({
     ".git",
@@ -93,6 +94,23 @@ def validate_profiles(
 ) -> set[str]:
     profiles = profiles_doc.get("profiles", {})
     profile_ids = set(profiles)
+    for profile_id, profile in profiles.items():
+        temporal_tools = profile.get("temporal_tools")
+        if not isinstance(temporal_tools, list) or any(
+            not isinstance(tool, str) for tool in temporal_tools
+        ):
+            add_error(
+                errors,
+                f"profiles.{profile_id}.temporal_tools",
+                "must be a list of tool names",
+            )
+        expected_temporal_tools = [] if profile_id == "discussion_moa" else [TEMPORAL_TOOL]
+        if temporal_tools != expected_temporal_tools:
+            add_error(
+                errors,
+                f"profiles.{profile_id}.temporal_tools",
+                f"must equal {expected_temporal_tools!r}",
+            )
     if profile_ids != EXPECTED_PROFILES:
         add_error(
             errors,
@@ -314,16 +332,40 @@ def validate_cursor_direct_package(root: Path, errors: list[str]) -> None:
 
 
 def validate_toolsets(
-    toolsets_doc: dict[str, Any], profile_ids: set[str], errors: list[str]
+    toolsets_doc: dict[str, Any],
+    profiles_doc: dict[str, Any],
+    profile_ids: set[str],
+    errors: list[str],
 ) -> None:
     catalog = set(toolsets_doc.get("toolset_catalog", {}))
     policies = toolsets_doc.get("profile_toolsets", {})
+    profiles = profiles_doc.get("profiles", {})
     if set(policies) != profile_ids:
         add_error(errors, "config/toolsets.yml.profile_toolsets", "must cover every profile")
 
     for profile_id, policy in policies.items():
         allowed = set(policy.get("allow", []))
         disabled = set(policy.get("disabled_tools", []))
+        profile_temporal_tools = profiles.get(profile_id, {}).get("temporal_tools", [])
+        requires_temporal_tool = profile_temporal_tools == [TEMPORAL_TOOL]
+        if requires_temporal_tool and TEMPORAL_TOOL not in allowed:
+            add_error(
+                errors,
+                f"profile_toolsets.{profile_id}.allow",
+                f"must include {TEMPORAL_TOOL}",
+            )
+        if not requires_temporal_tool and TEMPORAL_TOOL in allowed:
+            add_error(
+                errors,
+                f"profile_toolsets.{profile_id}.allow",
+                f"must not include {TEMPORAL_TOOL}",
+            )
+        if not requires_temporal_tool and TEMPORAL_TOOL not in disabled:
+            add_error(
+                errors,
+                f"profile_toolsets.{profile_id}.disabled_tools",
+                f"must disable {TEMPORAL_TOOL}",
+            )
         unknown = allowed - catalog
         if unknown:
             add_error(errors, f"profile_toolsets.{profile_id}.allow", f"unknown toolsets: {sorted(unknown)}")
@@ -334,12 +376,13 @@ def validate_toolsets(
     moa = policies.get("discussion_moa", {})
     if moa.get("allow") != ["moa"]:
         add_error(errors, "profile_toolsets.discussion_moa.allow", "must contain only moa")
+    if TEMPORAL_TOOL not in moa.get("disabled_tools", []):
+        add_error(errors, "profile_toolsets.discussion_moa.disabled_tools", f"must disable {TEMPORAL_TOOL}")
     for field in ("plugins", "mcp_servers", "skills"):
         if moa.get(field) != []:
             add_error(errors, f"profile_toolsets.discussion_moa.{field}", "must be empty")
     if moa.get("credential_scopes") != ["model-provider-only"]:
         add_error(errors, "profile_toolsets.discussion_moa.credential_scopes", "must be model-provider-only")
-
 
 def validate_openapi(root: Path, errors: list[str]) -> None:
     for path in sorted((root / "api").glob("*.yaml")):
@@ -397,7 +440,7 @@ def validate_package(root: Path) -> list[str]:
     validate_schemas(root, errors)
     profile_ids = validate_profiles(root, profiles_doc, errors)
     validate_models(models_doc, profile_ids, errors)
-    validate_toolsets(toolsets_doc, profile_ids, errors)
+    validate_toolsets(toolsets_doc, profiles_doc, profile_ids, errors)
     validate_openapi(root, errors)
     validate_cursor_direct_package(root, errors)
 

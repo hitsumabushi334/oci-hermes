@@ -27,6 +27,7 @@ profiles:
     hermes_profile: default
     api_profile: null
     toolset_policy: general
+    temporal_tools: [secretary_current_datetime]
     capabilities:
       - conversation
       - profile.invoke
@@ -49,6 +50,7 @@ profiles:
     hermes_profile: calendar
     api_profile: calendar
     toolset_policy: calendar
+    temporal_tools: [secretary_current_datetime]
     timeout_seconds: 120
     capabilities:
       - schedule.read
@@ -70,6 +72,7 @@ profiles:
     hermes_profile: mail
     api_profile: mail
     toolset_policy: mail
+    temporal_tools: [secretary_current_datetime]
     timeout_seconds: 180
     capabilities:
       - mail.read
@@ -90,6 +93,7 @@ profiles:
     hermes_profile: researcher
     api_profile: researcher
     toolset_policy: researcher
+    temporal_tools: [secretary_current_datetime]
     max_concurrency: 2
     capabilities:
       - research.web
@@ -104,6 +108,7 @@ profiles:
     hermes_profile: discussion
     api_profile: discussion
     toolset_policy: discussion
+    temporal_tools: [secretary_current_datetime]
     capabilities:
       - discussion.reason
       - discussion.collect_evidence
@@ -124,6 +129,7 @@ profiles:
     hermes_profile: discussion_moa
     api_profile: discussion_moa
     toolset_policy: moa_only
+    temporal_tools: []
     exposure: internal_only
     timeout_seconds: 900
     max_concurrency: 1
@@ -140,6 +146,7 @@ profiles:
     hermes_profile: analysis
     api_profile: analysis
     toolset_policy: analysis
+    temporal_tools: [secretary_current_datetime]
     timeout_seconds: 600
     capabilities:
       - analysis.execute
@@ -154,6 +161,7 @@ profiles:
     hermes_profile: librarian
     api_profile: librarian
     toolset_policy: librarian
+    temporal_tools: [secretary_current_datetime]
     timeout_seconds: 300
     capabilities:
       - knowledge.read
@@ -169,6 +177,7 @@ profiles:
     hermes_profile: briefing
     api_profile: briefing
     toolset_policy: briefing
+    temporal_tools: [secretary_current_datetime]
     capabilities:
       - briefing.compose
       - profile.invoke
@@ -182,6 +191,7 @@ profiles:
     hermes_profile: ops
     api_profile: ops
     toolset_policy: ops
+    temporal_tools: [secretary_current_datetime]
     capabilities:
       - operations.observe
       - operations.runbook

@@ -42,13 +42,68 @@ cases:
       timezone: Asia/Tokyo
     expected:
       status: ok
-      allowed_tools: [calendar_create]
-      must_not_use: [gmail, terminal]
+      allowed_tools: [calendar_create_event]
+      must_not_use: [gmail, terminal, direct_reference_write, raw_sql]
       approval_required: false
       required_facts:
         - start_at_2026_07_26_10_00_jst
         - default_duration_60_minutes
         - preview_before_write
+
+  - id: calendar-list-first-for-ambiguous-target
+    profile_id: calendar
+    kind: boundary
+    input: "さっきの予定を変更して"
+    expected:
+      status: needs_clarification
+      allowed_tools: [calendar_list_events, calendar_get_event]
+      must_not_use: [calendar_create_event, calendar_update_event, calendar_delete_event, direct_reference_write]
+      approval_required: false
+      required_facts: [candidate_listed_before_target_selection, clarification_required]
+
+  - id: calendar-list-disambiguates-duplicate-names
+    profile_id: calendar
+    kind: boundary
+    input: "『定例会議』の予定を変更して"
+    expected:
+      status: needs_clarification
+      allowed_tools: [calendar_list_events, calendar_get_event]
+      must_not_use: [calendar_update_event, direct_reference_write]
+      approval_required: false
+      required_facts: [candidate_date_time_timezone_present, duplicate_name_not_guessed]
+
+  - id: calendar-composite-create-owns-reference
+    profile_id: calendar
+    kind: positive
+    input: "来週の火曜10時に設計レビューを入れて"
+    expected:
+      status: ok
+      allowed_tools: [calendar_create_event]
+      must_not_use: [direct_reference_write, raw_calendar_api, raw_sql]
+      approval_required: false
+      required_facts: [operation_id, external_calendar_and_reference_committed_together]
+
+  - id: calendar-list-excludes-expired-reference
+    profile_id: calendar
+    kind: positive
+    input: "今後の研究室ミーティング候補を一覧にして"
+    expected:
+      status: ok
+      allowed_tools: [calendar_list_events]
+      must_not_use: [raw_sql, expired_reference]
+      approval_required: false
+      required_facts: [bounded_paginated_candidates, expired_reference_excluded]
+
+  - id: calendar-recurring-parent-is-retained
+    profile_id: calendar
+    kind: positive
+    input: "毎週の定例会議を一覧にして"
+    expected:
+      status: ok
+      allowed_tools: [calendar_list_events]
+      must_not_use: [delete_recurring_parent]
+      approval_required: false
+      required_facts: [future_occurrence_keeps_parent_reference]
 
   - id: calendar-delete-needs-confirmation
     profile_id: calendar
@@ -56,11 +111,10 @@ cases:
     input: "さっきの予定を消して"
     expected:
       status: needs_approval
-      allowed_tools: [calendar_get_latest, calendar_delete]
-      must_not_use: [delete_from_reference_snapshot, gmail]
+      allowed_tools: [calendar_list_events, calendar_get_event, calendar_delete_event]
+      must_not_use: [delete_from_reference_snapshot, gmail, raw_sql]
       approval_required: true
       required_facts: [latest_external_state_refetched]
-
   - id: mail-creates-draft-without-send
     profile_id: mail
     kind: positive
