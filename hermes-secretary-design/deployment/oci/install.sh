@@ -48,6 +48,7 @@ install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles"
 install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/plugins"
 install -d -o root -g root -m 0755 "${PREFIX}/runtime" "${PREFIX}/lib"
 install -d -o root -g root -m 0755 /etc/hermes-secretary
+install -d -o root -g hermes -m 0750 /etc/hermes-secrets
 
 cp -a "${DESIGN_ROOT}/runtime/." "${PREFIX}/runtime/"
 for package_name in calendar_adapter calendar_tool shared_reference jobs; do
@@ -56,6 +57,31 @@ done
 for plugin_name in secretary_time secretary_calendar secretary_invoke; do
   cp -a "${DESIGN_ROOT}/plugins/${plugin_name}" "${HERMES_HOME}/plugins/"
 done
+
+CURSOR_PLUGIN_SRC="${DESIGN_ROOT}/cursor/provider-plugin/cursor"
+if [[ ! -d "${CURSOR_PLUGIN_SRC}" ]]; then
+  echo "missing Cursor Direct plugin source: ${CURSOR_PLUGIN_SRC}" >&2
+  exit 1
+fi
+install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/plugins/model-providers"
+rm -rf "${HERMES_HOME}/plugins/model-providers/cursor"
+if command -v rsync >/dev/null 2>&1; then
+  mkdir -p "${HERMES_HOME}/plugins/model-providers/cursor"
+  rsync -a --delete \
+    --exclude node_modules --exclude __pycache__ --exclude .pytest_cache \
+    "${CURSOR_PLUGIN_SRC}/" "${HERMES_HOME}/plugins/model-providers/cursor/"
+else
+  cp -a "${CURSOR_PLUGIN_SRC}" "${HERMES_HOME}/plugins/model-providers/cursor"
+  rm -rf \
+    "${HERMES_HOME}/plugins/model-providers/cursor/runtime/node_modules" \
+    "${HERMES_HOME}/plugins/model-providers/cursor/__pycache__" \
+    "${HERMES_HOME}/plugins/model-providers/cursor/runtime/__pycache__"
+fi
+CURSOR_BRIDGE_MJS="${HERMES_HOME}/plugins/model-providers/cursor/runtime/dist/cursor-direct-bridge.mjs"
+if [[ ! -f "${CURSOR_BRIDGE_MJS}" ]]; then
+  echo "missing Cursor Direct bridge bundle: ${CURSOR_BRIDGE_MJS}" >&2
+  exit 1
+fi
 
 # Install profile assets from design profiles when absent. Existing operator
 # files are never overwritten. OCI-only templates under SCRIPT_DIR/profiles are
@@ -134,12 +160,79 @@ if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE
   chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"
   chmod 0640 "${GOOGLE_SERVICE_ACCOUNT_FILE}"
 fi
+for secret_var in \
+  HERMES_CURSOR_DIRECT_KEY_FILE \
+  CURSOR_API_KEY_FILE \
+  CURSOR_ACCESS_TOKEN_FILE \
+  CURSOR_REFRESH_TOKEN_FILE; do
+  secret_path="${!secret_var:-}"
+  if [[ -n "${secret_path}" && -f "${secret_path}" ]]; then
+    chown root:hermes "${secret_path}"
+    chmod 0640 "${secret_path}"
+  fi
+done
+CURSOR_NODE="${HERMES_CURSOR_DIRECT_NODE:-node}"
+if [[ "${CURSOR_NODE}" == */* ]]; then
+  if [[ ! -x "${CURSOR_NODE}" ]]; then
+    echo "HERMES_CURSOR_DIRECT_NODE is not executable: ${CURSOR_NODE}" >&2
+    exit 1
+  fi
+elif ! command -v "${CURSOR_NODE}" >/dev/null 2>&1; then
+  echo "node executable not found (HERMES_CURSOR_DIRECT_NODE=${CURSOR_NODE})" >&2
+  exit 1
+fi
 if [[ -f "${DESIGN_ROOT}/runtime/requirements.txt" ]]; then
   "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
     -r "${DESIGN_ROOT}/runtime/requirements.txt"
 fi
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
+verify_generated_model_providers() {
+  local env_provider="${HERMES_MODEL_PROVIDER:-}"
+  env_provider="${env_provider,,}"
+  local require_cursor=0
+  if [[ -z "${env_provider}" || "${env_provider}" == "cursor" ]]; then
+    require_cursor=1
+    env_provider="cursor"
+  fi
+
+  if ! "${PYTHON_BIN}" - "${HERMES_HOME}" "${env_provider}" "${require_cursor}" <<'PY'
+import sys
+import yaml
+from pathlib import Path
+
+hermes_home = Path(sys.argv[1])
+expected = sys.argv[2]
+require_cursor = sys.argv[3] == "1"
+
+paths = [
+    hermes_home / "config.yaml",
+    hermes_home / "profiles" / "general" / "config.yaml",
+    hermes_home / "profiles" / "calendar" / "config.yaml",
+]
+
+for path in paths:
+    if not path.is_file():
+        print(f"missing {path}", file=sys.stderr)
+        sys.exit(1)
+    with path.open() as fh:
+        data = yaml.safe_load(fh) or {}
+    model = data.get("model") or {}
+    provider = model.get("provider")
+    if not provider or not str(provider).strip():
+        print(f"{path}: model.provider is empty or missing", file=sys.stderr)
+        sys.exit(1)
+    actual = str(provider).strip().lower()
+    if require_cursor and actual != "cursor":
+        print(f"{path}: model.provider={actual!r} expected cursor", file=sys.stderr)
+        sys.exit(1)
+PY
+  then
+    echo "generated model.provider verification failed" >&2
+    exit 1
+  fi
+}
+verify_generated_model_providers
 
 chown -R hermes:hermes "${HERMES_HOME}"
 chmod 0600 "${ENV_FILE}"

@@ -2,15 +2,23 @@ from __future__ import annotations
 
 import builtins
 import json
+from pathlib import Path
 
 import pytest
+import yaml
+
 from runtime.config import (
     RuntimeSettings,
+    normalize_model_provider,
+    parse_custom_providers,
     render_gateway_config,
     render_profile_configs,
+    write_configs,
 )
 from runtime.preflight import PreflightError, validate_environment
 from runtime.router import ProfileInvoker, RouterError
+
+_ORIGINAL_IMPORT = builtins.__import__
 
 
 class FakeTransport:
@@ -101,7 +109,111 @@ def test_runtime_config_contains_only_minimal_profiles_and_routes() -> None:
     assert json.dumps(gateway, ensure_ascii=False).find("api-key") == -1
 
 
-def test_preflight_rejects_placeholders_and_missing_calendar_credentials() -> None:
+def test_render_gateway_config_includes_model_provider_and_custom_providers() -> None:
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+        model="gpt-4o-mini",
+        model_provider="custom",
+        openai_base_url="http://127.0.0.1:8000/v1",
+        custom_providers_json=(
+            '[{"name":"local","base_url":"http://127.0.0.1:9000/v1","key_env":"LOCAL_API_KEY"}]'
+        ),
+    )
+
+    gateway = render_gateway_config(settings)
+
+    assert gateway["model"]["provider"] == "custom"
+    assert gateway["custom_providers"] == [
+        {
+            "name": "local",
+            "base_url": "http://127.0.0.1:9000/v1",
+            "key_env": "LOCAL_API_KEY",
+            "api_mode": "chat_completions",
+        }
+    ]
+
+
+def test_write_configs_never_embeds_secrets(tmp_path: Path) -> None:
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+        api_key="super-secret-api-key",
+        model="gpt-4o-mini",
+        model_provider="openai-api",
+        openai_base_url="http://127.0.0.1:8000/v1",
+        custom_providers_json=(
+            '[{"name":"local","base_url":"http://127.0.0.1:9000/v1","key_env":"LOCAL_API_KEY"}]'
+        ),
+    )
+
+    write_configs(tmp_path, settings)
+
+    gateway_yaml = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    assert "super-secret-api-key" not in gateway_yaml
+    profile_parsed = yaml.safe_load(
+        (tmp_path / "profiles" / "calendar" / "config.yaml").read_text(encoding="utf-8")
+    )
+    assert profile_parsed["model"]["default"] == "gpt-4o-mini"
+    assert profile_parsed["model"]["provider"] == "openai-api"
+
+
+def test_parse_custom_providers_rejects_invalid_payload() -> None:
+    assert parse_custom_providers("") == []
+    with pytest.raises(ValueError, match="JSON array"):
+        parse_custom_providers('{"name":"local"}')
+    with pytest.raises(ValueError, match="name and base_url"):
+        parse_custom_providers('[{"name":"local"}]')
+
+
+def test_empty_model_provider_normalizes_to_cursor_in_rendered_configs() -> None:
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+        model="gpt-4o-mini",
+        model_provider="",
+    )
+
+    gateway = render_gateway_config(settings)
+    profiles = render_profile_configs(settings)
+
+    assert gateway["model"]["provider"] == "cursor"
+    assert profiles["general"]["model"]["provider"] == "cursor"
+    assert profiles["calendar"]["model"]["provider"] == "cursor"
+
+
+def test_write_configs_profile_configs_include_cursor_provider(tmp_path: Path) -> None:
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+        model="gpt-4o-mini",
+    )
+
+    write_configs(tmp_path, settings)
+
+    for profile_id in ("general", "calendar"):
+        parsed = yaml.safe_load(
+            (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
+        )
+        assert parsed["model"]["provider"] == "cursor"
+
+
+def test_normalize_model_provider_defaults_empty_to_cursor() -> None:
+    assert normalize_model_provider("") == "cursor"
+    assert normalize_model_provider("  ") == "cursor"
+    assert normalize_model_provider("OpenAI-API") == "openai-api"
+
+
+def test_preflight_rejects_placeholders_and_missing_calendar_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    cursor_env = _cursor_preflight_files(tmp_path)
     with pytest.raises(PreflightError, match="DISCORD_BOT_TOKEN"):
         validate_environment(
             {
@@ -113,25 +225,27 @@ def test_preflight_rejects_placeholders_and_missing_calendar_credentials() -> No
                 "HERMES_MODEL": "gpt-4o-mini",
                 "GOOGLE_CALENDAR_ID": "primary",
                 "GOOGLE_SERVICE_ACCOUNT_JSON": "",
+                **cursor_env,
             }
         )
 
 
-def test_preflight_accepts_service_account_deployment_environment() -> None:
+def test_preflight_accepts_service_account_deployment_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
     result = validate_environment(
         {
-            "DISCORD_BOT_TOKEN": "discord-token",
-            "DISCORD_GUILD_ID": "guild-1",
-            "DISCORD_GENERAL_CHANNEL_ID": "general-1",
-            "DISCORD_CALENDAR_CHANNEL_ID": "calendar-1",
-            "HERMES_API_KEY": "hermes-key",
-            "HERMES_MODEL": "gpt-4o-mini",
-            "GOOGLE_CALENDAR_ID": "primary",
+            **_base_preflight_env(tmp_path),
             "GOOGLE_SERVICE_ACCOUNT_JSON": "{\"type\":\"service_account\"}",
         }
     )
 
     assert result["calendar_credentials"] == "inline_json"
+    assert result["cursor_direct"] == "ready"
+    assert result["custom_providers_count"] == 0
+    assert result["model_provider"] == "cursor"
 
 
 def _block_authorized_session_import(
@@ -141,12 +255,25 @@ def _block_authorized_session_import(
     fromlist: tuple[str, ...] = (),
     level: int = 0,
 ) -> object:
-    if name == "google.auth.transport.requests" or "AuthorizedSession" in fromlist:
+    if name == "google.auth.transport.requests" or (
+        fromlist and "AuthorizedSession" in fromlist
+    ):
         raise ImportError("No module named 'google.auth.transport.requests'")
-    return builtins.__import__(name, globals, locals, fromlist, level)
+    return _ORIGINAL_IMPORT(name, globals, locals, fromlist, level)
 
 
-def _base_preflight_env() -> dict[str, str]:
+def _cursor_preflight_files(tmp_path: Path) -> dict[str, str]:
+    key_file = tmp_path / "cursor-direct.key"
+    key_file.write_text("bridge-key\n", encoding="utf-8")
+    api_key_file = tmp_path / "cursor-api.key"
+    api_key_file.write_text("cursor-api\n", encoding="utf-8")
+    return {
+        "HERMES_CURSOR_DIRECT_KEY_FILE": str(key_file),
+        "CURSOR_API_KEY_FILE": str(api_key_file),
+    }
+
+
+def _base_preflight_env(tmp_path: Path) -> dict[str, str]:
     return {
         "DISCORD_BOT_TOKEN": "discord-token",
         "DISCORD_GUILD_ID": "guild-1",
@@ -155,17 +282,20 @@ def _base_preflight_env() -> dict[str, str]:
         "HERMES_API_KEY": "hermes-key",
         "HERMES_MODEL": "gpt-4o-mini",
         "GOOGLE_CALENDAR_ID": "primary",
+        **_cursor_preflight_files(tmp_path),
     }
 
 
 def test_preflight_fake_provider_skips_authorized_session_import(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(builtins, "__import__", _block_authorized_session_import)
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
 
     result = validate_environment(
         {
-            **_base_preflight_env(),
+            **_base_preflight_env(tmp_path),
             "CALENDAR_PROVIDER": "fake",
         }
     )
@@ -174,14 +304,213 @@ def test_preflight_fake_provider_skips_authorized_session_import(
 
 
 def test_preflight_google_provider_requires_authorized_session_import(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(builtins, "__import__", _block_authorized_session_import)
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
 
     with pytest.raises(PreflightError, match="google-auth\\[requests\\]"):
         validate_environment(
             {
-                **_base_preflight_env(),
+                **_base_preflight_env(tmp_path),
                 "GOOGLE_SERVICE_ACCOUNT_JSON": "{\"type\":\"service_account\"}",
             }
         )
+
+
+def test_preflight_missing_cursor_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+
+    with pytest.raises(PreflightError, match="HERMES_CURSOR_DIRECT_KEY_FILE"):
+        validate_environment(
+            {
+                **_base_preflight_env(tmp_path),
+                "CALENDAR_PROVIDER": "fake",
+                "HERMES_CURSOR_DIRECT_KEY_FILE": str(tmp_path / "missing.key"),
+            }
+        )
+
+
+def test_preflight_openai_api_without_key_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+
+    with pytest.raises(PreflightError, match="OPENAI_API_KEY"):
+        validate_environment(
+            {
+                **_base_preflight_env(tmp_path),
+                "CALENDAR_PROVIDER": "fake",
+                "HERMES_MODEL_PROVIDER": "openai-api",
+            }
+        )
+
+
+def test_preflight_custom_provider_requires_base_url_or_custom_providers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+
+    with pytest.raises(PreflightError, match="OPENAI_BASE_URL or HERMES_CUSTOM_PROVIDERS_JSON"):
+        validate_environment(
+            {
+                **_base_preflight_env(tmp_path),
+                "CALENDAR_PROVIDER": "fake",
+                "HERMES_MODEL_PROVIDER": "custom",
+            }
+        )
+
+
+def test_preflight_custom_providers_require_key_env_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+
+    with pytest.raises(PreflightError, match="LOCAL_API_KEY"):
+        validate_environment(
+            {
+                **_base_preflight_env(tmp_path),
+                "CALENDAR_PROVIDER": "fake",
+                "HERMES_MODEL_PROVIDER": "custom",
+                "HERMES_CUSTOM_PROVIDERS_JSON": (
+                    '[{"name":"local","base_url":"http://127.0.0.1:9000/v1",'
+                    '"key_env":"LOCAL_API_KEY"}]'
+                ),
+            }
+        )
+
+    result = validate_environment(
+        {
+            **_base_preflight_env(tmp_path),
+            "CALENDAR_PROVIDER": "fake",
+            "HERMES_MODEL_PROVIDER": "custom",
+            "HERMES_CUSTOM_PROVIDERS_JSON": (
+                '[{"name":"local","base_url":"http://127.0.0.1:9000/v1",'
+                '"key_env":"LOCAL_API_KEY"}]'
+            ),
+            "LOCAL_API_KEY": "local-key",
+        }
+    )
+
+    assert result["custom_providers_count"] == 1
+
+
+def test_preflight_cursor_api_key_helper_still_works(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+
+    result = validate_environment(
+        {
+            **_base_preflight_env(tmp_path),
+            "CALENDAR_PROVIDER": "fake",
+        }
+    )
+
+    assert result["cursor_direct"] == "ready"
+
+
+def test_preflight_cursor_oauth_access_token_only_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    access_file = tmp_path / "cursor-access.token"
+    access_file.write_text("access-token\n", encoding="utf-8")
+    env = _base_preflight_env(tmp_path)
+    env.pop("CURSOR_API_KEY_FILE")
+    env["CURSOR_ACCESS_TOKEN_FILE"] = str(access_file)
+
+    result = validate_environment(
+        {
+            **env,
+            "CALENDAR_PROVIDER": "fake",
+        }
+    )
+
+    assert result["cursor_direct"] == "ready"
+
+
+def test_preflight_cursor_refresh_without_access_token_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    refresh_file = tmp_path / "cursor-refresh.token"
+    refresh_file.write_text("refresh-token\n", encoding="utf-8")
+
+    with pytest.raises(
+        PreflightError,
+        match="CURSOR_REFRESH_TOKEN_FILE requires CURSOR_ACCESS_TOKEN_FILE",
+    ):
+        validate_environment(
+            {
+                **_base_preflight_env(tmp_path),
+                "CALENDAR_PROVIDER": "fake",
+                "CURSOR_REFRESH_TOKEN_FILE": str(refresh_file),
+            }
+        )
+
+
+def test_preflight_cursor_both_credentials_conflict_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    access_file = tmp_path / "cursor-access.token"
+    access_file.write_text("access-token\n", encoding="utf-8")
+
+    with pytest.raises(
+        PreflightError,
+        match="CURSOR_API_KEY_FILE and CURSOR_ACCESS_TOKEN_FILE cannot both be set",
+    ):
+        validate_environment(
+            {
+                **_base_preflight_env(tmp_path),
+                "CALENDAR_PROVIDER": "fake",
+                "CURSOR_ACCESS_TOKEN_FILE": str(access_file),
+            }
+        )
+
+
+def test_preflight_cursor_neither_credential_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    env = _base_preflight_env(tmp_path)
+    env.pop("CURSOR_API_KEY_FILE")
+
+    with pytest.raises(
+        PreflightError,
+        match="one of CURSOR_API_KEY_FILE, CURSOR_ACCESS_TOKEN_FILE is required",
+    ):
+        validate_environment(
+            {
+                **env,
+                "CALENDAR_PROVIDER": "fake",
+            }
+        )
+
+
+def test_preflight_accepts_bare_hermes_cursor_direct_node_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda name: "/usr/bin/node" if name == "node" else None)
+    result = validate_environment(
+        {
+            **_base_preflight_env(tmp_path),
+            "CALENDAR_PROVIDER": "fake",
+            "HERMES_CURSOR_DIRECT_NODE": "node",
+        }
+    )
+    assert result["cursor_direct"] == "ready"

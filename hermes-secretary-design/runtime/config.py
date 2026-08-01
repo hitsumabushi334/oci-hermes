@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,11 @@ class RuntimeSettings:
     model: str = ""
     timezone: str = "Asia/Tokyo"
     gateway_base_url: str = "http://127.0.0.1:8642"
+    model_provider: str = "cursor"
+    openai_base_url: str = ""
+    custom_providers_json: str = ""
+    cursor_direct_host: str = "127.0.0.1"
+    cursor_direct_port: int = 8764
 
     @classmethod
     def from_environment(cls) -> RuntimeSettings:
@@ -29,13 +35,63 @@ class RuntimeSettings:
             model=os.getenv("HERMES_MODEL", ""),
             timezone=os.getenv("HERMES_TIMEZONE", "Asia/Tokyo"),
             gateway_base_url=os.getenv("HERMES_GATEWAY_BASE_URL", "http://127.0.0.1:8642"),
+            model_provider=normalize_model_provider(os.getenv("HERMES_MODEL_PROVIDER", "")),
+            openai_base_url=os.getenv("OPENAI_BASE_URL", ""),
+            custom_providers_json=os.getenv("HERMES_CUSTOM_PROVIDERS_JSON", ""),
+            cursor_direct_host=os.getenv("HERMES_CURSOR_DIRECT_HOST", "127.0.0.1"),
+            cursor_direct_port=int(os.getenv("HERMES_CURSOR_DIRECT_PORT", "8764")),
         )
+
+
+def normalize_model_provider(raw: str) -> str:
+    normalized = str(raw).strip().lower()
+    if not normalized:
+        return "cursor"
+    return normalized
+
+
+def _model_block(settings: RuntimeSettings) -> dict[str, Any]:
+    provider = normalize_model_provider(settings.model_provider)
+    model_config: dict[str, Any] = {
+        "default": settings.model,
+        "provider": provider,
+    }
+    if provider in {"openai-api", "custom"} and settings.openai_base_url:
+        model_config["base_url"] = settings.openai_base_url
+    return model_config
+
+
+def parse_custom_providers(raw: str) -> list[dict[str, Any]]:
+    if not str(raw).strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("HERMES_CUSTOM_PROVIDERS_JSON is not valid JSON") from exc
+    if not isinstance(parsed, list):
+        raise ValueError("HERMES_CUSTOM_PROVIDERS_JSON must be a JSON array")
+    providers: list[dict[str, Any]] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            raise ValueError("each custom provider must be an object")
+        name = str(item.get("name", "")).strip()
+        base_url = str(item.get("base_url", "")).strip()
+        if not name or not base_url:
+            raise ValueError("each custom provider requires name and base_url")
+        provider: dict[str, Any] = {"name": name, "base_url": base_url}
+        key_env = str(item.get("key_env", "")).strip()
+        if key_env:
+            provider["key_env"] = key_env
+        api_mode = str(item.get("api_mode", "chat_completions")).strip() or "chat_completions"
+        provider["api_mode"] = api_mode
+        providers.append(provider)
+    return providers
 
 
 def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     """Render non-secret Hermes settings for one default multiplex gateway."""
-    return {
-        "model": settings.model,
+    config: dict[str, Any] = {
+        "model": _model_block(settings),
         "toolsets": ["hermes-cli", "secretary_time", "secretary_invoke"],
         "plugins": {
             "enabled": ["secretary_time", "secretary_calendar", "secretary_invoke"],
@@ -109,6 +165,10 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         },
         "timezone": settings.timezone,
     }
+    custom_providers = parse_custom_providers(settings.custom_providers_json)
+    if custom_providers:
+        config["custom_providers"] = custom_providers
+    return config
 
 
 def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any]]:
@@ -121,14 +181,15 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
         "code_execution",
         "moa",
     ]
+    model_block = _model_block(settings)
     return {
         "general": {
-            "model": settings.model,
+            "model": model_block,
             "toolsets": ["hermes-cli", "secretary_time", "secretary_invoke"],
             "agent": {"disabled_toolsets": common_disabled + ["secretary_calendar"]},
         },
         "calendar": {
-            "model": settings.model,
+            "model": model_block,
             "toolsets": ["hermes-cli", "secretary_time", "secretary_calendar"],
             "agent": {"disabled_toolsets": common_disabled + ["secretary_invoke"]},
         },

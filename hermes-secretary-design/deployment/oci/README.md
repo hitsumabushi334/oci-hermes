@@ -1,8 +1,9 @@
 # OCI minimal deployment
 
 このディレクトリは、Hermes Gateway、Discord、Calendar Profile、共有日時ツール、
-最小 Profile Router だけを OCI Linux に載せるための実行資産です。Calendar の5操作は
-リポジトリの tools/Calendar-agent をそのまま使い、Hermes plugin は薄い境界として動きます。
+最小 Profile Router、**Cursor Direct model-provider** を OCI Linux に載せるための
+実行資産です。Calendar の5操作はリポジトリの tools/Calendar-agent をそのまま使い、
+Hermes plugin は薄い境界として動きます。
 
 ## 構成
 
@@ -11,6 +12,11 @@
   それぞれ general / calendar Profile へ接続します。
 * loopback の Hermes API server を 127.0.0.1:8642 で有効化します。
 * invoke_profile は HERMES_ALLOWED_TARGET_PROFILES にある Profile だけを呼び出します。
+* **Cursor Direct は必須**です。install.sh が design リポジトリの provider plugin を
+  `${HERMES_HOME}/plugins/model-providers/cursor/` に配置し、Node bridge
+  (`runtime/dist/cursor-direct-bridge.mjs`) を起動します。Cursor 用の別 systemd unit は
+  ありません。gateway と同じ `hermes-secretary-minimal.service` が plugin 経由で bridge を
+  管理します。
 * calendar plugin は CalendarToolset → CalendarService → GoogleCalendarProvider と
   SQLite ReferenceRepository を使います。初回 smoke では CALENDAR_PROVIDER=fake に切り替えられます。
 * `CALENDAR_PROVIDER=google` では Hermes venv に `google-auth[requests]` が入り、
@@ -23,14 +29,91 @@
 
 ## 前提
 
-1. OCI Ubuntu ARM64 インスタンス（A1 Flex 推奨）と固定 public IP。
+1. OCI Ubuntu ARM64 インスタンス（A1 Flex など）と固定 public IP。
 2. Hermes を /opt/hermes/venv に手動でインストール済みで、/opt/hermes/venv/bin/hermes が
-   実行可能であること（install.sh は Hermes 本体を入れません）。モデルの provider credential は
-   Hermes の通常設定で用意します。
-3. Discord Bot に対象 Guild の View Channel、Send Messages、Read Message History、
+   実行可能であること（install.sh は Hermes 本体を入れません）。
+3. **Node.js 20.11 以上**がインストール済みで、`HERMES_CURSOR_DIRECT_NODE`（未設定時は `node`）
+   が実行可能であること。install.sh と smoke-test.sh は Cursor Direct なしでは失敗します
+   （fail closed）。
+4. Discord Bot に対象 Guild の View Channel、Send Messages、Read Message History、
    Create Public Threads（auto_thread を使う場合）の権限。
-4. Google Calendar API を有効化し、サービスアカウントに対象 Calendar を共有。
+5. Google Calendar API を有効化し、サービスアカウントに対象 Calendar を共有。
    サービスアカウント JSON はリポジトリ外の root-only ファイルに置きます。
+
+## モデルとシークレット
+
+推論 provider は `HERMES_MODEL_PROVIDER` で切り替え可能です。未設定時は runtime が
+`cursor` に正規化し、gateway の `config.yaml` と各 Profile の
+`profiles/<name>/config.yaml` に **`model.provider` が必ず出力**されます。
+`openai-api` / `openai-codex` / `custom` など別 provider を使うときだけ
+`HERMES_MODEL_PROVIDER` を明示します（例: `openai-api`、`openai-codex`、`custom`）。
+
+**OCI minimal の install.sh / smoke-test.sh は、推論 provider に関係なく Cursor Direct
+runtime（plugin 配置・Node 20.11+・シークレットファイル・loopback `/health`）を常に要求します。**
+`HERMES_MODEL_PROVIDER=openai-api` などにしても、Cursor Direct の設定とシークレットは
+省略できません。
+
+### Cursor Direct（必須）
+
+gateway.env に Cursor Direct 用のファイルパスを設定します。値そのものではなく
+**パスのみ**を gateway.env に書き、実体は `/etc/hermes-secrets/` に置きます
+（install.sh が `0750 root:hermes` でディレクトリを用意し、既存ファイルは
+`root:hermes 0640` に揃えます）。
+
+| 変数 | 用途 |
+|---|---|
+| `HERMES_MODEL` | 使用するモデル alias（**必ず明示**）。例: `cursor-model-composer-2-5@1` |
+| `HERMES_MODEL_PROVIDER` | 既定 `cursor`。未設定時も runtime が `cursor` に正規化 |
+| `HERMES_CURSOR_DIRECT_KEY_FILE` | loopback bridge 用ローカル bearer key ファイル |
+| `CURSOR_API_KEY_FILE` | Cursor API key ファイル（OAuth 交換用）。**access token と排他** |
+| `CURSOR_ACCESS_TOKEN_FILE` | 代替: OAuth access token ファイル。**API key と排他** |
+| `CURSOR_REFRESH_TOKEN_FILE` | 任意: refresh token。**access token 認証時のみ**（API-key-only では不可） |
+| `HERMES_CURSOR_DIRECT_NODE` | 任意: Node 実行ファイル（既定 `node`） |
+| `HERMES_CURSOR_DIRECT_HOST` | 任意: loopback bind（既定 `127.0.0.1`） |
+| `HERMES_CURSOR_DIRECT_PORT` | 任意: loopback port（既定 `8764`） |
+
+Cursor 上流認証は **API key か access token のどちらか一方だけ**を設定します（XOR）。
+`CURSOR_REFRESH_TOKEN_FILE` は access token パスを選んだときだけ使えます。
+API key のみの構成で refresh を設定すると install / smoke / runtime は fail closed します。
+詳細は `hermes-secretary-design/cursor/cursor-direct.env.example` を参照してください。
+
+plugin の配置先:
+
+```text
+/var/lib/hermes/plugins/model-providers/cursor/
+├── plugin.yaml
+├── __init__.py
+└── runtime/dist/cursor-direct-bridge.mjs
+```
+
+### 任意の OpenAI / Codex / custom provider 登録枠
+
+**Cursor Direct 自体は必須**です（plugin・Node・secret・`/health` が無いと install/smoke が失敗します）。
+そのうえで、追加の推論先を gateway.env から登録できます。
+
+| 変数 | 用途 |
+|---|---|
+| `HERMES_MODEL_PROVIDER` | 非 Cursor 推論時のみ明示（`openai-api` / `openai-codex` / `custom` など） |
+| `OPENAI_API_KEY` | `HERMES_MODEL_PROVIDER=openai-api` のとき必須 |
+| `OPENAI_BASE_URL` | OpenAI 互換 endpoint（`openai-api` / `custom` で利用可） |
+| `HERMES_CUSTOM_PROVIDERS_JSON` | 名前付き OpenAI 互換 provider の JSON 配列（`name`/`base_url` 必須、`key_env`/`api_mode` 任意） |
+
+例:
+
+~~~bash
+# 既定モデルは明示したまま、OpenAI API も使えるようにする
+HERMES_MODEL=gpt-4.1
+HERMES_MODEL_PROVIDER=openai-api
+OPENAI_API_KEY=sk-...
+OPENAI_BASE_URL=https://api.openai.com/v1
+
+# または named custom proxy
+HERMES_MODEL_PROVIDER=custom
+HERMES_CUSTOM_PROVIDERS_JSON='[{"name":"my-proxy","base_url":"http://127.0.0.1:8080/v1","key_env":"MY_PROXY_KEY","api_mode":"chat_completions"}]'
+MY_PROXY_KEY=...
+~~~
+
+`openai-codex` は Hermes 側の OAuth/`auth.json` を使う想定で、OCI preflight は API key を強制しません。
 
 ## インストール
 
@@ -43,6 +126,15 @@ sudo cp hermes-secretary-design/deployment/oci/gateway.env.example \
   /etc/hermes-secretary/gateway.env
 sudo chmod 600 /etc/hermes-secretary/gateway.env
 sudoedit /etc/hermes-secretary/gateway.env
+
+# Cursor Direct（必須）— 値は /etc/hermes-secrets に置く
+sudo install -d -m 0750 -o root -g hermes /etc/hermes-secrets
+sudo install -o root -g hermes -m 0600 /dev/null /etc/hermes-secrets/cursor-direct.key
+sudo install -o root -g hermes -m 0600 /dev/null /etc/hermes-secrets/cursor-api.key
+# 例: openssl rand -hex 32 | sudo tee /etc/hermes-secrets/cursor-direct.key >/dev/null
+# gateway.env に HERMES_MODEL, HERMES_MODEL_PROVIDER=cursor,
+# HERMES_CURSOR_DIRECT_KEY_FILE=/etc/hermes-secrets/cursor-direct.key,
+# CURSOR_API_KEY_FILE=/etc/hermes-secrets/cursor-api.key を設定
 
 sudo install -o root -g root -m 0600 google-service-account.json \
   /etc/hermes-secretary/google-service-account.json
@@ -59,6 +151,10 @@ install.sh は general / calendar Profile について、既存の operator フ�
 `system-prompt.md` が無い場合は design 側の同名ファイルをコピーします。
 design ファイルが無いときだけ `deployment/oci/profiles/` の薄いテンプレートを fallback として使います。
 
+install.sh は secretary plugin の後に常に Cursor Direct plugin を
+`${HERMES_HOME}/plugins/model-providers/cursor/` へ配置し、bridge bundle の存在を検証します。
+Node が見つからない場合も preflight 前に失敗します。
+
 gateway.env の API_SERVER_KEY は最低16文字の強い値にし、HERMES_API_KEY も同じ値に
 すると外部 Profile Router と手動診断の両方で同じ loopback 認証を使えます。API server
 は loopback のみで待ち受けるため、OCI の security list で8642を外部公開しません。
@@ -66,7 +162,7 @@ gateway.env の API_SERVER_KEY は最低16文字の強い値にし、HERMES_API_
 初回の接続確認だけなら、Google 認証を用意する前に gateway.env の
 CALENDAR_PROVIDER=fake と CALENDAR_REFERENCE_DB=:memory: を設定できます。ただし fake
 provider はプロセス再起動でデータが消えるため、本番相当の確認は Google provider で
-行ってください。
+行ってください。Cursor Direct の設定とシークレットは fake calendar でも必須です。
 
 ## Discord からの確認
 
@@ -87,6 +183,13 @@ sudo journalctl -u hermes-secretary-minimal.service -f
 curl --fail http://127.0.0.1:8642/health
 ~~~
 
+smoke-test.sh は生成済み `config.yaml` と各 Profile の `model.provider` が
+`HERMES_MODEL_PROVIDER`（未設定時は `cursor`）と一致することを確認し、gateway `/health` の後、
+Cursor シークレットファイルの存在（`HERMES_CURSOR_DIRECT_KEY_FILE`、API key / access token の
+XOR、refresh は access token 必須）を検証してから、loopback key の Bearer で Cursor Direct
+`/health` を最大約30秒リトライします。install.sh も config 生成直後に同様の provider 検証を
+行います。シークレット値は出力しません。
+
 ## Calendar reference retention
 
 install.sh は次の systemd unit を配置し、timer を常に enable します。
@@ -106,7 +209,7 @@ sudo journalctl -u hermes-secretary-calendar-retention.service
 
 ## Terraform
 
-terraform サブディレクトリは VCN、public subnet、SSHだけの ingress、A1 Flex instance
+terraform サブディレクトリは VCN、public subnet、SSHだけの ingress、compute instance
 までを作成します。Secrets は Terraform state や user-data に入れません。
 
 ~~~bash
@@ -118,18 +221,19 @@ terraform plan
 terraform apply
 ~~~
 
-apply 後、output の public_ip に SSH し、Hermes の install、gateway.env、Google JSON を
-配置して install.sh を実行します。Terraform provider の OCI 認証は通常の OCI CLI
-config または variables で用意してください。repository_url が空なら bootstrap は
-ホスト準備だけで止まり、Secrets を受け取らない設計です。
+apply 後、output の public_ip に SSH し、Hermes の install、gateway.env、Google JSON、
+Cursor シークレットを配置して install.sh を実行します。Terraform provider の OCI 認証は
+通常の OCI CLI config または variables で用意してください。repository_url が空なら
+bootstrap はホスト準備だけで止まり、Secrets を受け取らない設計です。
 
 ## 運用上の注意
 
 * API server 8642 と SSH 22 以外の inbound は開けません。Discord は outbound gateway
   接続を使うため inbound webhook は不要です。
-* gateway.env と Google JSON はバックアップ・ログ・Git に入れません。
+* gateway.env、Google JSON、Cursor シークレット（`/etc/hermes-secrets/`）はバックアップ・
+  ログ・Git に入れません。
 * Profile を増やすときは HERMES_ALLOWED_TARGET_PROFILES、profile_routes、toolset
   policy と plugin の allowlist を同時に変更し、まず smoke test を再実行します。
 * この README と Terraform は OCI 上での実機デプロイを「検証済み」とは言いません。
-  Hermes 本体の手動インストール、gateway.env、Google JSON、Discord 設定は operator が
-  各環境で確認してください。
+  Hermes 本体の手動インストール、gateway.env、Google JSON、Cursor シークレット、
+  Discord 設定は operator が各環境で確認してください。

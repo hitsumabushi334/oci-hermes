@@ -7,3 +7,4 @@ hermes-secretary-design/cursor/provider-plugin/cursor/runtime/dist/*.tmp
 *.log
 .serena/
 cache/
+node_modules/
