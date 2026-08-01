@@ -12,7 +12,7 @@ toolset_catalog:
   secretary_control_plane: {kind: hermes_plugin, plugin: profile_manager_tools}
   secretary_reference_read: {kind: custom_toolset, sidecar: shared-reference-service}
   secretary_current_datetime: {kind: hermes_plugin, plugin: secretary_time, default_timezone: Asia/Tokyo}
-  secretary_calendar: {kind: mcp, server: google-calendar-specialist}
+  secretary_calendar: {kind: hermes_plugin, plugin: secretary_calendar}
   secretary_mail: {kind: mcp, server: gmail-specialist}
   secretary_research_browser: {kind: custom_toolset, sidecar: readonly-browser}
   secretary_attachment_read: {kind: custom_toolset, sidecar: attachment-relay}
@@ -48,8 +48,8 @@ profile_toolsets:
     credential_scopes: [shared-reference-discussion]
 
   discussion_moa:
-    allow: [moa, secretary_current_datetime]
-    disabled_tools: [clarify, memory, session_search, todo, terminal, file, browser, web, discord_admin, code_execution, secretary_invoke, secretary_control_plane, secretary_reference_read, secretary_calendar, secretary_mail, secretary_research_browser, secretary_attachment_read, secretary_artifact_workspace, secretary_librarian, secretary_delivery, secretary_ops]
+    allow: [moa]
+    disabled_tools: [clarify, memory, session_search, todo, terminal, file, browser, web, discord_admin, code_execution, secretary_current_datetime, secretary_invoke, secretary_control_plane, secretary_reference_read, secretary_calendar, secretary_mail, secretary_research_browser, secretary_attachment_read, secretary_artifact_workspace, secretary_librarian, secretary_delivery, secretary_ops]
     credential_scopes: [model-provider-only]
     plugins: []
     mcp_servers: []
