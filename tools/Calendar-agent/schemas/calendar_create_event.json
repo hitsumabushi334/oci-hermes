@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calendar_create_event",
+  "title": "Create a calendar event and its searchable reference",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["owner_user_id", "source_profile_id", "calendar_id", "summary", "start_at", "end_at", "timezone"],
+  "properties": {
+    "owner_user_id": {"type": "string", "minLength": 1},
+    "source_profile_id": {"const": "calendar"},
+    "calendar_id": {"type": "string", "minLength": 1},
+    "summary": {"type": "string", "minLength": 1},
+    "start_at": {"type": "string", "format": "date-time"},
+    "end_at": {"type": "string", "format": "date-time"},
+    "timezone": {"type": "string", "minLength": 1},
+    "recurring_parent_id": {"type": ["string", "null"]},
+    "has_future_occurrences": {"type": "boolean", "default": false},
+    "is_all_day": {"type": "boolean", "default": false}
+  }
+}

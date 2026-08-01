@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calendar_update_event",
+  "title": "Update a calendar event and synchronize its reference",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["owner_user_id", "reference_id", "patch"],
+  "properties": {
+    "owner_user_id": {"type": "string", "minLength": 1},
+    "reference_id": {"type": "string", "minLength": 1},
+    "patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": {"type": ["string", "null"]},
+        "start_at": {"type": ["string", "null"], "format": "date-time"},
+        "end_at": {"type": ["string", "null"], "format": "date-time"},
+        "timezone": {"type": ["string", "null"]},
+        "is_all_day": {"type": ["boolean", "null"]}
+      }
+    }
+  }
+}
