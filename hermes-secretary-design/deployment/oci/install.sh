@@ -46,11 +46,13 @@ install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}"
 install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/data"
 install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles"
 install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/plugins"
-install -d -o root -g root -m 0755 "${PREFIX}/runtime" "${PREFIX}/lib"
+install -d -o root -g root -m 0755 "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/lib"
 install -d -o root -g root -m 0755 /etc/hermes-secretary
 install -d -o root -g hermes -m 0750 /etc/hermes-secrets
 
 cp -a "${DESIGN_ROOT}/runtime/." "${PREFIX}/runtime/"
+install -d -o root -g root -m 0755 "${PREFIX}/config"
+cp -a "${DESIGN_ROOT}/config/." "${PREFIX}/config/"
 for package_name in calendar_adapter calendar_tool shared_reference jobs; do
   cp -a "${REPO_ROOT}/tools/Calendar-agent/${package_name}" "${PREFIX}/lib/"
 done
@@ -82,6 +84,28 @@ if [[ ! -f "${CURSOR_BRIDGE_MJS}" ]]; then
   echo "missing Cursor Direct bridge bundle: ${CURSOR_BRIDGE_MJS}" >&2
   exit 1
 fi
+
+OPENCODEX_PLUGIN_SRC="${DESIGN_ROOT}/opencodex/provider-plugin/opencodex"
+if [[ ! -d "${OPENCODEX_PLUGIN_SRC}" ]]; then
+  echo "missing OpenCodex plugin source: ${OPENCODEX_PLUGIN_SRC}" >&2
+  exit 1
+fi
+rm -rf "${HERMES_HOME}/plugins/model-providers/opencodex"
+if command -v rsync >/dev/null 2>&1; then
+  mkdir -p "${HERMES_HOME}/plugins/model-providers/opencodex"
+  rsync -a --delete \
+    --exclude __pycache__ --exclude .pytest_cache \
+    "${OPENCODEX_PLUGIN_SRC}/" "${HERMES_HOME}/plugins/model-providers/opencodex/"
+else
+  cp -a "${OPENCODEX_PLUGIN_SRC}" "${HERMES_HOME}/plugins/model-providers/opencodex"
+  rm -rf "${HERMES_HOME}/plugins/model-providers/opencodex/__pycache__"
+fi
+if [[ ! -f "${HERMES_HOME}/plugins/model-providers/opencodex/plugin.yaml" || ! -f "${HERMES_HOME}/plugins/model-providers/opencodex/__init__.py" ]]; then
+  echo "missing OpenCodex plugin artifacts under ${HERMES_HOME}/plugins/model-providers/opencodex" >&2
+  exit 1
+fi
+install -d -o root -g root -m 0755 /etc/systemd/system
+install -o root -g root -m 0644   "${DESIGN_ROOT}/deployment/systemd/opencodex.service"   /etc/systemd/system/opencodex.service
 
 # Install profile assets from design profiles when absent. Existing operator
 # files are never overwritten. OCI-only templates under SCRIPT_DIR/profiles are
@@ -143,10 +167,6 @@ install_profile_assets() {
   fi
 }
 
-for profile_name in general calendar researcher; do
-  install_profile_assets "${profile_name}"
-done
-
 # The env file is shell-compatible and is only sourced in this process for
 # preflight/config generation; it is never copied into the repository or logs.
 set -a
@@ -154,7 +174,19 @@ set -a
 source "${ENV_FILE}"
 set +a
 export HERMES_HOME
-export PYTHONPATH="${PREFIX}/runtime:${PREFIX}/lib${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONPATH="${PREFIX}:${PREFIX}/lib${PYTHONPATH:+:${PYTHONPATH}}"
+
+# Install assets for every profile declared in config/profiles.yml.
+mapfile -t PROFILE_NAMES < <(
+  "${PYTHON_BIN}" - <<'PY'
+from runtime.config import list_profile_ids
+for profile_id in list_profile_ids():
+    print(profile_id)
+PY
+)
+for profile_name in "${PROFILE_NAMES[@]}"; do
+  install_profile_assets "${profile_name}"
+done
 if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE}" ]]; then
   # The gateway runs as hermes; keep the credential root-owned but readable by that group.
   chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"
@@ -188,35 +220,44 @@ fi
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 verify_generated_model_providers() {
-  # Match runtime.config.normalize_model_provider: empty/cursor → cursor, else → opencodex.
-  local env_provider="${HERMES_MODEL_PROVIDER:-}"
-  env_provider="${env_provider,,}"
-  if [[ -z "${env_provider}" || "${env_provider}" == "cursor" ]]; then
-    env_provider="cursor"
-  else
-    env_provider="opencodex"
-  fi
-
-  if ! "${PYTHON_BIN}" - "${HERMES_HOME}" "${env_provider}" <<'PY'
+  # Generated configs come from config/models.yml/profile inheritance.  A
+  # provider env value is only an explicit legacy override and is normalized
+  # fail-closed by runtime.config.
+  if ! "${PYTHON_BIN}" - "${HERMES_HOME}" <<'PY'
+import os
 import sys
-import yaml
 from pathlib import Path
 
+import yaml
+
+import runtime.config as runtime_config
+
 hermes_home = Path(sys.argv[1])
-expected = sys.argv[2]
+profile_ids = runtime_config.list_profile_ids()
+profile_providers = {
+    profile_id: str(runtime_config.resolve_model_block(profile_id)["provider"]).strip().lower()
+    for profile_id in profile_ids
+}
 
-paths = [
-    hermes_home / "config.yaml",
-    hermes_home / "profiles" / "general" / "config.yaml",
-    hermes_home / "profiles" / "calendar" / "config.yaml",
-    hermes_home / "profiles" / "researcher" / "config.yaml",
-]
+legacy_provider = str(os.environ.get("HERMES_MODEL_PROVIDER", "")).strip()
+expected_override = None
+if legacy_provider:
+    expected_override = runtime_config.normalize_model_provider(
+        legacy_provider,
+        allow_legacy=True,
+    )
 
-for path in paths:
+paths = [(hermes_home / "config.yaml", "general")]
+paths.extend(
+    (hermes_home / "profiles" / profile_id / "config.yaml", profile_id)
+    for profile_id in profile_ids
+)
+
+for path, profile_id in paths:
     if not path.is_file():
         print(f"missing {path}", file=sys.stderr)
         sys.exit(1)
-    with path.open() as fh:
+    with path.open(encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
     model = data.get("model") or {}
     provider = model.get("provider")
@@ -224,6 +265,10 @@ for path in paths:
         print(f"{path}: model.provider is empty or missing", file=sys.stderr)
         sys.exit(1)
     actual = str(provider).strip().lower()
+    expected = expected_override or profile_providers.get(profile_id)
+    if expected is None:
+        print(f"{path}: profile {profile_id!r} is not in config/profiles.yml", file=sys.stderr)
+        sys.exit(1)
     if actual != expected:
         print(f"{path}: model.provider={actual!r} expected {expected!r}", file=sys.stderr)
         sys.exit(1)

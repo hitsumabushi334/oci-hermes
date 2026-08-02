@@ -7,6 +7,35 @@ Every Profile must load the self-contained `secretary_time` plugin. Copy `plugin
 The plugin registers `secretary_current_datetime`. Calls default to `Asia/Tokyo`; pass an explicit IANA timezone only when the user requests another timezone. Verify with `hermes tools` and a live tool call before enabling Discord traffic.
 
 
+## Model/provider registry
+
+The model and provider Source of Truth is `config/models.yml`; profile inheritance
+and routing come from `config/profiles.yml`, and toolsets come from
+`config/toolsets.yml`. Every profile inherits `profile_model_defaults`, with
+`profile_model_overrides` applied only where declared. `HERMES_MODEL` is not
+required. Change `model_aliases.*.upstream_model` in `models.yml` instead of
+setting a model environment variable.
+
+Only the registered `opencodex` and `cursor` providers are valid. Preflight
+resolves each profile's effective alias through the provider registry and fails
+closed for unknown aliases, disabled providers, classification mismatches, or
+provider typos. `HERMES_MODEL`, `HERMES_MODEL_PROVIDER`, `OPENAI_BASE_URL`, and
+`HERMES_CUSTOM_PROVIDERS_JSON` are legacy overrides, not the normal source of
+truth. If present, they are validated only as an explicit legacy path after
+registry resolution.
+
+OpenCodex is a local loopback provider on `127.0.0.1:10100`; verify it separately:
+
+```bash
+curl --fail http://127.0.0.1:10100/healthz
+```
+
+Its health is independent of Cursor Direct on `127.0.0.1:8764`: an OpenCodex
+failure must not block Cursor-only readiness, and a Cursor failure must not block
+OpenCodex-only readiness. Do not place upstream vendor credentials in the
+gateway environment; `HERMES_OPENCODEX_KEY` is only the local loopback key when
+the provider requires one.
+
 ## Cursor Direct provider
 
 Install `cursor/provider-plugin/cursor/` under

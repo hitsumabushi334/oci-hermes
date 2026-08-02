@@ -1,0 +1,40 @@
+[Unit]
+Description=OpenCodex Hermes model-provider gateway
+After=network-online.target
+Wants=network-online.target
+# Install this unit system-wide at /etc/systemd/system/opencodex.service.
+# It is intentionally a system unit, not a per-user unit: Hermes can use a nologin shell.
+
+[Service]
+Type=simple
+# The hermes account may use /usr/sbin/nologin; systemd starts ExecStart
+# directly and therefore does not require an interactive login shell.
+User=hermes
+Group=hermes
+WorkingDirectory=/opt/opencodex
+EnvironmentFile=-/etc/hermes-secretary/opencodex.env
+Environment=OPENCODEX_HOST=127.0.0.1
+Environment=OPENCODEX_PORT=10100
+ExecStart=/opt/opencodex/bin/opencodex-gateway --host 127.0.0.1 --port 10100
+Restart=on-failure
+RestartSec=5s
+StartLimitIntervalSec=300
+StartLimitBurst=5
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=/etc/hermes-secretary
+MemoryMax=2G
+TasksMax=256
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

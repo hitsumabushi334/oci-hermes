@@ -8,7 +8,8 @@
     "schema_version",
     "providers",
     "model_aliases",
-    "profile_model_policies",
+    "profile_model_defaults",
+    "profile_model_overrides",
     "moa_policies"
   ],
   "properties": {
@@ -25,10 +26,10 @@
       ],
       "properties": {
         "cursor": {
-          "type": "object"
+          "$ref": "#/$defs/cursorProvider"
         },
         "opencodex": {
-          "type": "object"
+          "$ref": "#/$defs/opencodexProvider"
         }
       }
     },
@@ -42,11 +43,13 @@
         "$ref": "#/$defs/modelAlias"
       }
     },
-    "profile_model_policies": {
+    "profile_model_defaults": {
+      "$ref": "#/$defs/profilePolicy"
+    },
+    "profile_model_overrides": {
       "type": "object",
-      "minProperties": 1,
       "additionalProperties": {
-        "$ref": "#/$defs/profilePolicy"
+        "$ref": "#/$defs/profilePolicyOverride"
       }
     },
     "moa_policies": {
@@ -57,6 +60,118 @@
     }
   },
   "$defs": {
+    "cursorProvider": {
+      "type": "object",
+      "required": [
+        "type",
+        "enabled",
+        "plugin_name",
+        "api_mode",
+        "base_url",
+        "api_key_env",
+        "supports_vision",
+        "supports_native_tools",
+        "native_tools_via",
+        "model_catalog_path",
+        "dynamic_models",
+        "dynamic_model_classifications"
+      ],
+      "properties": {
+        "type": {
+          "const": "hermes_model_provider_plugin"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "plugin_name": {
+          "const": "cursor"
+        },
+        "api_mode": {
+          "const": "chat_completions"
+        },
+        "base_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api_key_env": {
+          "const": "HERMES_CURSOR_DIRECT_KEY"
+        },
+        "supports_vision": {
+          "const": false
+        },
+        "supports_native_tools": {
+          "const": true
+        },
+        "native_tools_via": {
+          "const": "hermes_openai_tool_loop"
+        },
+        "model_catalog_path": {
+          "const": "/v1/models"
+        },
+        "dynamic_models": {
+          "const": true
+        },
+        "dynamic_model_classifications": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/classification"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "opencodexProvider": {
+      "type": "object",
+      "required": [
+        "type",
+        "enabled",
+        "plugin_name",
+        "api_mode",
+        "base_url",
+        "health_url",
+        "api_key_env",
+        "auth_type",
+        "supports_vision",
+        "supports_native_tools"
+      ],
+      "properties": {
+        "type": {
+          "const": "hermes_model_provider_plugin"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "plugin_name": {
+          "const": "opencodex"
+        },
+        "api_mode": {
+          "const": "codex_responses"
+        },
+        "base_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "health_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api_key_env": {
+          "const": "HERMES_OPENCODEX_KEY"
+        },
+        "auth_type": {
+          "const": "api_key"
+        },
+        "supports_vision": {
+          "const": false
+        },
+        "supports_native_tools": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    },
     "classification": {
       "enum": [
         "PUBLIC",
@@ -123,6 +238,46 @@
         "default_alias",
         "selectable_aliases"
       ],
+      "properties": {
+        "default_alias": {
+          "$ref": "#/$defs/aliasName"
+        },
+        "selectable_aliases": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/aliasName"
+              },
+              {
+                "const": "cursor-model-*"
+              }
+            ]
+          }
+        },
+        "interactive_fallback": {
+          "enum": [
+            "explicit_user_confirmation",
+            "disabled"
+          ]
+        },
+        "scheduled_fallback_chain": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/aliasName"
+          }
+        },
+        "fallback_audit_required": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "profilePolicyOverride": {
+      "type": "object",
       "properties": {
         "default_alias": {
           "$ref": "#/$defs/aliasName"

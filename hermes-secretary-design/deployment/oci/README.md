@@ -1,9 +1,9 @@
 # OCI minimal deployment
 
 このディレクトリは、Hermes Gateway、Discord、Calendar Profile、Researcher Profile、
-共有日時ツール、最小 Profile Router、**Cursor Direct model-provider** を OCI Linux に載せるための
-実行資産です。Calendar の5操作はリポジトリの tools/Calendar-agent をそのまま使い、
-Hermes plugin は薄い境界として動きます。
+共有日時ツール、最小 Profile Router、**Cursor Direct / OpenCodex loopback model providers** を
+OCI Linux に載せるための実行資産です。Calendar の5操作はリポジトリの tools/Calendar-agent を
+そのまま使い、Hermes plugin は薄い境界として動きます。
 
 ## 構成
 
@@ -41,31 +41,49 @@ Hermes plugin は薄い境界として動きます。
 5. Google Calendar API を有効化し、サービスアカウントに対象 Calendar を共有。
    サービスアカウント JSON はリポジトリ外の root-only ファイルに置きます。
 
-## モデルとシークレット
+## モデルとプロバイダー
 
-推論 provider は `HERMES_MODEL_PROVIDER` で切り替え可能です。登録済み provider は
-Cursor (`cursor`) と Opencodex (`opencodex`) の2つです。未設定・空文字・`cursor` は
-runtime が `cursor` に正規化し、それ以外の非 Cursor 値は `opencodex` に正規化します。
-gateway の `config.yaml` と各 Profile の `profiles/<name>/config.yaml` には、正規化後の
-`model.provider` が必ず出力されます。旧値 `openai-api` / `openai-codex` / `custom` も
-`opencodex` に正規化されるため、新しい設定では `opencodex` を指定してください。
+推論の Source of Truth (SoT) は `config/models.yml` です。Profile の継承と
+ルーティングは `config/profiles.yml`、Profile ごとの toolset は
+`config/toolsets.yml` が管理します。`profile_model_defaults` を全 Profile が継承し、
+`profile_model_overrides` が必要な Profile だけを上書きします。通常の OCI deploy では
+`HERMES_MODEL` は不要であり、モデル変更は `models.yml` の
+`model_aliases.*.upstream_model` を編集して行います。生成された config にはシークレットや
+vendor token は書き込まれません。
 
-**OCI minimal の install.sh / smoke-test.sh は、推論 provider に関係なく Cursor Direct
-runtime（plugin 配置・Node 20.11+・シークレットファイル・loopback `/health`）を常に要求します。**
-`HERMES_MODEL_PROVIDER=opencodex` など非 Cursor 値にしても、Cursor Direct の設定と
-シークレットは省略できません。
+登録済み provider は `opencodex` と `cursor` だけです。各 Profile の effective policy は
+alias → provider registry を通じて解決され、未知・無効化された provider、未登録 alias、
+classification 不許可は preflight で fail-closed になります。`HERMES_MODEL_PROVIDER`、
+`HERMES_MODEL`、`OPENAI_BASE_URL`、`HERMES_CUSTOM_PROVIDERS_JSON` は旧来の Legacy
+override であり、通常の SoT ではありません。設定する場合も preflight の registry 解決後に
+明示的な Legacy override として検証されます。provider の typo や空値は拒否されます。
+
+### OpenCodex loopback（独立した health）
+
+OpenCodex は upstream 認証を所有するローカル gateway で、system-level unit が
+`127.0.0.1:10100` に bind します。Hermes の provider plugin は
+`HERMES_OPENCODEX_KEY`（必要な場合はローカル loopback key）だけを使い、vendor の
+credential を扱いません。起動確認は次で行います。
+
+```bash
+curl --fail http://127.0.0.1:10100/healthz
+```
+
+OpenCodex `:10100` の health は Cursor Direct `:8764` と独立しています。OpenCodex が停止
+しても Cursor-only profile の readiness は停止せず、Cursor bridge が停止しても
+OpenCodex-only profile の readiness は停止しません。両方を使う場合は、それぞれを個別に
+確認してください。
 
 ### Cursor Direct（必須）
 
-gateway.env に Cursor Direct 用のファイルパスを設定します。値そのものではなく
-**パスのみ**を gateway.env に書き、実体は `/etc/hermes-secrets/` に置きます
-（install.sh が `0750 root:hermes` でディレクトリを用意し、既存ファイルは
+Cursor Direct は OCI minimal の必須 provider boundary です。install / preflight /
+smoke-test は推論の既定 provider に関係なく、loopback bridge と credential file を確認します。
+`gateway.env` には値そのものではなく **パスのみ**を書き、実体は `/etc/hermes-secrets/` に
+置きます（install.sh が `0750 root:hermes` でディレクトリを用意し、既存ファイルは
 `root:hermes 0640` に揃えます）。
 
 | 変数 | 用途 |
 |---|---|
-| `HERMES_MODEL` | 使用するモデル alias（**必ず明示**）。例: `cursor-model-composer-2-5@1` |
-| `HERMES_MODEL_PROVIDER` | 登録済み provider は `cursor`（既定）または `opencodex`。未設定・空文字・`cursor` は `cursor`、それ以外は `opencodex` に正規化 |
 | `HERMES_CURSOR_DIRECT_KEY_FILE` | loopback bridge 用ローカル bearer key ファイル |
 | `CURSOR_API_KEY_FILE` | Cursor API key ファイル（OAuth 交換用）。**access token と排他** |
 | `CURSOR_ACCESS_TOKEN_FILE` | 代替: OAuth access token ファイル。**API key と排他** |
@@ -88,38 +106,26 @@ plugin の配置先:
 └── runtime/dist/cursor-direct-bridge.mjs
 ```
 
-### Opencodex（非 Cursor 推論）と OpenAI 互換設定（任意）
 
-**Cursor Direct 自体は必須**です（plugin・Node・secret・`/health` が無いと install/smoke が失敗します）。
-そのうえで、Opencodex の追加推論先を gateway.env から設定できます。登録済み provider ID は
-`opencodex` だけを使い、OpenAI 互換 endpoint / named proxy の接続情報は次の変数で
-指定します。
+OpenCodex provider plugin も同様に `${HERMES_HOME}/plugins/model-providers/opencodex/` へ配置し、system unit `deployment/systemd/opencodex.service` で `127.0.0.1:10100` を起動します。 health は `GET /healthz` で Cursor Direct と独立です。
 
-| 変数 | 用途 |
-|---|---|
-| `HERMES_MODEL_PROVIDER` | `cursor`（既定）または `opencodex`。未設定・空文字・`cursor` は `cursor`、それ以外の値は `opencodex` に正規化 |
-| `OPENAI_API_KEY` | `HERMES_MODEL_PROVIDER=opencodex` で OpenAI API 互換 endpoint を使う場合の API key（必要な構成のみ） |
-| `OPENAI_BASE_URL` | Opencodex が接続する OpenAI 互換 endpoint |
-| `HERMES_CUSTOM_PROVIDERS_JSON` | Opencodex が参照する named OpenAI 互換接続先の JSON 配列（`name`/`base_url` 必須、`key_env`/`api_mode` 任意） |
+## Legacy model environment（通常 deploy では使わない）
 
-例:
+互換性のため旧環境変数を受け付けますが、`config/models.yml` の代わりにはなりません。
+`HERMES_MODEL_PROVIDER` は `cursor` / `opencodex`、または明示的 Legacy map の
+`openai-api` / `openai-codex` / `custom` だけを受け付け、それ以外は fail-closed です。
+`HERMES_CUSTOM_PROVIDERS_JSON` は設定時に JSON と key env を preflight で検証しますが、
+通常 path の生成 YAML に `custom_providers` は書き込みません。
 
-~~~bash
-# OpenAI API 互換 endpoint を Opencodex で使用
-HERMES_MODEL=gpt-4.1
+旧設定の例（新規 deploy では `models.yml` を編集してください）:
+
+```bash
+# Legacy override: registry resolution の後にのみ適用される
+HERMES_MODEL=legacy-model
 HERMES_MODEL_PROVIDER=opencodex
-OPENAI_API_KEY=sk-...
-OPENAI_BASE_URL=https://api.openai.com/v1
-
-# または named proxy を Opencodex の接続先として登録
-HERMES_MODEL_PROVIDER=opencodex
-HERMES_CUSTOM_PROVIDERS_JSON='[{"name":"my-proxy","base_url":"http://127.0.0.1:8080/v1","key_env":"MY_PROXY_KEY","api_mode":"chat_completions"}]'
-MY_PROXY_KEY=...
-~~~
-
-`opencodex` の Codex 接続は Hermes 側の OAuth/`auth.json` を使う想定で、OCI preflight は API key を強制しません。
-旧値 `openai-api` / `openai-codex` / `custom` はすべて `opencodex` に正規化されるため、
-provider ID としては使用しません。
+OPENAI_BASE_URL=http://127.0.0.1:8080/v1
+HERMES_CUSTOM_PROVIDERS_JSON='[{"name":"local","base_url":"http://127.0.0.1:8080/v1"}]'
+```
 
 ## インストール
 
@@ -138,9 +144,9 @@ sudo install -d -m 0750 -o root -g hermes /etc/hermes-secrets
 sudo install -o root -g hermes -m 0600 /dev/null /etc/hermes-secrets/cursor-direct.key
 sudo install -o root -g hermes -m 0600 /dev/null /etc/hermes-secrets/cursor-api.key
 # 例: openssl rand -hex 32 | sudo tee /etc/hermes-secrets/cursor-direct.key >/dev/null
-# gateway.env に HERMES_MODEL, HERMES_MODEL_PROVIDER=cursor または opencodex,
-# HERMES_CURSOR_DIRECT_KEY_FILE=/etc/hermes-secrets/cursor-direct.key,
+# gateway.env に HERMES_CURSOR_DIRECT_KEY_FILE=/etc/hermes-secrets/cursor-direct.key,
 # CURSOR_API_KEY_FILE=/etc/hermes-secrets/cursor-api.key を設定
+# モデル/provider は config/models.yml を編集する（HERMES_MODEL は不要）。
 
 sudo install -o root -g root -m 0600 google-service-account.json \
   /etc/hermes-secretary/google-service-account.json
@@ -190,13 +196,19 @@ sudo journalctl -u hermes-secretary-minimal.service -f
 curl --fail http://127.0.0.1:8642/health
 ~~~
 
-smoke-test.sh は生成済み `config.yaml` と各 Profile の `model.provider` が
-runtime の正規化結果（未設定・空文字・`cursor` は `cursor`、それ以外は `opencodex`）
-と一致することを確認し、gateway `/health` の後、
-Cursor シークレットファイルの存在（`HERMES_CURSOR_DIRECT_KEY_FILE`、API key / access token の
-XOR、refresh は access token 必須）を検証してから、loopback key の Bearer で Cursor Direct
-`/health` を最大約30秒リトライします。install.sh も config 生成直後に同様の provider 検証を
-行います。シークレット値は出力しません。
+smoke-test.sh は `config/models.yml` と `config/profiles.yml` から解決した effective policy に
+基づき、gateway `config.yaml` と **canonical 全 Profile** の `model.provider` /
+`model.default` / `model.base_url` を確認します。`HERMES_MODEL_PROVIDER` 未設定時の既定は
+registry（通常 `opencodex`）であり、空文字を `cursor` へ正規化しません。
+Legacy provider override が設定されている場合も、許可された provider または明示的 Legacy map
+以外は fail-closed です。gateway `/health` の後、provider health は独立判定します。
+
+* OpenCodex を使う Profile がある場合: `GET http://127.0.0.1:10100/healthz` が失敗すると
+  それらの Profile は ready 扱いしません。
+* Cursor Direct: OCI minimal では常に必須。シークレット検証後に `:8764/health` を最大約30秒
+  リトライし、OpenCodex 障害だけでは Cursor 検査をスキップしません。
+
+install.sh も config 生成直後に registry provider を検証します。シークレット値は出力しません。
 
 ## Calendar reference retention
 

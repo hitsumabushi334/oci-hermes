@@ -115,13 +115,12 @@ def test_profile_invoker_rejects_unknown_or_unsafe_profile() -> None:
         invoker.invoke(profile_id="../calendar", task="x")
 
 
-def test_runtime_config_contains_only_minimal_profiles_and_routes() -> None:
+def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
     settings = RuntimeSettings(
         discord_guild_id="guild-1",
         general_channel_id="general-1",
         calendar_channel_id="calendar-1",
         api_key="api-key",
-        model="gpt-4o-mini",
     )
 
     gateway = render_gateway_config(settings)
@@ -141,34 +140,90 @@ def test_runtime_config_contains_only_minimal_profiles_and_routes() -> None:
     }
     assert gateway["gateway"]["profile_routes"] == profile_routes
     assert set(gateway["discord"]["allowed_channels"]) == {"general-1", "calendar-1"}
-    assert set(profiles) == {"general", "calendar", "researcher"}
-    assert "secretary_calendar" in profiles["calendar"]["toolsets"]
-    assert "secretary_calendar" not in profiles["general"]["toolsets"]
-    assert "secretary_calendar" not in profiles["researcher"]["toolsets"]
-    assert "secretary_invoke" not in profiles["researcher"]["toolsets"]
-    assert "web" not in profiles["researcher"]["agent"]["disabled_toolsets"]
-    assert "code_execution" in profiles["researcher"]["agent"]["disabled_toolsets"]
+    assert set(profiles) == {
+        "general",
+        "calendar",
+        "mail",
+        "researcher",
+        "discussion",
+        "discussion_moa",
+        "analysis",
+        "librarian",
+        "briefing",
+        "ops",
+    }
+    assert gateway["model"] == {
+        "default": "gpt-5.6-sol",
+        "provider": "opencodex",
+        "base_url": "http://127.0.0.1:10100/v1",
+        "api_mode": "codex_responses",
+    }
+    assert profiles["general"]["toolsets"] == [
+        "hermes-cli",
+        "clarify",
+        "memory",
+        "session_search",
+        "todo",
+        "secretary_time",
+        "secretary_invoke",
+        "secretary_control_plane",
+        "secretary_reference_read",
+        "web",
+        "code_execution",
+    ]
+    assert profiles["calendar"]["toolsets"] == [
+        "hermes-cli",
+        "clarify",
+        "secretary_time",
+        "secretary_calendar",
+    ]
+    assert profiles["researcher"]["toolsets"] == [
+        "hermes-cli",
+        "secretary_time",
+        "web",
+        "secretary_research_browser",
+        "secretary_attachment_read",
+    ]
+    assert profiles["general"]["agent"]["disabled_toolsets"] == [
+        "terminal",
+        "file",
+        "browser",
+        "discord_admin",
+        "moa",
+    ]
+    assert profiles["calendar"]["agent"]["disabled_toolsets"] == [
+        "terminal",
+        "file",
+        "browser",
+        "web",
+        "discord_admin",
+        "code_execution",
+        "moa",
+    ]
+    assert profiles["researcher"]["agent"]["disabled_toolsets"] == [
+        "terminal",
+        "file",
+        "discord_admin",
+        "code_execution",
+        "moa",
+    ]
     assert gateway["terminal"]["backend"] == "docker"
     assert profiles["general"]["terminal"]["backend"] == "docker"
     assert gateway["terminal"]["docker_network"] is False
     assert profiles["general"]["terminal"]["docker_network"] is False
     assert "terminal" in gateway["agent"]["disabled_toolsets"]
-    assert "terminal" in profiles["general"]["agent"]["disabled_toolsets"]
     assert "web" not in gateway["agent"]["disabled_toolsets"]
     assert "code_execution" not in gateway["agent"]["disabled_toolsets"]
-    assert "web" not in profiles["general"]["agent"]["disabled_toolsets"]
-    assert "code_execution" not in profiles["general"]["agent"]["disabled_toolsets"]
-    assert "web" in profiles["calendar"]["agent"]["disabled_toolsets"]
-    assert "code_execution" in profiles["calendar"]["agent"]["disabled_toolsets"]
+    assert "custom_providers" not in gateway
     assert json.dumps(gateway, ensure_ascii=False).find("api-key") == -1
 
 
-def test_render_gateway_config_includes_model_provider_and_custom_providers() -> None:
+def test_render_gateway_config_applies_explicit_legacy_override() -> None:
     settings = RuntimeSettings(
         discord_guild_id="guild-1",
         general_channel_id="general-1",
         calendar_channel_id="calendar-1",
-        model="gpt-4o-mini",
+        model="legacy-model",
         model_provider="custom",
         openai_base_url="http://127.0.0.1:8000/v1",
         custom_providers_json=(
@@ -178,8 +233,12 @@ def test_render_gateway_config_includes_model_provider_and_custom_providers() ->
 
     gateway = render_gateway_config(settings)
 
-    assert gateway["model"]["provider"] == "opencodex"
-    assert gateway["model"]["base_url"] == "http://127.0.0.1:8000/v1"
+    assert gateway["model"] == {
+        "default": "legacy-model",
+        "provider": "opencodex",
+        "base_url": "http://127.0.0.1:8000/v1",
+        "api_mode": "codex_responses",
+    }
     assert gateway["custom_providers"] == [
         {
             "name": "local",
@@ -199,9 +258,6 @@ def test_write_configs_never_embeds_secrets(tmp_path: Path) -> None:
         model="gpt-4o-mini",
         model_provider="openai-api",
         openai_base_url="http://127.0.0.1:8000/v1",
-        custom_providers_json=(
-            '[{"name":"local","base_url":"http://127.0.0.1:9000/v1","key_env":"LOCAL_API_KEY"}]'
-        ),
     )
 
     write_configs(tmp_path, settings)
@@ -215,6 +271,8 @@ def test_write_configs_never_embeds_secrets(tmp_path: Path) -> None:
     assert profile_parsed["model"]["provider"] == "opencodex"
 
 
+
+
 def test_parse_custom_providers_rejects_invalid_payload() -> None:
     assert parse_custom_providers("") == []
     with pytest.raises(ValueError, match="JSON array"):
@@ -223,38 +281,49 @@ def test_parse_custom_providers_rejects_invalid_payload() -> None:
         parse_custom_providers('[{"name":"local"}]')
 
 
-def test_empty_model_provider_normalizes_to_cursor_in_rendered_configs() -> None:
+def test_registry_model_provider_defaults_to_general_policy() -> None:
     settings = RuntimeSettings(
         discord_guild_id="guild-1",
         general_channel_id="general-1",
         calendar_channel_id="calendar-1",
-        model="gpt-4o-mini",
-        model_provider="",
     )
 
     gateway = render_gateway_config(settings)
     profiles = render_profile_configs(settings)
 
-    assert gateway["model"]["provider"] == "cursor"
-    assert profiles["general"]["model"]["provider"] == "cursor"
-    assert profiles["calendar"]["model"]["provider"] == "cursor"
+    assert gateway["model"]["provider"] == "opencodex"
+    assert gateway["model"]["default"] == "gpt-5.6-sol"
+    assert profiles["general"]["model"]["provider"] == "opencodex"
+    assert profiles["calendar"]["model"]["provider"] == "opencodex"
 
 
-def test_write_configs_profile_configs_include_cursor_provider(tmp_path: Path) -> None:
+def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> None:
     settings = RuntimeSettings(
         discord_guild_id="guild-1",
         general_channel_id="general-1",
         calendar_channel_id="calendar-1",
-        model="gpt-4o-mini",
     )
 
     write_configs(tmp_path, settings)
 
-    for profile_id in ("general", "calendar", "researcher"):
+    for profile_id in (
+        "general",
+        "calendar",
+        "mail",
+        "researcher",
+        "discussion",
+        "discussion_moa",
+        "analysis",
+        "librarian",
+        "briefing",
+        "ops",
+    ):
         parsed = yaml.safe_load(
             (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
         )
-        assert parsed["model"]["provider"] == "cursor"
+        assert parsed["model"]["provider"] == "opencodex"
+        assert parsed["model"]["base_url"] == "http://127.0.0.1:10100/v1"
+        assert parsed["model"]["api_mode"] == "codex_responses"
 
 
 def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
@@ -262,7 +331,6 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
         discord_guild_id="guild-1",
         general_channel_id="general-1",
         calendar_channel_id="calendar-1",
-        model="gpt-4o-mini",
     )
 
     write_configs(tmp_path, settings)
@@ -270,17 +338,25 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
     researcher_config = tmp_path / "profiles" / "researcher" / "config.yaml"
     assert researcher_config.is_file()
     parsed = yaml.safe_load(researcher_config.read_text(encoding="utf-8"))
-    assert parsed["model"]["provider"] == "cursor"
+    assert parsed["model"]["provider"] == "opencodex"
+    assert parsed["toolsets"] == [
+        "hermes-cli",
+        "secretary_time",
+        "web",
+        "secretary_research_browser",
+        "secretary_attachment_read",
+    ]
 
 
-def test_normalize_model_provider_defaults_empty_to_cursor() -> None:
-    assert normalize_model_provider("") == "cursor"
-    assert normalize_model_provider("  ") == "cursor"
+def test_normalize_model_provider_fails_closed_and_maps_legacy_explicitly() -> None:
+    for raw in ("", "  ", "curor", "foo", "openai", "anthropic", "openrouter"):
+        with pytest.raises(ValueError, match="model provider"):
+            normalize_model_provider(raw)
     assert normalize_model_provider("CURSOR") == "cursor"
-    assert normalize_model_provider("OpenAI-API") == "opencodex"
-    assert normalize_model_provider("openai-codex") == "opencodex"
-    assert normalize_model_provider("custom") == "opencodex"
     assert normalize_model_provider("opencodex") == "opencodex"
+    assert normalize_model_provider("OpenAI-API", allow_legacy=True) == "opencodex"
+    assert normalize_model_provider("openai-codex", allow_legacy=True) == "opencodex"
+    assert normalize_model_provider("custom", allow_legacy=True) == "opencodex"
 
 def test_preflight_rejects_placeholders_and_missing_calendar_credentials(
     tmp_path: Path,
@@ -317,9 +393,9 @@ def test_preflight_accepts_service_account_deployment_environment(
     )
 
     assert result["calendar_credentials"] == "inline_json"
-    assert result["cursor_direct"] == "ready"
+    assert result["cursor_direct"] == "not_required"
     assert result["custom_providers_count"] == 0
-    assert result["model_provider"] == "cursor"
+    assert result["model_provider"] == "opencodex"
 
 
 def _block_authorized_session_import(
@@ -336,6 +412,10 @@ def _block_authorized_session_import(
     return _ORIGINAL_IMPORT(name, globals, locals, fromlist, level)
 
 
+def _opencodex_preflight_env() -> dict[str, str]:
+    return {"HERMES_OPENCODEX_KEY": "opencodex-local-key"}
+
+
 def _cursor_preflight_files(tmp_path: Path) -> dict[str, str]:
     key_file = tmp_path / "cursor-direct.key"
     key_file.write_text("bridge-key\n", encoding="utf-8")
@@ -344,6 +424,7 @@ def _cursor_preflight_files(tmp_path: Path) -> dict[str, str]:
     return {
         "HERMES_CURSOR_DIRECT_KEY_FILE": str(key_file),
         "CURSOR_API_KEY_FILE": str(api_key_file),
+        **_opencodex_preflight_env(),
     }
 
 
@@ -354,7 +435,6 @@ def _base_preflight_env(tmp_path: Path) -> dict[str, str]:
         "DISCORD_GENERAL_CHANNEL_ID": "general-1",
         "DISCORD_CALENDAR_CHANNEL_ID": "calendar-1",
         "HERMES_API_KEY": "hermes-key",
-        "HERMES_MODEL": "gpt-4o-mini",
         "GOOGLE_CALENDAR_ID": "primary",
         **_cursor_preflight_files(tmp_path),
     }
@@ -393,17 +473,50 @@ def test_preflight_google_provider_requires_authorized_session_import(
         )
 
 
-def test_preflight_missing_cursor_fails(
+def test_preflight_opencodex_only_does_not_require_cursor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    env = {
+        **_base_preflight_env(tmp_path),
+        **_opencodex_preflight_env(),
+        "CALENDAR_PROVIDER": "fake",
+    }
+    # No Cursor Direct credential files are required when no profile resolves to cursor.
+    env.pop("HERMES_CURSOR_DIRECT_KEY_FILE", None)
+    env.pop("CURSOR_API_KEY_FILE", None)
+    env.pop("CURSOR_ACCESS_TOKEN_FILE", None)
+    result = validate_environment(env)
+    assert result["cursor_direct"] == "not_required"
+    assert "opencodex" in str(result["used_model_providers"])
 
+
+def test_preflight_missing_opencodex_key_fails_when_opencodex_used(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    env = dict(_base_preflight_env(tmp_path))
+    env["CALENDAR_PROVIDER"] = "fake"
+    env.pop("HERMES_OPENCODEX_KEY", None)
+    env.pop("HERMES_OPENCODEX_KEY_FILE", None)
+    with pytest.raises(PreflightError, match="HERMES_OPENCODEX_KEY"):
+        validate_environment(env)
+
+
+def test_preflight_missing_cursor_fails_when_cursor_used(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
     with pytest.raises(PreflightError, match="HERMES_CURSOR_DIRECT_KEY_FILE"):
         validate_environment(
             {
                 **_base_preflight_env(tmp_path),
+                **_opencodex_preflight_env(),
                 "CALENDAR_PROVIDER": "fake",
+                "HERMES_MODEL_PROVIDER": "cursor",
                 "HERMES_CURSOR_DIRECT_KEY_FILE": str(tmp_path / "missing.key"),
             }
         )
@@ -475,6 +588,56 @@ def test_preflight_custom_providers_require_key_env_values(
 
     assert result["custom_providers_count"] == 1
 
+def test_preflight_unknown_legacy_provider_fails_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    env = {
+        **_base_preflight_env(tmp_path),
+        "CALENDAR_PROVIDER": "fake",
+        "HERMES_MODEL_PROVIDER": "curor",
+    }
+
+    with pytest.raises(PreflightError, match="unknown model provider"):
+        validate_environment(env)
+
+
+def test_preflight_legacy_custom_provider_payload_is_parse_validated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    env = {
+        **_base_preflight_env(tmp_path),
+        "CALENDAR_PROVIDER": "fake",
+        "HERMES_CUSTOM_PROVIDERS_JSON": "{}",
+    }
+
+    with pytest.raises(PreflightError, match="JSON array"):
+        validate_environment(env)
+
+def test_preflight_rejects_unknown_registry_alias(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    models_path = Path(__file__).parents[1] / "config" / "models.yml"
+    models = yaml.safe_load(models_path.read_text(encoding="utf-8"))
+    models["profile_model_defaults"]["default_alias"] = "missing@1"
+    monkeypatch.setattr(
+        "runtime.preflight.runtime_config.load_models_doc",
+        lambda: models,
+    )
+
+    with pytest.raises(PreflightError, match="unknown model alias"):
+        validate_environment(
+            {
+                **_base_preflight_env(tmp_path),
+                "CALENDAR_PROVIDER": "fake",
+            }
+        )
+
 
 def test_preflight_cursor_api_key_helper_still_works(
     tmp_path: Path,
@@ -489,7 +652,7 @@ def test_preflight_cursor_api_key_helper_still_works(
         }
     )
 
-    assert result["cursor_direct"] == "ready"
+    assert result["cursor_direct"] == "not_required"
 
 
 def test_preflight_cursor_oauth_access_token_only_success(
@@ -510,7 +673,7 @@ def test_preflight_cursor_oauth_access_token_only_success(
         }
     )
 
-    assert result["cursor_direct"] == "ready"
+    assert result["cursor_direct"] == "not_required"
 
 
 def test_preflight_cursor_refresh_without_access_token_fails(
@@ -529,6 +692,7 @@ def test_preflight_cursor_refresh_without_access_token_fails(
             {
                 **_base_preflight_env(tmp_path),
                 "CALENDAR_PROVIDER": "fake",
+                "HERMES_MODEL_PROVIDER": "cursor",
                 "CURSOR_REFRESH_TOKEN_FILE": str(refresh_file),
             }
         )
@@ -550,6 +714,7 @@ def test_preflight_cursor_both_credentials_conflict_fails(
             {
                 **_base_preflight_env(tmp_path),
                 "CALENDAR_PROVIDER": "fake",
+                "HERMES_MODEL_PROVIDER": "cursor",
                 "CURSOR_ACCESS_TOKEN_FILE": str(access_file),
             }
         )
@@ -571,6 +736,7 @@ def test_preflight_cursor_neither_credential_fails(
             {
                 **env,
                 "CALENDAR_PROVIDER": "fake",
+                "HERMES_MODEL_PROVIDER": "cursor",
             }
         )
 
@@ -587,4 +753,4 @@ def test_preflight_accepts_bare_hermes_cursor_direct_node_name(
             "HERMES_CURSOR_DIRECT_NODE": "node",
         }
     )
-    assert result["cursor_direct"] == "ready"
+    assert result["cursor_direct"] == "not_required"

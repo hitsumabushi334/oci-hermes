@@ -4,14 +4,330 @@ import argparse
 import json
 import os
 import shutil
+from copy import deepcopy
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
-from runtime.config import normalize_model_provider, parse_custom_providers
+import yaml
+
+import runtime.config as runtime_config
 
 
 class PreflightError(ValueError):
     """Deployment input is incomplete or still contains a placeholder."""
+
+_CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
+_ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
+_LEGACY_PROVIDER_MAP = {
+    "openai-api": "opencodex",
+    "openai-codex": "opencodex",
+    "custom": "opencodex",
+}
+
+
+def _load_yaml_document(path: Path, label: str) -> Mapping[str, Any]:
+    try:
+        with path.open(encoding="utf-8") as handle:
+            parsed = yaml.safe_load(handle)
+    except (OSError, yaml.YAMLError) as exc:
+        raise PreflightError(f"{label} could not be loaded: {exc}") from exc
+    if not isinstance(parsed, Mapping):
+        raise PreflightError(f"{label} must contain a YAML mapping")
+    return parsed
+
+
+def _load_registry_document(helper_name: str, path: Path, label: str) -> Mapping[str, Any]:
+    helper = getattr(runtime_config, helper_name, None)
+    if callable(helper):
+        try:
+            parsed = helper()
+        except (OSError, TypeError, ValueError, yaml.YAMLError) as exc:
+            raise PreflightError(f"{label} could not be loaded: {exc}") from exc
+        if not isinstance(parsed, Mapping):
+            raise PreflightError(f"{label} must contain a YAML mapping")
+        return parsed
+    return _load_yaml_document(path, label)
+
+
+def _load_registry() -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    models = _load_registry_document(
+        "load_models_doc",
+        _CONFIG_DIR / "models.yml",
+        "config/models.yml",
+    )
+    profiles = _load_registry_document(
+        "load_profiles_doc",
+        _CONFIG_DIR / "profiles.yml",
+        "config/profiles.yml",
+    )
+    return models, profiles
+
+
+def _profile_ids(profiles_doc: Mapping[str, Any]) -> list[str]:
+    helper = getattr(runtime_config, "list_profile_ids", None)
+    if callable(helper):
+        try:
+            raw_ids = helper(profiles_doc)
+        except (TypeError, ValueError, KeyError) as exc:
+            raise PreflightError(f"profiles.yml profile registry is invalid: {exc}") from exc
+        if not isinstance(raw_ids, (list, tuple)):
+            raise PreflightError("profiles.yml profile registry must be a list")
+        profile_ids = [str(profile_id).strip() for profile_id in raw_ids]
+    else:
+        profiles = profiles_doc.get("profiles")
+        if not isinstance(profiles, Mapping):
+            raise PreflightError("config/profiles.yml must define profiles")
+        profile_ids = [str(profile_id).strip() for profile_id in profiles]
+    if not profile_ids or any(not profile_id for profile_id in profile_ids):
+        raise PreflightError("config/profiles.yml must define at least one profile")
+    return profile_ids
+
+
+def _deep_merge(
+    base: Mapping[str, Any],
+    override: Mapping[str, Any],
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {str(key): deepcopy(value) for key, value in base.items()}
+    for key, value in override.items():
+        current = merged.get(str(key))
+        if isinstance(current, Mapping) and isinstance(value, Mapping):
+            merged[str(key)] = _deep_merge(current, value)
+        else:
+            merged[str(key)] = deepcopy(value)
+    return merged
+
+
+def _effective_policy(
+    profile_id: str,
+    models_doc: Mapping[str, Any],
+) -> Mapping[str, Any]:
+    helper = getattr(runtime_config, "effective_model_policy", None)
+    if callable(helper):
+        try:
+            policy = helper(profile_id, models_doc)
+        except TypeError:
+            policy = helper(profile_id)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise PreflightError(
+                f"profile {profile_id} model policy is invalid: {exc}"
+            ) from exc
+        if not isinstance(policy, Mapping):
+            raise PreflightError(f"profile {profile_id} model policy must be a mapping")
+        return policy
+
+    defaults = models_doc.get("profile_model_defaults")
+    if not isinstance(defaults, Mapping) or not defaults:
+        raise PreflightError("config/models.yml must define profile_model_defaults")
+    overrides = models_doc.get("profile_model_overrides", {})
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, Mapping):
+        raise PreflightError("config/models.yml profile_model_overrides must be a mapping")
+    override = overrides.get(profile_id, {})
+    if override is None:
+        override = {}
+    if not isinstance(override, Mapping):
+        raise PreflightError(f"profile {profile_id} model override must be a mapping")
+    return _deep_merge(defaults, override)
+
+
+def _resolve_model_block(
+    profile_id: str,
+    models_doc: Mapping[str, Any],
+) -> Mapping[str, Any] | None:
+    helper = getattr(runtime_config, "resolve_model_block", None)
+    if not callable(helper):
+        return None
+    try:
+        block = helper(profile_id, models_doc)
+    except TypeError:
+        block = helper(profile_id)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PreflightError(
+            f"profile {profile_id} model provider resolution failed: {exc}"
+        ) from exc
+    if not isinstance(block, Mapping):
+        raise PreflightError(f"profile {profile_id} model block must be a mapping")
+    return block
+
+
+def _validate_model_registry() -> tuple[int, str, set[str]]:
+    models_doc, profiles_doc = _load_registry()
+    defaults = models_doc.get("profile_model_defaults")
+    if not isinstance(defaults, Mapping) or not defaults:
+        raise PreflightError("config/models.yml must define profile_model_defaults")
+    default_alias = str(defaults.get("default_alias", "")).strip()
+    if not default_alias:
+        raise PreflightError("config/models.yml profile_model_defaults.default_alias is required")
+
+    providers = models_doc.get("providers")
+    aliases = models_doc.get("model_aliases")
+    if not isinstance(providers, Mapping) or not providers:
+        raise PreflightError("config/models.yml must define providers")
+    if not isinstance(aliases, Mapping) or not aliases:
+        raise PreflightError("config/models.yml must define model_aliases")
+
+    profile_defaults = profiles_doc.get("profile_defaults", {})
+    if not isinstance(profile_defaults, Mapping):
+        raise PreflightError("config/profiles.yml profile_defaults must be a mapping")
+    profiles = profiles_doc.get("profiles")
+    if not isinstance(profiles, Mapping):
+        raise PreflightError("config/profiles.yml must define profiles")
+
+    profile_ids = _profile_ids(profiles_doc)
+    first_provider = ""
+    used_providers: set[str] = set()
+    for profile_id in profile_ids:
+        profile = profiles.get(profile_id)
+        if not isinstance(profile, Mapping):
+            raise PreflightError(f"config/profiles.yml profile {profile_id} must be a mapping")
+
+        policy = _effective_policy(profile_id, models_doc)
+        alias_name = str(policy.get("default_alias", "")).strip()
+        if not alias_name:
+            raise PreflightError(f"profile {profile_id} effective default_alias is required")
+        alias = aliases.get(alias_name)
+        if not isinstance(alias, Mapping):
+            raise PreflightError(
+                f"profile {profile_id} references unknown model alias: {alias_name}"
+            )
+        provider_id = str(alias.get("provider_id", "")).strip().lower()
+        if not str(alias.get("upstream_model", "")).strip():
+            raise PreflightError(f"model alias {alias_name} upstream_model is required")
+        if not provider_id:
+            raise PreflightError(f"model alias {alias_name} provider_id is required")
+        if provider_id not in _ALLOWED_PROVIDERS:
+            raise PreflightError(f"unknown model provider: {provider_id}")
+        provider = providers.get(provider_id)
+        if not isinstance(provider, Mapping):
+            raise PreflightError(
+                f"model alias {alias_name} references unknown provider: {provider_id}"
+            )
+        if provider.get("enabled") is not True:
+            raise PreflightError(f"model provider {provider_id} is disabled")
+        if not str(provider.get("base_url", "")).strip():
+            raise PreflightError(f"model provider {provider_id} base_url is required")
+        if not str(provider.get("api_mode", "")).strip():
+            raise PreflightError(f"model provider {provider_id} api_mode is required")
+
+        classification = profile.get(
+            "default_classification",
+            profile_defaults.get("default_classification"),
+        )
+        classification = str(classification or "").strip().upper()
+        if not classification:
+            raise PreflightError(f"profile {profile_id} default_classification is required")
+        allowed_classifications = alias.get("allowed_classifications")
+        if not isinstance(allowed_classifications, (list, tuple)):
+            raise PreflightError(
+                f"model alias {alias_name} allowed_classifications is required"
+            )
+        normalized_classifications = {
+            str(item).strip().upper() for item in allowed_classifications
+        }
+        if classification not in normalized_classifications:
+            raise PreflightError(
+                f"profile {profile_id} classification {classification} is not allowed "
+                f"for model alias {alias_name}"
+            )
+
+        allowed_model_providers = profile.get(
+            "allowed_model_providers",
+            profile_defaults.get("allowed_model_providers"),
+        )
+        if allowed_model_providers is not None and not isinstance(
+            allowed_model_providers, (list, tuple)
+        ):
+            raise PreflightError(
+                f"profile {profile_id} allowed_model_providers must be a list"
+            )
+        if isinstance(allowed_model_providers, (list, tuple)):
+            normalized_providers = {
+                str(item).strip().lower() for item in allowed_model_providers
+            }
+            if provider_id not in normalized_providers:
+                raise PreflightError(
+                    f"profile {profile_id} does not allow model provider {provider_id}"
+                )
+
+        resolved_block = _resolve_model_block(profile_id, models_doc)
+        if resolved_block is not None:
+            if not str(resolved_block.get("default", "")).strip():
+                raise PreflightError(f"profile {profile_id} resolved model is empty")
+            if str(resolved_block.get("provider", "")).strip().lower() != provider_id:
+                raise PreflightError(
+                    f"profile {profile_id} resolved provider does not match alias {alias_name}"
+                )
+            if not str(resolved_block.get("api_mode", "")).strip():
+                raise PreflightError(f"profile {profile_id} resolved api_mode is empty")
+        used_providers.add(provider_id)
+        if not first_provider:
+            first_provider = provider_id
+
+    if not first_provider:
+        raise PreflightError("config/profiles.yml must define at least one profile")
+    return len(profile_ids), first_provider, used_providers
+
+
+def _normalize_legacy_provider(raw: str) -> str:
+    value = str(raw).strip().lower()
+    if not value:
+        raise PreflightError("HERMES_MODEL_PROVIDER cannot be empty")
+    if value not in _ALLOWED_PROVIDERS and value not in _LEGACY_PROVIDER_MAP:
+        raise PreflightError(f"unknown model provider: {raw}")
+
+    helper = getattr(runtime_config, "normalize_model_provider", None)
+    if callable(helper):
+        try:
+            try:
+                normalized = helper(value, allow_legacy=True)
+            except TypeError:
+                normalized = helper(value)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise PreflightError(f"unknown model provider: {raw}") from exc
+    else:
+        normalized = _LEGACY_PROVIDER_MAP.get(value, value)
+    normalized = str(normalized).strip().lower()
+    if normalized not in _ALLOWED_PROVIDERS:
+        raise PreflightError(f"unknown model provider: {raw}")
+    return normalized
+
+
+def _parse_custom_providers(raw: str) -> list[dict[str, Any]]:
+    parser = getattr(runtime_config, "parse_custom_providers", None)
+    if callable(parser):
+        try:
+            parsed = parser(raw)
+        except (ValueError, TypeError) as exc:
+            raise PreflightError(str(exc)) from exc
+        if not isinstance(parsed, list):
+            raise PreflightError("HERMES_CUSTOM_PROVIDERS_JSON must be a JSON array")
+        return parsed
+
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise PreflightError("HERMES_CUSTOM_PROVIDERS_JSON is not valid JSON") from exc
+    if not isinstance(parsed, list):
+        raise PreflightError("HERMES_CUSTOM_PROVIDERS_JSON must be a JSON array")
+    providers: list[dict[str, Any]] = []
+    for item in parsed:
+        if not isinstance(item, Mapping):
+            raise PreflightError("each custom provider must be an object")
+        name = str(item.get("name", "")).strip()
+        base_url = str(item.get("base_url", "")).strip()
+        if not name or not base_url:
+            raise PreflightError("each custom provider requires name and base_url")
+        provider: dict[str, Any] = {"name": name, "base_url": base_url}
+        key_env = str(item.get("key_env", "")).strip()
+        if key_env:
+            provider["key_env"] = key_env
+        provider["api_mode"] = (
+            str(item.get("api_mode", "chat_completions")).strip() or "chat_completions"
+        )
+        providers.append(provider)
+    return providers
 
 
 def _required(env: Mapping[str, str], name: str) -> str:
@@ -80,39 +396,38 @@ def _validate_cursor_direct(env: Mapping[str, str]) -> None:
         raise PreflightError("node is required")
 
 
-def _validate_model_provider(env: Mapping[str, str]) -> list[dict[str, object]]:
+def _validate_model_provider(
+    env: Mapping[str, str],
+) -> tuple[list[dict[str, Any]], str | None, bool]:
+    custom_configured = "HERMES_CUSTOM_PROVIDERS_JSON" in env
     custom_raw = str(env.get("HERMES_CUSTOM_PROVIDERS_JSON", "")).strip()
-    custom_providers: list[dict[str, object]] = []
-    if custom_raw:
-        try:
-            custom_providers = parse_custom_providers(custom_raw)
-        except ValueError as exc:
-            raise PreflightError(str(exc)) from exc
+    custom_providers: list[dict[str, Any]] = []
+    if custom_configured:
+        custom_providers = _parse_custom_providers(custom_raw)
         for provider in custom_providers:
             key_env = str(provider.get("key_env", "")).strip()
             if key_env and not str(env.get(key_env, "")).strip():
                 raise PreflightError(f"{key_env} is required")
 
-    model_provider = normalize_model_provider(str(env.get("HERMES_MODEL_PROVIDER", "")))
-    if model_provider not in {"cursor", "opencodex"}:
-        raise PreflightError(f"unsupported model provider: {model_provider}")
-    # Legacy provider values normalize to the consolidated opencodex provider.
-
-    return custom_providers
+    explicit_provider: str | None = None
+    if "HERMES_MODEL_PROVIDER" in env:
+        explicit_provider = _normalize_legacy_provider(
+            str(env.get("HERMES_MODEL_PROVIDER", ""))
+        )
+    return custom_providers, explicit_provider, custom_configured
 
 
 def validate_environment(
     env: Mapping[str, str] | None = None,
     *,
     require_api_server_key: bool = False,
-) -> dict[str, str | int]:
+) -> dict[str, str | int | bool]:
     values = env if env is not None else os.environ
     for name in (
         "DISCORD_BOT_TOKEN",
         "DISCORD_GUILD_ID",
         "DISCORD_GENERAL_CHANNEL_ID",
         "DISCORD_CALENDAR_CHANNEL_ID",
-        "HERMES_MODEL",
         "GOOGLE_CALENDAR_ID",
     ):
         _required(values, name)
@@ -122,8 +437,29 @@ def validate_environment(
         if len(api_server_key) < 16:
             raise PreflightError("API_SERVER_KEY must be at least 16 characters")
 
-    _validate_cursor_direct(values)
-    custom_providers = _validate_model_provider(values)
+    registry_profile_count, registry_provider, used_providers = _validate_model_registry()
+    custom_providers, explicit_provider, legacy_custom = _validate_model_provider(values)
+
+    # Legacy provider override participates in used-provider health/credential gating.
+    gated_providers = set(used_providers)
+    if explicit_provider:
+        gated_providers.add(explicit_provider)
+
+    cursor_direct_status = "not_required"
+    if "cursor" in gated_providers:
+        _validate_cursor_direct(values)
+        cursor_direct_status = "ready"
+
+    if "opencodex" in gated_providers:
+        opencodex_key = str(values.get("HERMES_OPENCODEX_KEY", "")).strip()
+        key_file = str(values.get("HERMES_OPENCODEX_KEY_FILE", "")).strip()
+        if not opencodex_key and not key_file:
+            raise PreflightError(
+                "HERMES_OPENCODEX_KEY or HERMES_OPENCODEX_KEY_FILE is required when "
+                "opencodex profiles are in use"
+            )
+        if key_file and not opencodex_key:
+            _required_non_empty_file(values, "HERMES_OPENCODEX_KEY_FILE")
 
     provider_name = str(values.get("CALENDAR_PROVIDER", "google")).strip().lower()
     inline_json = str(values.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")).strip()
@@ -159,14 +495,26 @@ def validate_environment(
                 "install google-auth[requests] or ensure runtime requirements are installed"
             ) from exc
 
+    legacy_model_override = any(
+        name in values
+        for name in (
+            "HERMES_MODEL",
+            "HERMES_MODEL_PROVIDER",
+            "OPENAI_BASE_URL",
+            "HERMES_CUSTOM_PROVIDERS_JSON",
+        )
+    )
     return {
         "calendar_credentials": credential_source,
         "timezone": str(values.get("HERMES_TIMEZONE", "Asia/Tokyo")),
-        "cursor_direct": "ready",
+        "cursor_direct": cursor_direct_status,
+        "used_model_providers": ",".join(sorted(gated_providers)),
         "custom_providers_count": len(custom_providers),
-        "model_provider": normalize_model_provider(
-            str(values.get("HERMES_MODEL_PROVIDER", ""))
-        ),
+        "model_provider": explicit_provider or registry_provider,
+        "model_registry_profiles": registry_profile_count,
+        "legacy_model_provider": "HERMES_MODEL_PROVIDER" in values,
+        "legacy_custom_providers": legacy_custom,
+        "legacy_model_override": legacy_model_override,
     }
 
 

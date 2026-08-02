@@ -205,9 +205,18 @@ def validate_profiles(
 def validate_models(
     models_doc: dict[str, Any], profile_ids: set[str], errors: list[str]
 ) -> None:
-    providers = models_doc.get("providers", {})
-    aliases = models_doc.get("model_aliases", {})
-    policies = models_doc.get("profile_model_policies", {})
+    providers_value = models_doc.get("providers", {})
+    aliases_value = models_doc.get("model_aliases", {})
+    if not isinstance(providers_value, dict):
+        add_error(errors, "config/models.yml.providers", "must be a mapping")
+        providers: dict[str, Any] = {}
+    else:
+        providers = providers_value
+    if not isinstance(aliases_value, dict):
+        add_error(errors, "config/models.yml.model_aliases", "must be a mapping")
+        aliases: dict[str, Any] = {}
+    else:
+        aliases = aliases_value
 
     if set(providers) != ALLOWED_MODEL_PROVIDERS:
         add_error(
@@ -216,7 +225,8 @@ def validate_models(
             "must define exactly {cursor, opencodex}",
         )
 
-    cursor = providers.get("cursor", {})
+    cursor_value = providers.get("cursor", {})
+    cursor = cursor_value if isinstance(cursor_value, dict) else {}
     direct_contract = {
         "type": "hermes_model_provider_plugin",
         "plugin_name": "cursor",
@@ -238,55 +248,240 @@ def validate_models(
                 f"must equal {expected!r}",
             )
 
+    opencodex_value = providers.get("opencodex", {})
+    opencodex = opencodex_value if isinstance(opencodex_value, dict) else {}
+    opencodex_contract = {
+        "type": "hermes_model_provider_plugin",
+        "plugin_name": "opencodex",
+        "enabled": True,
+        "base_url": "http://127.0.0.1:10100/v1",
+        "api_mode": "codex_responses",
+        "health_url": "http://127.0.0.1:10100/healthz",
+        "api_key_env": "HERMES_OPENCODEX_KEY",
+    }
+    for field, expected in opencodex_contract.items():
+        if opencodex.get(field) != expected:
+            add_error(
+                errors,
+                f"config/models.yml.providers.opencodex.{field}",
+                f"must equal {expected!r}",
+            )
+
     composer_alias = "cursor-model-composer-2-5@1"
     composer = aliases.get(composer_alias, {})
-    if composer.get("provider_id") != "cursor" or composer.get("upstream_model") != composer_alias:
+    if not isinstance(composer, dict) or (
+        composer.get("provider_id") != "cursor"
+        or composer.get("upstream_model") != composer_alias
+    ):
         add_error(
             errors,
             f"config/models.yml.model_aliases.{composer_alias}",
             "must preserve the certified Composer 2.5 alias across the Hermes boundary",
         )
 
-    if set(policies) != profile_ids:
-        add_error(errors, "config/models.yml.profile_model_policies", "must cover every profile")
-
-    for alias, model in aliases.items():
-        if model.get("provider_id") not in providers:
-            add_error(errors, f"model_aliases.{alias}", "references unknown provider")
-        if "RESTRICTED" in model.get("allowed_classifications", []):
-            add_error(errors, f"model_aliases.{alias}", "RESTRICTED model egress is forbidden")
+    for alias, model_value in aliases.items():
+        alias_path = f"model_aliases.{alias}"
+        if not isinstance(model_value, dict):
+            add_error(errors, alias_path, "must be a mapping")
+            continue
+        provider_id = model_value.get("provider_id")
+        if not isinstance(provider_id, str) or provider_id not in ALLOWED_MODEL_PROVIDERS:
+            add_error(errors, alias_path, "references unknown provider")
+        classifications = model_value.get("allowed_classifications", [])
+        if not isinstance(classifications, list):
+            classifications = []
+        if "RESTRICTED" in classifications:
+            add_error(errors, alias_path, "RESTRICTED model egress is forbidden")
         if (
-            model.get("provider_id") == "cursor"
-            and "CONFIDENTIAL" in model.get("allowed_classifications", [])
-            and not model.get("certification_scope")
+            provider_id == "cursor"
+            and "CONFIDENTIAL" in classifications
+            and not model_value.get("certification_scope")
         ):
             add_error(
                 errors,
-                f"model_aliases.{alias}.certification_scope",
+                f"{alias_path}.certification_scope",
                 "confidential Cursor alias requires explicit certification scope",
             )
 
-    for profile_id, policy in policies.items():
-        selectable = policy.get("selectable_aliases", [])
-        unknown = set(selectable) - set(aliases)
+    if "profile_model_policies" in models_doc:
+        add_error(
+            errors,
+            "config/models.yml.profile_model_policies",
+            "is obsolete; use profile_model_defaults and profile_model_overrides",
+        )
+
+    if "profile_model_defaults" not in models_doc:
+        add_error(errors, "config/models.yml.profile_model_defaults", "is required")
+        defaults: dict[str, Any] = {}
+    else:
+        defaults_value = models_doc["profile_model_defaults"]
+        if not isinstance(defaults_value, dict):
+            add_error(
+                errors,
+                "config/models.yml.profile_model_defaults",
+                "must be a mapping",
+            )
+            defaults = {}
+        else:
+            defaults = defaults_value
+
+    if "profile_model_overrides" not in models_doc:
+        add_error(errors, "config/models.yml.profile_model_overrides", "is required")
+        overrides: dict[str, Any] = {}
+    else:
+        overrides_value = models_doc["profile_model_overrides"]
+        if not isinstance(overrides_value, dict):
+            add_error(
+                errors,
+                "config/models.yml.profile_model_overrides",
+                "must be a mapping",
+            )
+            overrides = {}
+        else:
+            overrides = overrides_value
+
+    def validate_policy(policy: Any, path: str, *, require_fields: bool) -> None:
+        if not isinstance(policy, dict):
+            add_error(errors, path, "must be a mapping")
+            return
+
+        if require_fields and "default_alias" not in policy:
+            add_error(errors, f"{path}.default_alias", "is required")
+        if "selectable_aliases" not in policy:
+            if require_fields:
+                add_error(errors, f"{path}.selectable_aliases", "is required")
+            selectable: list[Any] = []
+        else:
+            selectable_value = policy["selectable_aliases"]
+            if not isinstance(selectable_value, list):
+                add_error(errors, f"{path}.selectable_aliases", "must be a list")
+                selectable = []
+            else:
+                selectable = selectable_value
+
+        string_selectable = {item for item in selectable if isinstance(item, str)}
+        invalid_selectable = [item for item in selectable if not isinstance(item, str)]
+        if invalid_selectable:
+            add_error(
+                errors,
+                f"{path}.selectable_aliases",
+                f"unknown aliases: {invalid_selectable!r}",
+            )
+        unknown = string_selectable - set(aliases)
         if cursor.get("dynamic_models") is True:
             unknown.discard("cursor-model-*")
         if unknown:
             add_error(
                 errors,
-                f"profile_model_policies.{profile_id}",
+                f"{path}.selectable_aliases",
                 f"unknown aliases: {sorted(unknown)}",
             )
-        if policy.get("default_alias") not in selectable:
-            add_error(errors, f"profile_model_policies.{profile_id}", "default must be selectable")
-        if not any(aliases.get(alias, {}).get("provider_id") == "cursor" for alias in selectable):
-            add_error(errors, f"profile_model_policies.{profile_id}", "must expose a Cursor alias")
 
-    for policy_id, policy in models_doc.get("moa_policies", {}).items():
+        default_alias = policy.get("default_alias")
+        if "default_alias" in policy and default_alias not in selectable:
+            add_error(errors, f"{path}.default_alias", "must be selectable")
+        if default_alias is not None:
+            if not isinstance(default_alias, str):
+                add_error(
+                    errors,
+                    f"{path}.default_alias",
+                    "must resolve to a model alias",
+                )
+            else:
+                default_model = aliases.get(default_alias)
+                if not isinstance(default_model, dict):
+                    add_error(
+                        errors,
+                        f"{path}.default_alias",
+                        "must resolve to a model alias",
+                    )
+                else:
+                    provider_id = default_model.get("provider_id")
+                    if (
+                        not isinstance(provider_id, str)
+                        or provider_id not in ALLOWED_MODEL_PROVIDERS
+                    ):
+                        add_error(
+                            errors,
+                            f"{path}.default_alias",
+                            "references unknown provider",
+                        )
+                    else:
+                        provider = providers.get(provider_id)
+                        if not isinstance(provider, dict):
+                            add_error(
+                                errors,
+                                f"{path}.default_alias",
+                                "references unknown provider",
+                            )
+                        elif provider.get("enabled") is not True:
+                            add_error(
+                                errors,
+                                f"{path}.default_alias",
+                                "provider is disabled",
+                            )
+
+        exposes_cursor = any(
+            item == "cursor-model-*" and cursor.get("dynamic_models") is True
+            or isinstance(aliases.get(item), dict)
+            and aliases[item].get("provider_id") == "cursor"
+            for item in string_selectable
+        )
+        if not exposes_cursor:
+            add_error(errors, path, "must expose a Cursor alias")
+
+    validate_policy(
+        defaults,
+        "config/models.yml.profile_model_defaults",
+        require_fields=True,
+    )
+
+    def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+        merged = dict(base)
+        for key, value in override.items():
+            if isinstance(merged.get(key), dict) and isinstance(value, dict):
+                merged[key] = deep_merge(merged[key], value)
+            else:
+                merged[key] = value
+        return merged
+
+    unknown_override_profiles = set(overrides) - profile_ids
+    for profile_id in sorted(unknown_override_profiles):
+        add_error(
+            errors,
+            f"config/models.yml.profile_model_overrides.{profile_id}",
+            "references unknown profile",
+        )
+    for profile_id in sorted(profile_ids):
+        override = overrides.get(profile_id, {})
+        if not isinstance(override, dict):
+            add_error(
+                errors,
+                f"config/models.yml.profile_model_overrides.{profile_id}",
+                "must be a mapping",
+            )
+            override = {}
+        effective = deep_merge(defaults, override)
+        validate_policy(
+            effective,
+            f"config/models.yml.profile_model_overrides.{profile_id}",
+            require_fields=True,
+        )
+
+    moa_policies = models_doc.get("moa_policies", {})
+    if not isinstance(moa_policies, dict):
+        add_error(errors, "config/models.yml.moa_policies", "must be a mapping")
+        moa_policies = {}
+    for policy_id, policy_value in moa_policies.items():
+        policy = policy_value if isinstance(policy_value, dict) else {}
         refs = policy.get("reference_model_aliases", [])
-        if not 2 <= len(refs) <= 4:
+        if not isinstance(refs, list) or not 2 <= len(refs) <= 4:
             add_error(errors, f"moa_policies.{policy_id}", "must use 2 to 4 reference aliases")
-        unknown = (set(refs) | {policy.get("aggregator_alias")}) - set(aliases)
+        refs_set = {ref for ref in refs if isinstance(ref, str)}
+        aggregator = policy.get("aggregator_alias")
+        unknown = refs_set - set(aliases)
+        if not isinstance(aggregator, str) or aggregator not in aliases:
+            unknown.add(aggregator if isinstance(aggregator, str) else repr(aggregator))
         if unknown:
             add_error(errors, f"moa_policies.{policy_id}", f"unknown aliases: {sorted(unknown)}")
 
@@ -346,6 +541,16 @@ def validate_cursor_direct_package(root: Path, errors: list[str]) -> None:
                     f"{label} is not pinned in sync script",
                 )
 
+
+
+def validate_opencodex_package(root: Path, errors: list[str]) -> None:
+    required = (
+        "opencodex/provider-plugin/opencodex/plugin.yaml",
+        "opencodex/provider-plugin/opencodex/__init__.py",
+    )
+    for relative in required:
+        if not (root / relative).is_file():
+            add_error(errors, relative, "required OpenCodex provider artifact is missing")
 
 def validate_toolsets(
     toolsets_doc: dict[str, Any],
@@ -459,6 +664,7 @@ def validate_package(root: Path) -> list[str]:
     validate_toolsets(toolsets_doc, profiles_doc, profile_ids, errors)
     validate_openapi(root, errors)
     validate_cursor_direct_package(root, errors)
+    validate_opencodex_package(root, errors)
 
     permission_profiles = set(permissions_doc.get("profile_permissions", {}))
     if permission_profiles != profile_ids:

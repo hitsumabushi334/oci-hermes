@@ -11,6 +11,7 @@ def test_all_primary_units_apply_baseline_hardening() -> None:
         "hermes-gateway.service",
         "hermes-profile-manager.service",
         "hermes-shared-reference.service",
+        "opencodex.service",
     }
     required = {
         "NoNewPrivileges=true",
