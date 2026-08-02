@@ -1,5 +1,5 @@
 [Unit]
-Description=OpenCodex Hermes model-provider gateway
+Description=OpenCodex local model provider
 After=network-online.target
 Wants=network-online.target
 # Install this unit system-wide at /etc/systemd/system/opencodex.service.
@@ -7,15 +7,13 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# The hermes account may use /usr/sbin/nologin; systemd starts ExecStart
-# directly and therefore does not require an interactive login shell.
-User=hermes
-Group=hermes
-WorkingDirectory=/opt/opencodex
-EnvironmentFile=-/etc/hermes-secretary/opencodex.env
-Environment=OPENCODEX_HOST=127.0.0.1
-Environment=OPENCODEX_PORT=10100
-ExecStart=/opt/opencodex/bin/opencodex-gateway --host 127.0.0.1 --port 10100
+User=opencodex
+Group=opencodex
+WorkingDirectory=/var/lib/opencodex
+Environment=OPENCODEX_HOME=/var/lib/opencodex
+Environment=OCX_SERVICE=1
+Environment=PATH=/opt/opencodex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/opt/opencodex/bin/ocx start --port 10100
 Restart=on-failure
 RestartSec=5s
 StartLimitIntervalSec=300
@@ -32,6 +30,9 @@ RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ReadOnlyPaths=/etc/hermes-secretary
+StateDirectory=opencodex
+LogsDirectory=opencodex
+ReadWritePaths=/var/lib/opencodex /var/log/opencodex
 MemoryMax=2G
 TasksMax=256
 TimeoutStopSec=30

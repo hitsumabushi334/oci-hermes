@@ -45,3 +45,11 @@ def test_runbook_uses_plugin_autostart_and_fail_closed_aliases() -> None:
     assert "Cursor AgentService requests execution" in runbook
     assert "Cursor CLI" not in runbook
     assert "cursor-api-proxy" not in runbook
+    assert "opencodex-gateway" not in runbook
+    assert "Message Content Intent" in runbook
+    assert "when profiles resolve" in runbook.lower()
+
+
+def test_opencodex_unit_is_part_of_primary_systemd_set() -> None:
+    opencodex = (SYSTEMD / "opencodex.service").read_text(encoding="utf-8")
+    assert "opencodex-gateway" not in opencodex

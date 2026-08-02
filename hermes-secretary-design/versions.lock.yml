@@ -14,3 +14,14 @@ cursor_direct_provider:
   agent_proto_blob: 766ee0c9419776c0c2f4d3d1cca53cc198a69840
   artifact_path: cursor/provider-plugin/cursor
   update_gate: canary_contract_suite
+
+opencodex:
+  version: "2.9.1"
+  package: "@bitkyc08/opencodex"
+  binary: ocx
+  install_prefix: /opt/opencodex
+  home: /var/lib/opencodex
+  listen: "127.0.0.1:10100"
+  health_url: "http://127.0.0.1:10100/healthz"
+  responses_url: "http://127.0.0.1:10100/v1/responses"
+  update_gate: canary_contract_suite

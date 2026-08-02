@@ -6,6 +6,15 @@ Every Profile must load the self-contained `secretary_time` plugin. Copy `plugin
 
 The plugin registers `secretary_current_datetime`. Calls default to `Asia/Tokyo`; pass an explicit IANA timezone only when the user requests another timezone. Verify with `hermes tools` and a live tool call before enabling Discord traffic.
 
+## Discord prerequisites
+
+Enable **Message Content Intent** in the Discord Developer Portal before routing production traffic:
+
+1. Open the Bot application in the Developer Portal.
+2. Go to **Bot → Privileged Gateway Intents**.
+3. Turn **Message Content Intent** **ON**.
+
+Without this intent, Hermes cannot read ordinary channel messages and the gateway will only see mentions. With the intent enabled, `general` and `calendar` are configured as **mention-free** channels via `discord.free_response_channels` (derived from `DISCORD_GENERAL_CHANNEL_ID` and `DISCORD_CALENDAR_CHANNEL_ID`). Other Discord routes keep `require_mention: true`.
 
 ## Model/provider registry
 
@@ -24,19 +33,78 @@ provider typos. `HERMES_MODEL`, `HERMES_MODEL_PROVIDER`, `OPENAI_BASE_URL`, and
 truth. If present, they are validated only as an explicit legacy path after
 registry resolution.
 
-OpenCodex is a local loopback provider on `127.0.0.1:10100`; verify it separately:
+Provider credentials are **profile-conditional**:
 
-```bash
-curl --fail http://127.0.0.1:10100/healthz
-```
+- **OpenCodex** is required only when generated profiles resolve to `opencodex` (the default registry).
+- **Cursor Direct** is required only when generated profiles resolve to `cursor`.
 
-Its health is independent of Cursor Direct on `127.0.0.1:8764`: an OpenCodex
+## OpenCodex loopback provider
+
+OpenCodex is a local loopback gateway on `127.0.0.1:10100`. Hermes uses
+`HERMES_OPENCODEX_KEY` (or `HERMES_OPENCODEX_KEY_FILE`) as a Hermes-only local placeholder to satisfy the api_key runtime path — not a vendor credential and not an OpenCodex upstream/API auth token. Vendor upstream credentials are owned by OpenCodex itself.
+
+### Install and init (distinguish installed vs authenticated)
+
+1. **Pin install** the npm package from `versions.lock.yml` (currently `@bitkyc08/opencodex@2.9.1`) into `/opt/opencodex`:
+
+   ```bash
+   sudo npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.9.1
+   ```
+
+   Install prefix is `/opt/opencodex`. Runtime state uses `OPENCODEX_HOME=/var/lib/opencodex` (same as the systemd unit). After install, `/opt/opencodex/bin/ocx` must exist. **Installed** means the binary and systemd unit are present; it does not mean upstream auth is complete.
+
+2. **Initialize OpenCodex state** (interactive, as the `opencodex` user):
+
+   ```bash
+   sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx init
+   sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx login
+   ```
+
+   `ocx init` prepares local state. `ocx login` completes vendor authentication. A host can be **installed** but **not authenticated** until `ocx login` succeeds.
+
+3. **Enable the system unit** (installed by `deployment/oci/install.sh`):
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now opencodex.service
+   ```
+
+4. **Health check** (process up):
+
+   ```bash
+   curl --fail http://127.0.0.1:10100/healthz
+   ```
+
+5. **Authenticated canary** (low-quota `POST /v1/responses`):
+
+   ```bash
+   curl --fail -X POST http://127.0.0.1:10100/v1/responses \
+     -H "Authorization: Bearer ${HERMES_OPENCODEX_KEY}" \
+     -H "Content-Type: application/json" \
+     -d '{"model":"gpt-5.6-sol","input":"ping","max_output_tokens":1}'
+   ```
+
+   `/healthz` succeeding with a failed canary means **installed but NOT PASS for deploy-ready** until authentication is fixed.
+
+6. **Hermes → OpenCodex E2E canary** (required; direct OpenCodex success is not enough):
+
+   ```bash
+   curl --fail -X POST "${HERMES_GATEWAY_BASE_URL:-http://127.0.0.1:8642}/v1/chat/completions" \
+     -H "Authorization: Bearer ${API_SERVER_KEY}" \
+     -H "Content-Type: application/json" \
+     -d '{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Reply exactly OK"}],"stream":false,"max_tokens":16}'
+   ```
+
+   Expect HTTP 2xx and a non-empty `choices[0].message.content`. This path exercises
+   Hermes → OpenCodex provider plugin → OpenCodex → upstream model.
+
+OpenCodex health is independent of Cursor Direct on `127.0.0.1:8764`: an OpenCodex
 failure must not block Cursor-only readiness, and a Cursor failure must not block
-OpenCodex-only readiness. Do not place upstream vendor credentials in the
-gateway environment; `HERMES_OPENCODEX_KEY` is only the local loopback key when
-the provider requires one.
+OpenCodex-only readiness.
 
-## Cursor Direct provider
+The systemd unit runs `/opt/opencodex/bin/ocx start --port 10100` (not a separate standalone gateway binary).
+
+## Cursor Direct provider (only when profiles resolve to cursor)
 
 Install `cursor/provider-plugin/cursor/` under
 `$HERMES_HOME/plugins/model-providers/cursor/` and copy the path-only values
@@ -49,7 +117,7 @@ separate Cursor systemd service.
 
 The bridge binds only to `127.0.0.1:8764`. A foreign listener, stale bundle,
 missing credential path, startup timeout, or unavailable model leaves Cursor
-aliases fail-closed without blocking the primary Opencodex/builtin provider.
+aliases fail-closed without blocking OpenCodex-only profiles.
 
 ## Tool boundary
 
@@ -65,13 +133,12 @@ credential values.
 ## Verification
 
 1. `GET /health` must return service `hermes-cursor-direct`, protocol 1, and
-   the installed bundle digest.
+   the installed bundle digest (Cursor profiles only).
 2. Authenticated `GET /v1/models` must list
-   `cursor-model-composer-2-5@1` and no raw wire IDs.
+   `cursor-model-composer-2-5@1` and no raw wire IDs (Cursor profiles only).
 3. A non-interactive Hermes CLI turn must show more than one SSE content delta.
 4. A forced file-read prompt must produce a Hermes `read_file` tool call and
    complete after the result is returned on the same Cursor stream.
 5. RESTRICTED data remains denied for every external Cursor alias.
 
-Keep the three ordinary Hermes services hardened with the checked-in systemd
-units. The Cursor provider needs no additional service enablement.
+Keep the checked-in systemd units hardened. Enable `opencodex.service` when OpenCodex profiles are in use; the Cursor provider needs no additional service enablement beyond plugin autostart.

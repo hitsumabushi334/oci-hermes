@@ -11,7 +11,6 @@ from typing import Any
 
 import yaml
 
-
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
 LEGACY_PROVIDER_MAP = {
@@ -35,14 +34,18 @@ class RuntimeSettings:
     custom_providers_json: str = ""
     cursor_direct_host: str = "127.0.0.1"
     cursor_direct_port: int = 8764
+    # None means derive from general+calendar channel IDs.
+    free_response_channel_ids: tuple[str, ...] | None = None
 
     @classmethod
     def from_environment(cls) -> RuntimeSettings:
         """Read runtime settings without requiring legacy model environment values."""
+        general_channel_id = os.environ["DISCORD_GENERAL_CHANNEL_ID"]
+        calendar_channel_id = os.environ["DISCORD_CALENDAR_CHANNEL_ID"]
         return cls(
             discord_guild_id=os.environ["DISCORD_GUILD_ID"],
-            general_channel_id=os.environ["DISCORD_GENERAL_CHANNEL_ID"],
-            calendar_channel_id=os.environ["DISCORD_CALENDAR_CHANNEL_ID"],
+            general_channel_id=general_channel_id,
+            calendar_channel_id=calendar_channel_id,
             api_key=os.getenv("HERMES_API_KEY", ""),
             # These four values are retained solely for an explicit legacy override.
             model=os.getenv("HERMES_MODEL", ""),
@@ -53,7 +56,29 @@ class RuntimeSettings:
             custom_providers_json=os.getenv("HERMES_CUSTOM_PROVIDERS_JSON", ""),
             cursor_direct_host=os.getenv("HERMES_CURSOR_DIRECT_HOST", "127.0.0.1"),
             cursor_direct_port=int(os.getenv("HERMES_CURSOR_DIRECT_PORT", "8764")),
+            free_response_channel_ids=_parse_free_response_channels(
+                os.getenv("DISCORD_FREE_RESPONSE_CHANNELS")
+            ),
         )
+
+
+
+def _parse_free_response_channels(raw: str | None) -> tuple[str, ...] | None:
+    """Parse Hermes DISCORD_FREE_RESPONSE_CHANNELS (comma-separated IDs).
+
+    Unset/blank means the generator should derive general+calendar defaults.
+    A non-empty value is an explicit override written into config.yaml.
+    """
+    if raw is None:
+        return None
+    parts = tuple(part.strip() for part in str(raw).split(",") if part.strip())
+    return parts or None
+
+
+def _free_response_channels(settings: RuntimeSettings) -> list[str]:
+    if settings.free_response_channel_ids is not None:
+        return list(settings.free_response_channel_ids)
+    return [settings.general_channel_id, settings.calendar_channel_id]
 
 
 def _config_path(filename: str, config_dir: str | Path | None = None) -> Path:
@@ -325,6 +350,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
                 settings.general_channel_id,
                 settings.calendar_channel_id,
             ],
+            "free_response_channels": _free_response_channels(settings),
             "auto_thread": True,
             "history_backfill": True,
         },

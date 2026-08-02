@@ -26,6 +26,9 @@ def test_runtime_dependency_set_is_exactly_pinned() -> None:
         "artifact_path": "cursor/provider-plugin/cursor",
         "update_gate": "canary_contract_suite",
     }
+    assert lock["opencodex"]["version"] == "2.9.1"
+    assert lock["opencodex"]["package"] == "@bitkyc08/opencodex"
+    assert lock["opencodex"]["binary"] == "ocx"
     assert "cursor_api_proxy" not in lock
     assert "cursor_agent_cli" not in lock
     assert "cursor_adapter" not in lock

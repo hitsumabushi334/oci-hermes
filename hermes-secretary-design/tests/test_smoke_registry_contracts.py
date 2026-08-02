@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 import yaml
 
@@ -10,7 +11,6 @@ from runtime.config import (
     resolve_model_block,
     write_configs,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "deployment" / "oci" / "smoke-test.sh"
@@ -26,7 +26,7 @@ def test_smoke_test_uses_registry_and_independent_provider_health() -> None:
     assert 'for field in ("provider", "default", "base_url", "api_mode")' in text
     assert "uses_opencodex" in text
     assert "uses_cursor" in text
-    assert "opencodex /healthz failed; profiles using opencodex are not ready" in text
+    assert "opencodex readiness failed; profiles using opencodex are not ready" in text
     assert "cursor /health failed; profiles using cursor are not ready" in text
     assert "cursor direct runtime is required for OCI minimal smoke" not in text
     assert "Cursor Direct health skipped (no generated profile uses cursor)" in text
@@ -46,8 +46,11 @@ def test_standard_deploy_registry_emits_api_mode_for_all_profiles(tmp_path: Path
         expected = resolve_model_block(profile_id)
         assert expected["provider"] == "opencodex"
         assert expected["api_mode"] == "codex_responses"
-        parsed = yaml.safe_load(
-            (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
+        parsed = cast(
+            dict[str, object],
+            yaml.safe_load(
+                (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
+            ),
         )
         assert parsed["model"] == expected
 
@@ -73,7 +76,7 @@ def test_provider_health_gates_only_used_profiles() -> None:
         if not ready:
             failures.append(f"{profile_id} provider={provider}")
     if "opencodex" in used and not opencodex_ready:
-        failures.append("opencodex /healthz failed; profiles using opencodex are not ready")
+        failures.append("opencodex readiness failed; profiles using opencodex are not ready")
     if "cursor" in used and not cursor_ready:
         failures.append("cursor /health failed; profiles using cursor are not ready")
 
@@ -82,5 +85,5 @@ def test_provider_health_gates_only_used_profiles() -> None:
         "calendar": False,
         "discussion": False,
     }
-    assert any("opencodex /healthz failed" in item for item in failures)
+    assert any("opencodex readiness failed" in item for item in failures)
     assert not any("cursor /health failed" in item for item in failures)

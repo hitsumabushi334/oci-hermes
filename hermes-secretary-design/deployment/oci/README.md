@@ -1,3 +1,4 @@
+[README.md#F9C9]
 # OCI minimal deployment
 
 このディレクトリは、Hermes Gateway、Discord、Calendar Profile、Researcher Profile、
@@ -13,11 +14,7 @@ OCI Linux に載せるための実行資産です。Calendar の5操作はリポ
 * loopback の Hermes API server を 127.0.0.1:8642 で有効化します。
 * invoke_profile は HERMES_ALLOWED_TARGET_PROFILES にある Profile だけを呼び出します。OCI minimal の
   既定 allowlist は `calendar,researcher` で、general から researcher への deep research 委譲に使います。
-* **Cursor Direct は必須**です。install.sh が design リポジトリの provider plugin を
-  `${HERMES_HOME}/plugins/model-providers/cursor/` に配置し、Node bridge
-  (`runtime/dist/cursor-direct-bridge.mjs`) を起動します。Cursor 用の別 systemd unit は
-  ありません。gateway と同じ `hermes-secretary-minimal.service` が plugin 経由で bridge を
-  管理します。
+* **モデル provider は Profile 解決結果に依存**します。`opencodex` を使う Profile があるときだけ OpenCodex loopback (`127.0.0.1:10100`) と `HERMES_OPENCODEX_KEY` が必要です。`cursor` を使う Profile があるときだけ Cursor Direct plugin と Node bridge (`runtime/dist/cursor-direct-bridge.mjs`) が必要です。Cursor 用の別 systemd unit はなく、gateway と同じ `hermes-secretary-minimal.service` が plugin 経由で bridge を管理します。
 * calendar plugin は CalendarToolset → CalendarService → GoogleCalendarProvider と
   SQLite ReferenceRepository を使います。初回 smoke では CALENDAR_PROVIDER=fake に切り替えられます。
 * `CALENDAR_PROVIDER=google` では Hermes venv に `google-auth[requests]` が入り、
@@ -33,12 +30,11 @@ OCI Linux に載せるための実行資産です。Calendar の5操作はリポ
 1. OCI Ubuntu ARM64 インスタンス（A1 Flex など）と固定 public IP。
 2. Hermes を /opt/hermes/venv に手動でインストール済みで、/opt/hermes/venv/bin/hermes が
    実行可能であること（install.sh は Hermes 本体を入れません）。
-3. **Node.js 20.11 以上**がインストール済みで、`HERMES_CURSOR_DIRECT_NODE`（未設定時は `node`）
-   が実行可能であること。install.sh と smoke-test.sh は Cursor Direct なしでは失敗します
-   （fail closed）。
-4. Discord Bot に対象 Guild の View Channel、Send Messages、Read Message History、
-   Create Public Threads（auto_thread を使う場合）の権限。
-5. Google Calendar API を有効化し、サービスアカウントに対象 Calendar を共有。
+3. **Node.js 20.11 以上**（`cursor` を使う Profile がある場合のみ）。`HERMES_CURSOR_DIRECT_NODE`（未設定時は `node`）が実行可能であること。install.sh / smoke-test.sh は Cursor を使う構成でのみ Node を検証します（fail closed）。
+4. **OpenCodex**（`opencodex` を使う Profile がある場合のみ）。`versions.lock.yml` で pin された `@bitkyc08/opencodex` を `/opt/opencodex` にインストールし、`ocx init` / `ocx login` で upstream 認証を完了すること。`opencodex.service` が `127.0.0.1:10100` で待ち受けること。
+5. Discord Bot に対象 Guild の View Channel、Send Messages、Read Message History、
+   Create Public Threads（auto_thread を使う場合）の権限。**Message Content Intent** を Developer Portal → Bot → Privileged Gateway Intents で **ON** にすること（下記「Discord」参照）。
+6. Google Calendar API を有効化し、サービスアカウントに対象 Calendar を共有。
    サービスアカウント JSON はリポジトリ外の root-only ファイルに置きます。
 
 ## モデルとプロバイダー
@@ -58,26 +54,54 @@ classification 不許可は preflight で fail-closed になります。`HERMES_
 override であり、通常の SoT ではありません。設定する場合も preflight の registry 解決後に
 明示的な Legacy override として検証されます。provider の typo や空値は拒否されます。
 
-### OpenCodex loopback（独立した health）
+### OpenCodex loopback（Profile が opencodex のときのみ必須）
 
-OpenCodex は upstream 認証を所有するローカル gateway で、system-level unit が
-`127.0.0.1:10100` に bind します。Hermes の provider plugin は
-`HERMES_OPENCODEX_KEY`（必要な場合はローカル loopback key）だけを使い、vendor の
-credential を扱いません。起動確認は次で行います。
+OpenCodex は upstream 認証を所有するローカル gateway です。system-level unit
+`opencodex.service` が `/opt/opencodex/bin/ocx start --port 10100` で
+`127.0.0.1:10100` に bind します（スタンドアロンの gateway バイナリは使いません）。
+Hermes の provider plugin は `HERMES_OPENCODEX_KEY`（Hermes api_key runtime を満たすためのローカル placeholder。vendor credential でも OpenCodex upstream/API auth token でもない）だけを使い、
+vendor credential は扱いません。
 
-```bash
-curl --fail http://127.0.0.1:10100/healthz
-```
+**インストールと認証（installed と authenticated を区別）**
+
+1. pin インストール（`versions.lock.yml` の `@bitkyc08/opencodex@2.9.1`）:
+
+   ```bash
+   sudo npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.9.1
+   ```
+
+   パッケージ install prefix は `/opt/opencodex`。状態ディレクトリは `OPENCODEX_HOME=/var/lib/opencodex`（systemd unit と同値）。
+
+2. 対話的 init / login（`opencodex` ユーザー、state home を明示）:
+
+   ```bash
+   sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx init
+   sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx login
+   ```
+
+   `ocx init` でローカル状態を作成します。`ocx login` が upstream 認証です。
+   バイナリと unit があるだけでは **installed** であり、canary が通るまで **authenticated**
+   とは言いません。
+
+3. サービス有効化と確認:
+
+   ```bash
+   sudo systemctl enable --now opencodex.service
+   curl --fail http://127.0.0.1:10100/healthz
+   curl --fail -X POST http://127.0.0.1:10100/v1/responses      -H "Authorization: Bearer ${HERMES_OPENCODEX_KEY}"      -H "Content-Type: application/json"      -d '{"model":"gpt-5.6-sol","input":"ping","max_output_tokens":1}'
+   ```
+
+   `/healthz` だけ成功して `/v1/responses` が認証エラーになる場合、デプロイ ready ではありません（smoke-test は **NOT PASS** を表示します）。
 
 OpenCodex `:10100` の health は Cursor Direct `:8764` と独立しています。OpenCodex が停止
 しても Cursor-only profile の readiness は停止せず、Cursor bridge が停止しても
 OpenCodex-only profile の readiness は停止しません。両方を使う場合は、それぞれを個別に
 確認してください。
 
-### Cursor Direct（必須）
+### Cursor Direct（Profile が cursor のときのみ必須）
 
-Cursor Direct は OCI minimal の必須 provider boundary です。install / preflight /
-smoke-test は推論の既定 provider に関係なく、loopback bridge と credential file を確認します。
+Cursor Direct は `cursor` に解決される Profile があるときだけ必須です。install / preflight /
+smoke-test は registry 解決後に Cursor を使う構成でのみ loopback bridge と credential file を確認します。
 `gateway.env` には値そのものではなく **パスのみ**を書き、実体は `/etc/hermes-secrets/` に
 置きます（install.sh が `0750 root:hermes` でディレクトリを用意し、既存ファイルは
 `root:hermes 0640` に揃えます）。
@@ -107,7 +131,7 @@ plugin の配置先:
 ```
 
 
-OpenCodex provider plugin も同様に `${HERMES_HOME}/plugins/model-providers/opencodex/` へ配置し、system unit `deployment/systemd/opencodex.service` で `127.0.0.1:10100` を起動します。 health は `GET /healthz` で Cursor Direct と独立です。
+OpenCodex provider plugin も同様に `${HERMES_HOME}/plugins/model-providers/opencodex/` へ配置します。loopback gateway は `opencodex.service`（`/opt/opencodex/bin/ocx`）が担当し、`GET /healthz` と `POST /v1/responses` の canary は Cursor Direct と独立です。
 
 ## Legacy model environment（通常 deploy では使わない）
 
@@ -139,13 +163,16 @@ sudo cp hermes-secretary-design/deployment/oci/gateway.env.example \
 sudo chmod 600 /etc/hermes-secretary/gateway.env
 sudoedit /etc/hermes-secretary/gateway.env
 
-# Cursor Direct（必須）— 値は /etc/hermes-secrets に置く
+# Cursor Direct（cursor Profile がある場合のみ）— 値は /etc/hermes-secrets に置く
 sudo install -d -m 0750 -o root -g hermes /etc/hermes-secrets
 sudo install -o root -g hermes -m 0600 /dev/null /etc/hermes-secrets/cursor-direct.key
 sudo install -o root -g hermes -m 0600 /dev/null /etc/hermes-secrets/cursor-api.key
 # 例: openssl rand -hex 32 | sudo tee /etc/hermes-secrets/cursor-direct.key >/dev/null
 # gateway.env に HERMES_CURSOR_DIRECT_KEY_FILE=/etc/hermes-secrets/cursor-direct.key,
 # CURSOR_API_KEY_FILE=/etc/hermes-secrets/cursor-api.key を設定
+# OpenCodex（opencodex Profile がある場合）— loopback key
+# openssl rand -hex 32 | sudo tee /etc/hermes-secrets/opencodex.key >/dev/null
+# gateway.env に HERMES_OPENCODEX_KEY= または HERMES_OPENCODEX_KEY_FILE=/etc/hermes-secrets/opencodex.key
 # モデル/provider は config/models.yml を編集する（HERMES_MODEL は不要）。
 
 sudo install -o root -g root -m 0600 google-service-account.json \
@@ -163,9 +190,7 @@ install.sh は general / calendar / researcher Profile について、既存の 
 `system-prompt.md` が無い場合は design 側の同名ファイルをコピーします。
 design ファイルが無いときだけ `deployment/oci/profiles/` の薄いテンプレートを fallback として使います。
 
-install.sh は secretary plugin の後に常に Cursor Direct plugin を
-`${HERMES_HOME}/plugins/model-providers/cursor/` へ配置し、bridge bundle の存在を検証します。
-Node が見つからない場合も preflight 前に失敗します。
+install.sh は secretary plugin の後に model provider plugin を配置します。`cursor` を使う Profile がある場合は Cursor Direct plugin と bridge bundle を検証し、Node が見つからない場合は preflight 前に失敗します。`opencodex` を使う Profile がある場合は OpenCodex npm pin のインストールと `opencodex.service` の enable を行います。
 
 gateway.env の API_SERVER_KEY は最低16文字の強い値にし、HERMES_API_KEY も同じ値に
 すると外部 Profile Router と手動診断の両方で同じ loopback 認証を使えます。API server
@@ -174,11 +199,17 @@ gateway.env の API_SERVER_KEY は最低16文字の強い値にし、HERMES_API_
 初回の接続確認だけなら、Google 認証を用意する前に gateway.env の
 CALENDAR_PROVIDER=fake と CALENDAR_REFERENCE_DB=:memory: を設定できます。ただし fake
 provider はプロセス再起動でデータが消えるため、本番相当の確認は Google provider で
-行ってください。Cursor Direct の設定とシークレットは fake calendar でも必須です。
+行ってください。解決された Profile が Cursor を使う場合、fake calendar でも Cursor Direct の設定とシークレットが必要です。
+
+## Discord と Message Content Intent
+
+Developer Portal → Bot → **Privileged Gateway Intents** → **Message Content Intent** を **ON** にしてください。Intent が無効だと、Bot は通常メッセージ本文を読めず、mention 付きメッセージだけが届きます。
+
+gateway 設定では `discord.require_mention: true` ですが、`general` と `calendar` チャンネルは `discord.free_response_channels` に入るため **mention-free** で応答できます（Intent ON が前提）。他の Discord route は mention 必須のままです。
 
 ## Discord からの確認
 
-サービス起動後、calendar チャンネルで Bot を mention して「今日の予定を確認して」と送ります。
+サービス起動後、calendar チャンネルで「今日の予定を確認して」と送ります（Message Content Intent ON なら mention 不要。Intent 未設定時は mention が必要）。general でも同様に mention-free で動作します。
 Calendar Profile は最初に secretary_current_datetime を使って現在日時・曜日・Timezoneを
 確定し、その後 calendar_list_events を呼び出します。作成・更新・削除は候補を特定して
 から composite tool を1回だけ呼びます。
@@ -205,8 +236,8 @@ Legacy provider override が設定されている場合も、許可された pro
 
 * OpenCodex を使う Profile がある場合: `GET http://127.0.0.1:10100/healthz` が失敗すると
   それらの Profile は ready 扱いしません。
-* Cursor Direct: OCI minimal では常に必須。シークレット検証後に `:8764/health` を最大約30秒
-  リトライし、OpenCodex 障害だけでは Cursor 検査をスキップしません。
+* Cursor Direct: `cursor` を使う Profile がある場合のみ必須。シークレット検証後に `:8764/health` を最大約30秒リトライします。
+* OpenCodex: `opencodex` を使う Profile がある場合、`/healthz` → 低クォータの `POST http://127.0.0.1:10100/v1/responses` → `POST ${HERMES_GATEWAY_BASE_URL}/v1/chat/completions`（Hermes → OpenCodex E2E） の順で canary します。いずれかが失敗、または completion が空なら **NOT PASS**（deploy ready ではない）と表示し、全体 PASS は主張しません。
 
 install.sh も config 生成直後に registry provider を検証します。シークレット値は出力しません。
 
@@ -242,7 +273,7 @@ terraform apply
 ~~~
 
 apply 後、output の public_ip に SSH し、Hermes の install、gateway.env、Google JSON、
-Cursor シークレットを配置して install.sh を実行します。Terraform provider の OCI 認証は
+必要な provider シークレット（OpenCodex loopback key、Cursor シークレットなど）を配置して install.sh を実行します。Terraform provider の OCI 認証は
 通常の OCI CLI config または variables で用意してください。repository_url が空なら
 bootstrap はホスト準備だけで止まり、Secrets を受け取らない設計です。
 
@@ -250,10 +281,11 @@ bootstrap はホスト準備だけで止まり、Secrets を受け取らない�
 
 * API server 8642 と SSH 22 以外の inbound は開けません。Discord は outbound gateway
   接続を使うため inbound webhook は不要です。
-* gateway.env、Google JSON、Cursor シークレット（`/etc/hermes-secrets/`）はバックアップ・
+* gateway.env、Google JSON、provider シークレット（`/etc/hermes-secrets/`）はバックアップ・
   ログ・Git に入れません。
 * Profile を増やすときは HERMES_ALLOWED_TARGET_PROFILES、profile_routes、toolset
   policy と plugin の allowlist を同時に変更し、まず smoke test を再実行します。
 * この README と Terraform は OCI 上での実機デプロイを「検証済み」とは言いません。
-  Hermes 本体の手動インストール、gateway.env、Google JSON、Cursor シークレット、
+  Hermes 本体の手動インストール、gateway.env、Google JSON、provider シークレット、
   Discord 設定は operator が各環境で確認してください。
+

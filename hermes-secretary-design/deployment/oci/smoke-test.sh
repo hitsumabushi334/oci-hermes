@@ -96,6 +96,12 @@ for path, profile_id in paths:
             )
             sys.exit(1)
 
+opencodex_canary_model = ""
+for _profile_id, values in expected_by_profile.items():
+    if values["provider"] == "opencodex" and values["default"]:
+        opencodex_canary_model = values["default"]
+        break
+
 print(
     json.dumps(
         {
@@ -109,6 +115,7 @@ print(
                 profile_id: values["api_mode"]
                 for profile_id, values in expected_by_profile.items()
             },
+            "opencodex_canary_model": opencodex_canary_model,
         },
         ensure_ascii=False,
     )
@@ -221,8 +228,89 @@ if [[ "${uses_opencodex}" -eq 1 ]]; then
   opencodex_health_url="http://127.0.0.1:10100/healthz"
   if curl --fail --silent --show-error --connect-timeout 1 --max-time 2 \
     "${opencodex_health_url}" >/dev/null; then
-    opencodex_ready=1
     printf 'OpenCodex gateway /healthz is ready.\n'
+    opencodex_canary_model="$(
+      SMOKE_REGISTRY_JSON="${SMOKE_REGISTRY_JSON}" "${PYTHON_BIN}" - <<'PY'
+import json
+import os
+
+payload = json.loads(os.environ["SMOKE_REGISTRY_JSON"])
+print(payload.get("opencodex_canary_model") or "gpt-5.6-sol")
+PY
+    )"
+    opencodex_key="${HERMES_OPENCODEX_KEY:-}"
+    if [[ -z "${opencodex_key}" && -n "${HERMES_OPENCODEX_KEY_FILE:-}" && -f "${HERMES_OPENCODEX_KEY_FILE}" ]]; then
+      opencodex_key="$(<"${HERMES_OPENCODEX_KEY_FILE}")"
+    fi
+    canary_body_file="$(mktemp)"
+    canary_status="$(
+      curl --silent --show-error --connect-timeout 2 --max-time 10 \
+        -o "${canary_body_file}" -w '%{http_code}' \
+        -X POST "http://127.0.0.1:10100/v1/responses" \
+        -H "Authorization: Bearer ${opencodex_key}" \
+        -H "Content-Type: application/json" \
+        -d "{\"model\":\"${opencodex_canary_model}\",\"input\":\"ping\",\"max_output_tokens\":1}"
+    )" || canary_status="000"
+    direct_opencodex_ok=0
+    if [[ "${canary_status}" =~ ^2 ]]; then
+      direct_opencodex_ok=1
+      printf 'OpenCodex /v1/responses canary succeeded.\n'
+    elif [[ "${canary_status}" == "401" || "${canary_status}" == "403" ]]; then
+      printf 'OpenCodex is installed (/healthz OK) but upstream auth is not ready — NOT PASS for deploy-ready.\n' >&2
+    else
+      printf 'OpenCodex /v1/responses canary failed (HTTP %s) — NOT PASS for deploy-ready.\n' "${canary_status}" >&2
+    fi
+    rm -f "${canary_body_file}"
+
+    # Direct OpenCodex success is necessary but not sufficient: exercise Hermes
+    # provider plugin → OpenCodex → upstream via the loopback API server.
+    if [[ "${direct_opencodex_ok}" -eq 1 ]]; then
+      hermes_api_key="${API_SERVER_KEY:-${HERMES_API_KEY:-}}"
+      hermes_base="${HERMES_GATEWAY_BASE_URL:-http://127.0.0.1:8642}"
+      if [[ -z "${hermes_api_key}" ]]; then
+        printf 'Hermes → OpenCodex E2E skipped: API_SERVER_KEY/HERMES_API_KEY missing — NOT PASS for deploy-ready.\n' >&2
+      else
+        hermes_e2e_body="$(mktemp)"
+        hermes_e2e_status="$(
+          curl --silent --show-error --connect-timeout 5 --max-time 90 \
+            -o "${hermes_e2e_body}" -w '%{http_code}' \
+            -X POST "${hermes_base}/v1/chat/completions" \
+            -H "Authorization: Bearer ${hermes_api_key}" \
+            -H "Content-Type: application/json" \
+            -d "{\"model\":\"${opencodex_canary_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply exactly OK\"}],\"stream\":false,\"max_tokens\":16}"
+        )" || hermes_e2e_status="000"
+        if [[ "${hermes_e2e_status}" =~ ^2 ]] && \
+          HERMES_E2E_BODY_FILE="${hermes_e2e_body}" "${PYTHON_BIN}" - <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+path = Path(os.environ["HERMES_E2E_BODY_FILE"])
+try:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError):
+    sys.exit(1)
+choices = payload.get("choices")
+if not isinstance(choices, list) or not choices:
+    sys.exit(1)
+message = choices[0].get("message") if isinstance(choices[0], dict) else None
+if not isinstance(message, dict):
+    sys.exit(1)
+content = message.get("content")
+if not isinstance(content, str) or not content.strip():
+    sys.exit(1)
+sys.exit(0)
+PY
+        then
+          opencodex_ready=1
+          printf 'Hermes → OpenCodex E2E canary succeeded.\n'
+        else
+          printf 'Hermes → OpenCodex E2E canary failed (HTTP %s or empty completion) — NOT PASS for deploy-ready.\n' "${hermes_e2e_status}" >&2
+        fi
+        rm -f "${hermes_e2e_body}"
+      fi
+    fi
   else
     printf 'OpenCodex gateway /healthz is unavailable.\n' >&2
   fi
@@ -329,7 +417,7 @@ for profile_id, provider in expected.items():
 
 if "opencodex" in used and not opencodex_ready:
     failures.append(
-        "opencodex /healthz failed; profiles using opencodex are not ready"
+        "opencodex readiness failed; profiles using opencodex are not ready"
     )
 if "cursor" in used and not cursor_ready:
     failures.append(

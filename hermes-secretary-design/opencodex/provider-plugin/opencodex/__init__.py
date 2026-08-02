@@ -2,9 +2,29 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 from providers import register_provider
 from providers.base import ProviderProfile
 
+
+def _load_local_key_for_hermes(env: dict[str, str]) -> None:
+    if str(env.get("HERMES_OPENCODEX_KEY", "") or "").strip():
+        return
+    key_path = str(env.get("HERMES_OPENCODEX_KEY_FILE", "") or "").strip()
+    if not key_path:
+        return
+    try:
+        key = Path(key_path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise RuntimeError("OPENCODEX_KEY_FILE_UNREADABLE") from exc
+    if not key:
+        raise RuntimeError("OPENCODEX_KEY_FILE_EMPTY")
+    env["HERMES_OPENCODEX_KEY"] = key
+
+
+_load_local_key_for_hermes(os.environ)
 
 register_provider(
     ProviderProfile(

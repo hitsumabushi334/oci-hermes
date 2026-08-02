@@ -7,9 +7,14 @@ OpenCodex gateway (`http://127.0.0.1:10100/v1`). Install the directory at:
 $HERMES_HOME/plugins/model-providers/opencodex/
 ```
 
-Hermes uses `HERMES_OPENCODEX_KEY` when the gateway requires an API key. The
-plugin does not read or manage vendor credentials; OpenCodex owns upstream
-authentication.
+`HERMES_OPENCODEX_KEY` is a Hermes-only local placeholder that satisfies
+Hermes `api_key` runtime for the loopback gateway. It is **not** a vendor
+credential and **not** an OpenCodex upstream or API auth token. OpenCodex owns
+upstream authentication separately.
+
+For file-only deployments, set `HERMES_OPENCODEX_KEY_FILE` to a secret file
+path. At plugin load, the plugin reads that file and synthesizes
+`HERMES_OPENCODEX_KEY` when the inline variable is unset.
 
 The gateway is intended to run as the system-level
 `deployment/systemd/opencodex.service` unit, bound only to `127.0.0.1:10100`.

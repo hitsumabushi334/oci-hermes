@@ -140,6 +140,11 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
     }
     assert gateway["gateway"]["profile_routes"] == profile_routes
     assert set(gateway["discord"]["allowed_channels"]) == {"general-1", "calendar-1"}
+    assert gateway["discord"]["require_mention"] is True
+    assert gateway["discord"]["free_response_channels"] == [
+        "general-1",
+        "calendar-1",
+    ]
     assert set(profiles) == {
         "general",
         "calendar",
@@ -217,6 +222,46 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
     assert "custom_providers" not in gateway
     assert json.dumps(gateway, ensure_ascii=False).find("api-key") == -1
 
+
+
+def test_free_response_channels_default_from_channel_ids() -> None:
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+    )
+    gateway = render_gateway_config(settings)
+    assert gateway["discord"]["free_response_channels"] == ["general-1", "calendar-1"]
+
+
+def test_free_response_channels_env_override(monkeypatch) -> None:
+    monkeypatch.setenv("DISCORD_GUILD_ID", "guild-1")
+    monkeypatch.setenv("DISCORD_GENERAL_CHANNEL_ID", "general-1")
+    monkeypatch.setenv("DISCORD_CALENDAR_CHANNEL_ID", "calendar-1")
+    monkeypatch.delenv("DISCORD_FREE_RESPONSE_CHANNELS", raising=False)
+
+    default_settings = RuntimeSettings.from_environment()
+    assert default_settings.free_response_channel_ids is None
+    assert render_gateway_config(default_settings)["discord"]["free_response_channels"] == [
+        "general-1",
+        "calendar-1",
+    ]
+
+    monkeypatch.setenv("DISCORD_FREE_RESPONSE_CHANNELS", " general-1 , extra-9 , ")
+    override_settings = RuntimeSettings.from_environment()
+    assert override_settings.free_response_channel_ids == ("general-1", "extra-9")
+    assert render_gateway_config(override_settings)["discord"]["free_response_channels"] == [
+        "general-1",
+        "extra-9",
+    ]
+
+    monkeypatch.setenv("DISCORD_FREE_RESPONSE_CHANNELS", "   ")
+    blank_settings = RuntimeSettings.from_environment()
+    assert blank_settings.free_response_channel_ids is None
+    assert render_gateway_config(blank_settings)["discord"]["free_response_channels"] == [
+        "general-1",
+        "calendar-1",
+    ]
 
 def test_render_gateway_config_applies_explicit_legacy_override() -> None:
     settings = RuntimeSettings(
@@ -503,6 +548,64 @@ def test_preflight_missing_opencodex_key_fails_when_opencodex_used(
     env.pop("HERMES_OPENCODEX_KEY_FILE", None)
     with pytest.raises(PreflightError, match="HERMES_OPENCODEX_KEY"):
         validate_environment(env)
+
+
+def test_preflight_accepts_opencodex_key_file_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
+    key_file = tmp_path / "opencodex.key"
+    key_file.write_text("file-only-key\n", encoding="utf-8")
+    env = {
+        **_base_preflight_env(tmp_path),
+        "CALENDAR_PROVIDER": "fake",
+        "HERMES_OPENCODEX_KEY_FILE": str(key_file),
+    }
+    env.pop("HERMES_OPENCODEX_KEY", None)
+    env.pop("HERMES_CURSOR_DIRECT_KEY_FILE", None)
+    env.pop("CURSOR_API_KEY_FILE", None)
+    result = validate_environment(env)
+    assert "opencodex" in str(result["used_model_providers"])
+
+
+def test_opencodex_plugin_synthesizes_key_from_key_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.util
+    import sys
+    import types
+
+    key_file = tmp_path / "opencodex.key"
+    key_file.write_text("synthesized-key\n", encoding="utf-8")
+    monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
+    monkeypatch.setenv("HERMES_OPENCODEX_KEY_FILE", str(key_file))
+
+    providers_mod = types.ModuleType("providers")
+    captured: list[object] = []
+    providers_mod.register_provider = captured.append
+    base_mod = types.ModuleType("providers.base")
+
+    class ProviderProfile:
+        def __init__(self, **kwargs: object) -> None:
+            self.kwargs = kwargs
+
+    base_mod.ProviderProfile = ProviderProfile
+    monkeypatch.setitem(sys.modules, "providers", providers_mod)
+    monkeypatch.setitem(sys.modules, "providers.base", base_mod)
+
+    plugin_path = Path(__file__).resolve().parents[1] / "opencodex" / "provider-plugin" / "opencodex" / "__init__.py"
+    module_name = f"opencodex_plugin_test_{id(tmp_path)}"
+    spec = importlib.util.spec_from_file_location(module_name, plugin_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert captured, "provider was not registered"
+    assert captured[0].kwargs["env_vars"] == ("HERMES_OPENCODEX_KEY",)
+    assert captured[0].kwargs["auth_type"] == "api_key"
+    assert __import__("os").environ["HERMES_OPENCODEX_KEY"] == "synthesized-key"
 
 
 def test_preflight_missing_cursor_fails_when_cursor_used(
