@@ -143,7 +143,7 @@ install_profile_assets() {
   fi
 }
 
-for profile_name in general calendar; do
+for profile_name in general calendar researcher; do
   install_profile_assets "${profile_name}"
 done
 
@@ -188,27 +188,28 @@ fi
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 verify_generated_model_providers() {
+  # Match runtime.config.normalize_model_provider: empty/cursor → cursor, else → opencodex.
   local env_provider="${HERMES_MODEL_PROVIDER:-}"
   env_provider="${env_provider,,}"
-  local require_cursor=0
   if [[ -z "${env_provider}" || "${env_provider}" == "cursor" ]]; then
-    require_cursor=1
     env_provider="cursor"
+  else
+    env_provider="opencodex"
   fi
 
-  if ! "${PYTHON_BIN}" - "${HERMES_HOME}" "${env_provider}" "${require_cursor}" <<'PY'
+  if ! "${PYTHON_BIN}" - "${HERMES_HOME}" "${env_provider}" <<'PY'
 import sys
 import yaml
 from pathlib import Path
 
 hermes_home = Path(sys.argv[1])
 expected = sys.argv[2]
-require_cursor = sys.argv[3] == "1"
 
 paths = [
     hermes_home / "config.yaml",
     hermes_home / "profiles" / "general" / "config.yaml",
     hermes_home / "profiles" / "calendar" / "config.yaml",
+    hermes_home / "profiles" / "researcher" / "config.yaml",
 ]
 
 for path in paths:
@@ -223,8 +224,8 @@ for path in paths:
         print(f"{path}: model.provider is empty or missing", file=sys.stderr)
         sys.exit(1)
     actual = str(provider).strip().lower()
-    if require_cursor and actual != "cursor":
-        print(f"{path}: model.provider={actual!r} expected cursor", file=sys.stderr)
+    if actual != expected:
+        print(f"{path}: model.provider={actual!r} expected {expected!r}", file=sys.stderr)
         sys.exit(1)
 PY
   then

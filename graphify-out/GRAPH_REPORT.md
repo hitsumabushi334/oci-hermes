@@ -1,16 +1,16 @@
 # Graph Report - oci-hermes  (2026-08-01)
 
 ## Corpus Check
-- 153 files · ~78,539 words
+- 153 files · ~80,834 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 2685 nodes · 3410 edges · 240 communities (216 shown, 24 thin omitted)
-- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 79 edges (avg confidence: 0.73)
+- 2727 nodes · 3546 edges · 241 communities (217 shown, 24 thin omitted)
+- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 80 edges (avg confidence: 0.73)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a0f7ba0b`
+- Built from commit: `695802a5`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -38,7 +38,7 @@
 - type
 - Schema Contracts Cluster 21
 - Profile Policies Cluster 22
-- validate_artifacts.py
+- ProfileInvoker
 - Cursor Runtime Cluster 24
 - Schema Contracts Cluster 25
 - API Contracts Cluster 26
@@ -127,7 +127,7 @@
 - Profile Policies Cluster 109
 - Profile Policies Cluster 110
 - Profile Policies Cluster 111
-- $defs
+- enum
 - Profile Policies Cluster 113
 - Schema Contracts Cluster 114
 - Profile Policies Cluster 115
@@ -153,7 +153,7 @@
 - Profile Policies Cluster 135
 - Schema Contracts Cluster 136
 - Profile Policies Cluster 137
-- mailDetail
+- $defs
 - Validation Tests Cluster 139
 - Validation Tests Cluster 140
 - test_profile_behavior_cases.py
@@ -203,13 +203,13 @@
 - ExternalCalendarEvent
 - google.py
 - calendar_update_event.json
-- ReferenceRepository
+- _datetime
 - properties
 - calendar_list_events.json
 - CalendarService
 - calendar_delete_event.json
 - calendar_get_event.json
-- _datetime
+- test_shared_reference.py
 - required
 - Global Constraints
 - actor
@@ -219,8 +219,8 @@
 - jobs/__init__.py
 - jobs/README.md
 - required
-- ValueError
-- install.sh changes this to root:hermes 0640 so the hermes service user can read it.
+- CurrentDateTimeService
+- oci/README.md
 - test_hermes_plugins.py
 - calendar_create_event.json
 - max_reference_models
@@ -233,20 +233,23 @@
 - temporal-contract.md
 - runtime/__init__.py
 - Path
+- Any
 
 ## God Nodes (most connected - your core abstractions)
 1. `_datetime()` - 37 edges
 2. `ReferenceRepository` - 32 edges
-3. `CalendarService` - 24 edges
-4. `enum` - 23 edges
-5. `ExternalCalendarEvent` - 21 edges
-6. `EventReference` - 19 edges
-7. `required` - 19 edges
-8. `Hermes Secretary Design Requirements Index` - 18 edges
-9. `FakeCalendarProvider` - 17 edges
-10. `EventDraft` - 16 edges
+3. `validate_environment()` - 24 edges
+4. `CalendarService` - 24 edges
+5. `enum` - 23 edges
+6. `ExternalCalendarEvent` - 21 edges
+7. `EventReference` - 19 edges
+8. `required` - 19 edges
+9. `Hermes Secretary Design Requirements Index` - 18 edges
+10. `FakeCalendarProvider` - 17 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `_toolset()` --calls--> `CalendarToolset`  [INFERRED]
+  hermes-secretary-design/plugins/secretary_calendar/__init__.py → tools/Calendar-agent/calendar_tool/toolset.py
 - `_system_clock()` --references--> `_datetime()`  [EXTRACTED]
   hermes-secretary-design/plugins/secretary_time/service.py → tools/Calendar-agent/calendar_tool/toolset.py
 - `required` --extends--> `source_profile_id`  [EXTRACTED]
@@ -255,8 +258,6 @@
   hermes-secretary-design/schemas/audit-event.schema.json → tools/Calendar-agent/schemas/calendar_update_event.json
 - `_toolset()` --calls--> `GoogleCalendarProvider`  [INFERRED]
   hermes-secretary-design/plugins/secretary_calendar/__init__.py → tools/Calendar-agent/calendar_adapter/google.py
-- `_toolset()` --calls--> `CalendarToolset`  [INFERRED]
-  hermes-secretary-design/plugins/secretary_calendar/__init__.py → tools/Calendar-agent/calendar_tool/toolset.py
 
 ## Import Cycles
 - 2-file cycle: `tools/Calendar-agent/calendar_tool/models.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/models.py`
@@ -275,7 +276,7 @@
 - **Discussion Evidence Pipeline** — hermes_secretary_design_profiles_discussion_system_prompt_discussion_contract, hermes_secretary_design_profiles_researcher_system_prompt_researcher_contract, hermes_secretary_design_profiles_analysis_system_prompt_analysis_contract, hermes_secretary_design_profiles_librarian_system_prompt_librarian_contract, hermes_secretary_design_profiles_discussion_moa_system_prompt_discussion_moa_contract [EXTRACTED 1.00]
 - **Briefing Collection and Delivery Pipeline** — hermes_secretary_design_profiles_briefing_system_prompt_briefing_contract, hermes_secretary_design_profiles_briefing_system_prompt_cron_job, hermes_secretary_design_profiles_briefing_system_prompt_shared_reference, hermes_secretary_design_profiles_briefing_system_prompt_delivery_relay [EXTRACTED 1.00]
 
-## Communities (240 total, 24 thin omitted)
+## Communities (241 total, 24 thin omitted)
 
 ### Community 0 - "Security Controls"
 Cohesion: 0.00
@@ -369,9 +370,9 @@ Nodes (18): oneOf, cancelled, oneOf, error, output, run_id, status, success (+10
 Cohesion: 0.11
 Nodes (18): pattern, type, minLength, type, properties, null, string, evidence_ref (+10 more)
 
-### Community 23 - "validate_artifacts.py"
-Cohesion: 0.39
-Nodes (16): Any, add_error(), _is_skippable_parse_path(), load_json(), load_yaml(), main(), validate_cursor_direct_package(), validate_models() (+8 more)
+### Community 23 - "ProfileInvoker"
+Cohesion: 0.19
+Nodes (11): _handle_invoke_profile(), Any, register(), _http_transport(), ProfileInvoker, Any, RuntimeError, A safe, user-visible routing failure. (+3 more)
 
 ### Community 24 - "Cursor Runtime Cluster 24"
 Cohesion: 0.23
@@ -467,7 +468,7 @@ Nodes (12): classification, evidence_bundle_hash, model_policy, required, assump
 
 ### Community 48 - "test_runtime_foundation.py"
 Cohesion: 0.09
-Nodes (31): _handle_invoke_profile(), Any, register(), main(), Any, Path, Render non-secret Hermes settings for one default multiplex gateway., render_gateway_config() (+23 more)
+Nodes (64): Any, main(), _model_block(), normalize_model_provider(), parse_custom_providers(), Path, Render non-secret Hermes settings for one default multiplex gateway., render_gateway_config() (+56 more)
 
 ### Community 49 - "reference_model_aliases"
 Cohesion: 0.17
@@ -494,8 +495,8 @@ Cohesion: 0.23
 Nodes (12): type, type, null, string, decision_record_id, draft_id, source_thread_id, thread_id (+4 more)
 
 ### Community 55 - "enum"
-Cohesion: 0.17
-Nodes (12): enum, ACTIVE, ARCHIVED, decision_state, state, enum, DECIDED, DELETED (+4 more)
+Cohesion: 0.29
+Nodes (7): ACTIVE, state, enum, DELETED, STALE, UNAVAILABLE, UNKNOWN
 
 ### Community 56 - "Hermes Secretary Design Architecture Threat Model"
 Cohesion: 0.14
@@ -598,8 +599,8 @@ Cohesion: 0.22
 Nodes (9): const, pattern, type, properties, event_version, profile_id, run_id, minLength (+1 more)
 
 ### Community 82 - "required"
-Cohesion: 0.33
-Nodes (6): required, artifact_id, content_hash, mime_type, size_bytes, storage_uri
+Cohesion: 0.22
+Nodes (9): additionalProperties, required, type, artifactDetail, artifact_id, content_hash, mime_type, size_bytes (+1 more)
 
 ### Community 83 - "Schema Contracts Cluster 83"
 Cohesion: 0.22
@@ -717,9 +718,9 @@ Nodes (6): Librarian Agent, Knowledge Provenance, Librarian Profile Operating Co
 Cohesion: 0.33
 Nodes (6): Mail Agent, Recipient Safety, Draft and Send Workflow, Gmail Mail Operations, Hermes Approval Event, Mail Profile Operating Contract
 
-### Community 112 - "$defs"
-Cohesion: 0.29
-Nodes (7): additionalProperties, type, $defs, artifactDetail, scheduleDetail, additionalProperties, type
+### Community 112 - "enum"
+Cohesion: 0.40
+Nodes (5): enum, ARCHIVED, decision_state, DECIDED, OPEN
 
 ### Community 113 - "Profile Policies Cluster 113"
 Cohesion: 0.33
@@ -817,9 +818,9 @@ Nodes (5): enum, CONFIDENTIAL, INTERNAL, PUBLIC, RESTRICTED
 Cohesion: 0.40
 Nodes (5): profileId, pattern, not, pattern, type
 
-### Community 138 - "mailDetail"
-Cohesion: 0.25
-Nodes (8): mailDetail, thread_id, additionalProperties, required, type, draft_id, recipient_labels, subject_snapshot
+### Community 138 - "$defs"
+Cohesion: 0.17
+Nodes (12): $defs, mailDetail, scheduleDetail, thread_id, additionalProperties, required, type, additionalProperties (+4 more)
 
 ### Community 139 - "Validation Tests Cluster 139"
 Cohesion: 0.40
@@ -966,20 +967,20 @@ Cohesion: 0.67
 Nodes (3): updated_at, format, type
 
 ### Community 205 - "ExternalCalendarEvent"
-Cohesion: 0.14
-Nodes (13): Protocol, RuntimeError, FakeCalendarProvider, Deterministic provider used by contract tests and local development., Provider adapter boundary for calendar operations., CalendarProvider, ExternalCalendarEvent, ProviderOutcomeUnknown (+5 more)
+Cohesion: 0.13
+Nodes (17): Protocol, RuntimeError, FakeCalendarProvider, Deterministic provider used by contract tests and local development., Provider adapter boundary for calendar operations., CalendarProvider, ExternalCalendarEvent, ProviderOutcomeUnknown (+9 more)
 
 ### Community 206 - "google.py"
-Cohesion: 0.10
-Nodes (29): CalendarService, EventDraft, EventPatch, ExternalCalendarEvent, _handle(), _owner_id(), Any, register() (+21 more)
+Cohesion: 0.11
+Nodes (27): CalendarService, EventDraft, EventPatch, ExternalCalendarEvent, _handle(), _owner_id(), Any, register() (+19 more)
 
 ### Community 207 - "calendar_update_event.json"
 Cohesion: 0.07
 Nodes (35): boolean, patch, additionalProperties, format, type, $id, type, null (+27 more)
 
-### Community 208 - "ReferenceRepository"
-Cohesion: 0.11
-Nodes (16): Row, calculate_purge_at(), Return event-end plus two *local calendar days* in the event timezone., Local searchable references owned by the Calendar Agent., EventReference, OperationRecord, Minimal local reference used to search and reconcile external events., ReferencePage (+8 more)
+### Community 208 - "_datetime"
+Cohesion: 0.10
+Nodes (22): Row, _datetime(), calculate_purge_at(), purge_expired(), Return event-end plus two *local calendar days* in the event timezone., Remove expired searchable references while preserving recurring parents., main(), Path (+14 more)
 
 ### Community 209 - "properties"
 Cohesion: 0.06
@@ -1001,9 +1002,9 @@ Nodes (19): additionalProperties, $id, null, owner_user_id, reference_id, string
 Cohesion: 0.12
 Nodes (18): additionalProperties, type, $id, null, owner_user_id, string, oneOf, minLength (+10 more)
 
-### Community 214 - "_datetime"
-Cohesion: 0.26
-Nodes (12): _datetime(), purge_expired(), Remove expired searchable references while preserving recurring parents., main(), Path, Run one idempotent retention sweep for a Calendar Agent database., run_once(), _load_agent_modules() (+4 more)
+### Community 214 - "test_shared_reference.py"
+Cohesion: 0.73
+Nodes (5): _load_agent_modules(), _reference(), test_list_candidates_is_scoped_paginated_and_excludes_expired_rows(), test_retention_calculates_end_plus_two_local_calendar_days(), test_retention_keeps_recurring_parent_with_future_occurrences()
 
 ### Community 215 - "required"
 Cohesion: 0.17
@@ -1018,8 +1019,8 @@ Cohesion: 0.33
 Nodes (6): additionalProperties, required, type, id, type, actor
 
 ### Community 218 - "CurrentDateTimeService"
-Cohesion: 0.16
-Nodes (11): Shared, side-effect-free time primitives for every Hermes Profile., CurrentDateTimeService, ZoneInfo, Return a trusted, timezone-aware temporal anchor for an agent turn., _system_clock(), Compatibility import path for the shared Hermes time service., Compatibility module for the shared Hermes time service., test_current_datetime_accepts_a_valid_timezone() (+3 more)
+Cohesion: 0.15
+Nodes (12): Shared, side-effect-free time primitives for every Hermes Profile., CurrentDateTimeService, ZoneInfo, Return a trusted, timezone-aware temporal anchor for an agent turn., _system_clock(), Compatibility import path for the shared Hermes time service., Compatibility module for the shared Hermes time service., test_current_datetime_accepts_a_valid_timezone() (+4 more)
 
 ### Community 219 - "test_calendar_domain.py"
 Cohesion: 0.73
@@ -1033,13 +1034,13 @@ Nodes (4): Calendar Agent tools, Layout, Local verification, Operation semantics
 Cohesion: 0.22
 Nodes (9): modelAlias, capabilities, additionalProperties, required, type, allowed_classifications, certified, provider_id (+1 more)
 
-### Community 225 - "ValueError"
-Cohesion: 0.19
-Nodes (9): _handle_current_datetime(), Hermes plugin exposing the shared current date/time tool to every Profile., register(), CurrentDateTimeService, Self-contained time service shipped with the Hermes plugin., Return an explicit, timezone-aware current-time snapshot., _system_clock(), _require_aware() (+1 more)
+### Community 225 - "CurrentDateTimeService"
+Cohesion: 0.24
+Nodes (7): _handle_current_datetime(), Hermes plugin exposing the shared current date/time tool to every Profile., register(), CurrentDateTimeService, Self-contained time service shipped with the Hermes plugin., Return an explicit, timezone-aware current-time snapshot., _system_clock()
 
-### Community 226 - "install.sh changes this to root:hermes 0640 so the hermes service user can read it."
-Cohesion: 0.20
-Nodes (9): Calendar reference retention, Discord からの確認, install.sh changes this to root:hermes 0640 so the hermes service user can read it., OCI minimal deployment, Terraform, インストール, 前提, 構成 (+1 more)
+### Community 226 - "oci/README.md"
+Cohesion: 0.10
+Nodes (19): Calendar reference retention, CURSOR_API_KEY_FILE=/etc/hermes-secrets/cursor-api.key を設定, Cursor Direct（必須）, Cursor Direct（必須）— 値は /etc/hermes-secrets に置く, Discord からの確認, gateway.env に HERMES_MODEL, HERMES_MODEL_PROVIDER=cursor,, HERMES_CURSOR_DIRECT_KEY_FILE=/etc/hermes-secrets/cursor-direct.key,, install.sh changes this to root:hermes 0640 so the hermes service user can read it. (+11 more)
 
 ### Community 227 - "test_hermes_plugins.py"
 Cohesion: 0.46
@@ -1053,25 +1054,29 @@ Nodes (5): additionalProperties, $id, $schema, title, type
 Cohesion: 0.50
 Nodes (4): maximum, minimum, type, max_reference_models
 
+### Community 233 - "install.sh"
+Cohesion: 0.60
+Nodes (4): install_profile_assets(), PYTHONPATH, install.sh script, verify_generated_model_providers()
+
 ## Knowledge Gaps
-- **1381 isolated node(s):** `構成`, `前提`, `インストール`, `Discord からの確認`, `Calendar reference retention` (+1376 more)
+- **1388 isolated node(s):** `構成`, `前提`, `Cursor Direct（必須）`, `任意の OpenAI / Codex / custom provider 登録枠`, `既定モデルは明示したまま、OpenAI API も使えるようにする` (+1383 more)
   These have ≤1 connection - possible missing edges or undocumented components.
 - **24 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `PendingRunLedger` connect `Validation Tests` to `Security Controls Cluster 1`, `Cursor Runtime`?**
-  _High betweenness centrality (0.007) - this node is a cross-community bridge._
 - **Why does `properties` connect `Schema Contracts Cluster 83` to `shared-reference.schema.json`, `Schema Contracts Cluster 168`, `Schema Contracts Cluster 169`, `Schema Contracts Cluster 170`, `Schema Contracts Cluster 171`, `Schema Contracts Cluster 172`, `Schema Contracts Cluster 173`, `Schema Contracts Cluster 174`, `Profile Policies Cluster 175`, `Schema Contracts Cluster 176`, `Schema Contracts Cluster 177`, `Profile Policies Cluster 84`, `Schema Contracts Cluster 54`, `enum`, `Schema Contracts Cluster 153`, `Schema Contracts Cluster 123`, `Schema Contracts Cluster 93`?**
+  _High betweenness centrality (0.006) - this node is a cross-community bridge._
+- **Why does `DiagnosticSink` connect `Implementation Details Cluster 130` to `Security Controls Cluster 1`?**
   _High betweenness centrality (0.005) - this node is a cross-community bridge._
-- **Why does `_datetime()` connect `_datetime` to `ValueError`, `ExternalCalendarEvent`, `google.py`, `ReferenceRepository`, `CalendarService`, `CurrentDateTimeService`?**
+- **Why does `$defs` connect `$defs` to `required`, `shared-reference.schema.json`, `required`?**
   _High betweenness centrality (0.005) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `ReferenceRepository` (e.g. with `CalendarService` and `EventReference`) actually correct?**
   _`ReferenceRepository` has 4 INFERRED edges - model-reasoned connections that need verification._
 - **Are the 8 inferred relationships involving `CalendarService` (e.g. with `CalendarProvider` and `ExternalCalendarEvent`) actually correct?**
   _`CalendarService` has 8 INFERRED edges - model-reasoned connections that need verification._
-- **Are the 4 inferred relationships involving `ExternalCalendarEvent` (e.g. with `FakeCalendarProvider` and `EventDraft`) actually correct?**
-  _`ExternalCalendarEvent` has 4 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `構成`, `前提`, `インストール` to the rest of the system?**
-  _1381 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **What connects `構成`, `前提`, `Cursor Direct（必須）` to the rest of the system?**
+  _1388 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `Security Controls` be split into smaller, more focused modules?**
+  _Cohesion score 0.003898635477582846 - nodes in this community are weakly interconnected._

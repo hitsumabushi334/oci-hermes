@@ -20,7 +20,7 @@ separate Cursor systemd service.
 
 The bridge binds only to `127.0.0.1:8764`. A foreign listener, stale bundle,
 missing credential path, startup timeout, or unavailable model leaves Cursor
-aliases fail-closed without blocking the primary Hermes provider.
+aliases fail-closed without blocking the primary Opencodex/builtin provider.
 
 ## Tool boundary
 

@@ -86,3 +86,27 @@ def test_invoke_plugin_is_fail_closed_for_unallowed_profiles(monkeypatch) -> Non
         )
     )
     assert "error" in result
+
+
+def test_invoke_plugin_allows_researcher_profile(monkeypatch) -> None:
+    _install_registry_helpers(monkeypatch)
+    monkeypatch.setenv("HERMES_ALLOWED_TARGET_PROFILES", "calendar,researcher")
+    calls: list[str] = []
+
+    def fake_invoke(self, *, profile_id: str, task: str, session_key: str | None = None):
+        calls.append(profile_id)
+        return {"success": True, "profile_id": profile_id, "output": task}
+
+    monkeypatch.setattr("runtime.router.ProfileInvoker.invoke", fake_invoke)
+    plugin = _load_plugin("secretary_invoke")
+    context = _Context()
+    plugin.register(context)
+
+    result = json.loads(
+        context.entries["invoke_profile"]["handler"](
+            {"profile_id": "researcher", "task": "research this"}, session_id="session-1"
+        )
+    )
+
+    assert result["success"] is True
+    assert calls == ["researcher"]

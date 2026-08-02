@@ -1,7 +1,7 @@
 schema_version: "2.3.0"
 
 providers:
-  primary:
+  opencodex:
     type: hermes_builtin
     enabled: true
   cursor:
@@ -19,15 +19,15 @@ providers:
     dynamic_model_classifications: [PUBLIC, INTERNAL, CONFIDENTIAL]
 
 model_aliases:
-  primary-default@1:
-    provider_id: primary
+  opencodex-default@1:
+    provider_id: opencodex
     upstream_model: "<certified-primary-model>"
     allowed_classifications: [PUBLIC, INTERNAL, CONFIDENTIAL]
     capabilities: [text, tools]
     certified: true
 
-  primary-reasoning@1:
-    provider_id: primary
+  opencodex-reasoning@1:
+    provider_id: opencodex
     upstream_model: "<certified-reasoning-model>"
     allowed_classifications: [PUBLIC, INTERNAL, CONFIDENTIAL]
     capabilities: [text, tools]
@@ -43,9 +43,9 @@ model_aliases:
 
 profile_model_policies:
   general: &default_profile_models
-    default_alias: primary-default@1
+    default_alias: opencodex-default@1
     selectable_aliases:
-      [primary-default@1, primary-reasoning@1, cursor-model-composer-2-5@1, cursor-model-*]
+      [opencodex-default@1, opencodex-reasoning@1, cursor-model-composer-2-5@1, cursor-model-*]
     interactive_fallback: explicit_user_confirmation
   calendar: *default_profile_models
   mail: *default_profile_models
@@ -54,20 +54,20 @@ profile_model_policies:
   librarian: *default_profile_models
   ops: *default_profile_models
   discussion:
-    default_alias: primary-reasoning@1
+    default_alias: opencodex-reasoning@1
     selectable_aliases:
-      [primary-reasoning@1, cursor-model-composer-2-5@1, cursor-model-*]
+      [opencodex-reasoning@1, cursor-model-composer-2-5@1, cursor-model-*]
     interactive_fallback: explicit_user_confirmation
   briefing:
-    default_alias: primary-default@1
+    default_alias: opencodex-default@1
     selectable_aliases:
-      [primary-default@1, cursor-model-composer-2-5@1, cursor-model-*]
-    scheduled_fallback_chain: [primary-default@1]
+      [opencodex-default@1, cursor-model-composer-2-5@1, cursor-model-*]
+    scheduled_fallback_chain: [opencodex-default@1]
     fallback_audit_required: true
   discussion_moa:
-    default_alias: primary-reasoning@1
+    default_alias: opencodex-reasoning@1
     selectable_aliases:
-      [primary-reasoning@1, cursor-model-composer-2-5@1, cursor-model-*]
+      [opencodex-reasoning@1, cursor-model-composer-2-5@1, cursor-model-*]
     interactive_fallback: disabled
 
 moa_policies:
@@ -77,9 +77,9 @@ moa_policies:
     min_reference_models: 2
     max_reference_models: 4
     reference_model_aliases:
-      - primary-reasoning@1
+      - opencodex-reasoning@1
       - cursor-model-composer-2-5@1
-    aggregator_alias: primary-reasoning@1
+    aggregator_alias: opencodex-reasoning@1
     max_turn_seconds: 900
     allowed_classifications: [PUBLIC, INTERNAL, CONFIDENTIAL]
     restricted_external_models: true

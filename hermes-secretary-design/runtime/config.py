@@ -45,9 +45,9 @@ class RuntimeSettings:
 
 def normalize_model_provider(raw: str) -> str:
     normalized = str(raw).strip().lower()
-    if not normalized:
+    if not normalized or normalized == "cursor":
         return "cursor"
-    return normalized
+    return "opencodex"
 
 
 def _model_block(settings: RuntimeSettings) -> dict[str, Any]:
@@ -56,7 +56,7 @@ def _model_block(settings: RuntimeSettings) -> dict[str, Any]:
         "default": settings.model,
         "provider": provider,
     }
-    if provider in {"openai-api", "custom"} and settings.openai_base_url:
+    if provider == "opencodex" and settings.openai_base_url:
         model_config["base_url"] = settings.openai_base_url
     return model_config
 
@@ -157,11 +157,20 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
                 "terminal",
                 "file",
                 "browser",
-                "web",
                 "discord_admin",
-                "code_execution",
                 "moa",
             ],
+        },
+        "terminal": {
+            "backend": "docker",
+            "docker_image": "nikolaik/python-nodejs:python3.11-nodejs20",
+            "docker_mount_cwd_to_workspace": False,
+            "docker_run_as_host_user": False,
+            "docker_network": False,
+            "container_persistent": False,
+        },
+        "code_execution": {
+            "mode": "strict",
         },
         "timezone": settings.timezone,
     }
@@ -176,6 +185,13 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
         "terminal",
         "file",
         "browser",
+        "discord_admin",
+        "moa",
+    ]
+    calendar_disabled = [
+        "terminal",
+        "file",
+        "browser",
         "web",
         "discord_admin",
         "code_execution",
@@ -187,11 +203,37 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
             "model": model_block,
             "toolsets": ["hermes-cli", "secretary_time", "secretary_invoke"],
             "agent": {"disabled_toolsets": common_disabled + ["secretary_calendar"]},
+            "terminal": {
+                "backend": "docker",
+                "docker_image": "nikolaik/python-nodejs:python3.11-nodejs20",
+                "docker_mount_cwd_to_workspace": False,
+                "docker_run_as_host_user": False,
+                "docker_network": False,
+                "container_persistent": False,
+            },
+            "code_execution": {
+                "mode": "strict",
+            },
         },
         "calendar": {
             "model": model_block,
             "toolsets": ["hermes-cli", "secretary_time", "secretary_calendar"],
-            "agent": {"disabled_toolsets": common_disabled + ["secretary_invoke"]},
+            "agent": {"disabled_toolsets": calendar_disabled + ["secretary_invoke"]},
+        },
+        "researcher": {
+            "model": model_block,
+            "toolsets": ["hermes-cli", "secretary_time"],
+            "agent": {
+                "disabled_toolsets": [
+                    "terminal",
+                    "file",
+                    "discord_admin",
+                    "code_execution",
+                    "moa",
+                    "secretary_calendar",
+                    "secretary_invoke",
+                ]
+            },
         },
     }
 

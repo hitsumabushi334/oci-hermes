@@ -65,7 +65,7 @@ class ProfileInvoker:
         self,
         *,
         base_url: str = "http://127.0.0.1:8642",
-        allowed_profiles: set[str] | frozenset[str] = frozenset({"calendar"}),
+        allowed_profiles: set[str] | frozenset[str] = frozenset({"calendar", "researcher"}),
         transport: Transport | None = None,
         api_key: str | None = None,
         timeout: float = 120.0,
@@ -80,7 +80,7 @@ class ProfileInvoker:
 
     @classmethod
     def from_environment(cls) -> ProfileInvoker:
-        raw_allowed = os.getenv("HERMES_ALLOWED_TARGET_PROFILES", "calendar")
+        raw_allowed = os.getenv("HERMES_ALLOWED_TARGET_PROFILES", "calendar,researcher")
         allowed = {item.strip() for item in raw_allowed.split(",") if item.strip()}
         return cls(
             base_url=os.getenv("HERMES_GATEWAY_BASE_URL", "http://127.0.0.1:8642"),

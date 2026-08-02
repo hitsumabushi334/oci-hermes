@@ -64,6 +64,44 @@ def test_profile_invoker_posts_to_fixed_profile_route_and_polls() -> None:
     )
 
 
+def test_profile_invoker_allows_researcher_from_default_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HERMES_ALLOWED_TARGET_PROFILES", raising=False)
+    transport = FakeTransport()
+
+    def fake_http_transport(
+        method: str,
+        url: str,
+        body: dict | None,
+        **_kwargs: object,
+    ) -> dict:
+        return transport.request(method, url, body)
+
+    monkeypatch.setattr("runtime.router._http_transport", fake_http_transport)
+    invoker = ProfileInvoker.from_environment()
+    invoker.poll_interval = 0
+
+    result = invoker.invoke(profile_id="researcher", task="調査して")
+
+    assert result["success"] is True
+    assert transport.calls[0] == (
+        "POST",
+        "http://127.0.0.1:8642/p/researcher/v1/runs",
+        {"input": "調査して"},
+    )
+
+
+def test_profile_invoker_rejects_mail_with_calendar_researcher_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HERMES_ALLOWED_TARGET_PROFILES", "calendar,researcher")
+    invoker = ProfileInvoker.from_environment()
+
+    with pytest.raises(RouterError, match="not allowed"):
+        invoker.invoke(profile_id="mail", task="x")
+
+
 def test_profile_invoker_rejects_unknown_or_unsafe_profile() -> None:
     invoker = ProfileInvoker(
         base_url="http://127.0.0.1:8642",
@@ -103,9 +141,25 @@ def test_runtime_config_contains_only_minimal_profiles_and_routes() -> None:
     }
     assert gateway["gateway"]["profile_routes"] == profile_routes
     assert set(gateway["discord"]["allowed_channels"]) == {"general-1", "calendar-1"}
-    assert set(profiles) == {"general", "calendar"}
+    assert set(profiles) == {"general", "calendar", "researcher"}
     assert "secretary_calendar" in profiles["calendar"]["toolsets"]
     assert "secretary_calendar" not in profiles["general"]["toolsets"]
+    assert "secretary_calendar" not in profiles["researcher"]["toolsets"]
+    assert "secretary_invoke" not in profiles["researcher"]["toolsets"]
+    assert "web" not in profiles["researcher"]["agent"]["disabled_toolsets"]
+    assert "code_execution" in profiles["researcher"]["agent"]["disabled_toolsets"]
+    assert gateway["terminal"]["backend"] == "docker"
+    assert profiles["general"]["terminal"]["backend"] == "docker"
+    assert gateway["terminal"]["docker_network"] is False
+    assert profiles["general"]["terminal"]["docker_network"] is False
+    assert "terminal" in gateway["agent"]["disabled_toolsets"]
+    assert "terminal" in profiles["general"]["agent"]["disabled_toolsets"]
+    assert "web" not in gateway["agent"]["disabled_toolsets"]
+    assert "code_execution" not in gateway["agent"]["disabled_toolsets"]
+    assert "web" not in profiles["general"]["agent"]["disabled_toolsets"]
+    assert "code_execution" not in profiles["general"]["agent"]["disabled_toolsets"]
+    assert "web" in profiles["calendar"]["agent"]["disabled_toolsets"]
+    assert "code_execution" in profiles["calendar"]["agent"]["disabled_toolsets"]
     assert json.dumps(gateway, ensure_ascii=False).find("api-key") == -1
 
 
@@ -124,7 +178,8 @@ def test_render_gateway_config_includes_model_provider_and_custom_providers() ->
 
     gateway = render_gateway_config(settings)
 
-    assert gateway["model"]["provider"] == "custom"
+    assert gateway["model"]["provider"] == "opencodex"
+    assert gateway["model"]["base_url"] == "http://127.0.0.1:8000/v1"
     assert gateway["custom_providers"] == [
         {
             "name": "local",
@@ -157,7 +212,7 @@ def test_write_configs_never_embeds_secrets(tmp_path: Path) -> None:
         (tmp_path / "profiles" / "calendar" / "config.yaml").read_text(encoding="utf-8")
     )
     assert profile_parsed["model"]["default"] == "gpt-4o-mini"
-    assert profile_parsed["model"]["provider"] == "openai-api"
+    assert profile_parsed["model"]["provider"] == "opencodex"
 
 
 def test_parse_custom_providers_rejects_invalid_payload() -> None:
@@ -195,18 +250,37 @@ def test_write_configs_profile_configs_include_cursor_provider(tmp_path: Path) -
 
     write_configs(tmp_path, settings)
 
-    for profile_id in ("general", "calendar"):
+    for profile_id in ("general", "calendar", "researcher"):
         parsed = yaml.safe_load(
             (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
         )
         assert parsed["model"]["provider"] == "cursor"
 
 
+def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+        model="gpt-4o-mini",
+    )
+
+    write_configs(tmp_path, settings)
+
+    researcher_config = tmp_path / "profiles" / "researcher" / "config.yaml"
+    assert researcher_config.is_file()
+    parsed = yaml.safe_load(researcher_config.read_text(encoding="utf-8"))
+    assert parsed["model"]["provider"] == "cursor"
+
+
 def test_normalize_model_provider_defaults_empty_to_cursor() -> None:
     assert normalize_model_provider("") == "cursor"
     assert normalize_model_provider("  ") == "cursor"
-    assert normalize_model_provider("OpenAI-API") == "openai-api"
-
+    assert normalize_model_provider("CURSOR") == "cursor"
+    assert normalize_model_provider("OpenAI-API") == "opencodex"
+    assert normalize_model_provider("openai-codex") == "opencodex"
+    assert normalize_model_provider("custom") == "opencodex"
+    assert normalize_model_provider("opencodex") == "opencodex"
 
 def test_preflight_rejects_placeholders_and_missing_calendar_credentials(
     tmp_path: Path,
@@ -335,37 +409,37 @@ def test_preflight_missing_cursor_fails(
         )
 
 
-def test_preflight_openai_api_without_key_fails(
+def test_preflight_openai_api_without_key_accepts_oauth_style(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
 
-    with pytest.raises(PreflightError, match="OPENAI_API_KEY"):
-        validate_environment(
-            {
-                **_base_preflight_env(tmp_path),
-                "CALENDAR_PROVIDER": "fake",
-                "HERMES_MODEL_PROVIDER": "openai-api",
-            }
-        )
+    result = validate_environment(
+        {
+            **_base_preflight_env(tmp_path),
+            "CALENDAR_PROVIDER": "fake",
+            "HERMES_MODEL_PROVIDER": "openai-api",
+        }
+    )
 
+    assert result["model_provider"] == "opencodex"
 
-def test_preflight_custom_provider_requires_base_url_or_custom_providers(
+def test_preflight_custom_provider_without_configuration_accepts_oauth_style(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
 
-    with pytest.raises(PreflightError, match="OPENAI_BASE_URL or HERMES_CUSTOM_PROVIDERS_JSON"):
-        validate_environment(
-            {
-                **_base_preflight_env(tmp_path),
-                "CALENDAR_PROVIDER": "fake",
-                "HERMES_MODEL_PROVIDER": "custom",
-            }
-        )
+    result = validate_environment(
+        {
+            **_base_preflight_env(tmp_path),
+            "CALENDAR_PROVIDER": "fake",
+            "HERMES_MODEL_PROVIDER": "custom",
+        }
+    )
 
+    assert result["model_provider"] == "opencodex"
 
 def test_preflight_custom_providers_require_key_env_values(
     tmp_path: Path,

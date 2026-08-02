@@ -94,16 +94,9 @@ def _validate_model_provider(env: Mapping[str, str]) -> list[dict[str, object]]:
                 raise PreflightError(f"{key_env} is required")
 
     model_provider = normalize_model_provider(str(env.get("HERMES_MODEL_PROVIDER", "")))
-    if model_provider == "openai-api":
-        _required(env, "OPENAI_API_KEY")
-    elif model_provider == "openai-codex":
-        pass
-    elif model_provider == "custom":
-        openai_base_url = str(env.get("OPENAI_BASE_URL", "")).strip()
-        if not openai_base_url and not custom_providers:
-            raise PreflightError(
-                "OPENAI_BASE_URL or HERMES_CUSTOM_PROVIDERS_JSON is required for custom provider"
-            )
+    if model_provider not in {"cursor", "opencodex"}:
+        raise PreflightError(f"unsupported model provider: {model_provider}")
+    # Legacy provider values normalize to the consolidated opencodex provider.
 
     return custom_providers
 

@@ -30,6 +30,8 @@ profile_permissions:
     control_plane.delete: {approval_required: true}
     control_plane.general_capability_change: {approval_required: true}
     shared_reference.resolve: {approval_required: false}
+    web.search: {approval_required: false}
+    code.execute: {approval_required: false}
 
   calendar:
     schedule.read: {approval_required: false}

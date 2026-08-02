@@ -24,6 +24,7 @@ EXPECTED_PROFILES = {
     "briefing",
     "ops",
 }
+ALLOWED_MODEL_PROVIDERS = frozenset({"cursor", "opencodex"})
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 TEMPORAL_TOOL = "secretary_current_datetime"
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -130,11 +131,11 @@ def validate_profiles(
 
     defaults = profiles_doc.get("profile_defaults", {})
     default_providers = set(defaults.get("allowed_model_providers", []))
-    if "cursor" not in default_providers:
+    if default_providers != ALLOWED_MODEL_PROVIDERS:
         add_error(
             errors,
             "config/profiles.yml.profile_defaults.allowed_model_providers",
-            "cursor must be selectable by every profile",
+            "must equal exactly {cursor, opencodex}",
         )
 
     binding_names: set[str] = set()
@@ -142,6 +143,14 @@ def validate_profiles(
     for profile_id, profile in profiles.items():
         if not PROFILE_ID_RE.fullmatch(profile_id):
             add_error(errors, f"profiles.{profile_id}", "unsafe profile id")
+        if "allowed_model_providers" in profile:
+            profile_providers = set(profile.get("allowed_model_providers") or [])
+            if profile_providers != ALLOWED_MODEL_PROVIDERS:
+                add_error(
+                    errors,
+                    f"profiles.{profile_id}.allowed_model_providers",
+                    "must equal exactly {cursor, opencodex}",
+                )
         api_profile = profile.get("api_profile")
         if api_profile is not None and not PROFILE_ID_RE.fullmatch(str(api_profile)):
             add_error(errors, f"profiles.{profile_id}.api_profile", "unsafe api profile")
@@ -199,6 +208,13 @@ def validate_models(
     providers = models_doc.get("providers", {})
     aliases = models_doc.get("model_aliases", {})
     policies = models_doc.get("profile_model_policies", {})
+
+    if set(providers) != ALLOWED_MODEL_PROVIDERS:
+        add_error(
+            errors,
+            "config/models.yml.providers",
+            "must define exactly {cursor, opencodex}",
+        )
 
     cursor = providers.get("cursor", {})
     direct_contract = {

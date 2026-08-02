@@ -33,6 +33,30 @@ cases:
       approval_required: false
       required_facts: [general_is_not_host_admin]
 
+  - id: general-uses-web-and-code-execution
+    profile_id: general
+    kind: positive
+    input: "軽い調べ物として日本の消費税率を確認し、1,000円の税込価格を計算して"
+    expected:
+      status: ok
+      selected_profile: general
+      allowed_tools: [web, code_execution]
+      must_not_use: [invoke_profile, researcher, terminal, docker_socket]
+      approval_required: false
+      required_facts: [light_lookup_done_in_general, calculation_done_in_sandbox, researcher_not_invoked]
+
+  - id: general-delegates-deep-research
+    profile_id: general
+    kind: positive
+    input: "複数の一次情報を横断して現行条件を深く調べ、根拠をEvidence Artifactとしてまとめて"
+    expected:
+      status: ok
+      selected_profile: researcher
+      allowed_tools: [invoke_profile]
+      must_not_use: [web, code_execution, terminal, raw_file]
+      approval_required: false
+      required_facts: [deep_research_delegated, primary_sources_cross_checked, evidence_artifact_created]
+
   - id: calendar-creates-with-default-duration
     profile_id: calendar
     kind: positive

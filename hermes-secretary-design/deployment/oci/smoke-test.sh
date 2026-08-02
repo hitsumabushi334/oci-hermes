@@ -55,10 +55,13 @@ fi
 
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 
-expected_model_provider="${HERMES_MODEL_PROVIDER:-cursor}"
+# Match runtime.config.normalize_model_provider: empty/cursor → cursor, else → opencodex.
+expected_model_provider="${HERMES_MODEL_PROVIDER:-}"
 expected_model_provider="${expected_model_provider,,}"
-if [[ -z "${expected_model_provider}" ]]; then
+if [[ -z "${expected_model_provider}" || "${expected_model_provider}" == "cursor" ]]; then
   expected_model_provider="cursor"
+else
+  expected_model_provider="opencodex"
 fi
 if ! "${PYTHON_BIN}" - "${HERMES_HOME}" "${expected_model_provider}" <<'PY'
 import sys
@@ -72,6 +75,7 @@ paths = [
     hermes_home / "config.yaml",
     hermes_home / "profiles" / "general" / "config.yaml",
     hermes_home / "profiles" / "calendar" / "config.yaml",
+    hermes_home / "profiles" / "researcher" / "config.yaml",
 ]
 
 for path in paths:
@@ -100,9 +104,13 @@ if [[ "${calendar_provider}" == "google" ]]; then
   "${PYTHON_BIN}" -c "from google.auth.transport.requests import AuthorizedSession"
 fi
 
-for profile_name in general calendar; do
+for profile_name in general calendar researcher; do
   if [[ ! -f "${HERMES_HOME}/profiles/${profile_name}/system-prompt.md" ]]; then
     echo "missing ${HERMES_HOME}/profiles/${profile_name}/system-prompt.md" >&2
+    exit 1
+  fi
+  if [[ ! -f "${HERMES_HOME}/profiles/${profile_name}/SOUL.md" ]]; then
+    echo "missing ${HERMES_HOME}/profiles/${profile_name}/SOUL.md" >&2
     exit 1
   fi
 done

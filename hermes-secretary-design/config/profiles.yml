@@ -19,7 +19,7 @@ profile_defaults:
   exposure: discord
   session_mode: child
   default_classification: CONFIDENTIAL
-  allowed_model_providers: [primary, cursor]
+  allowed_model_providers: [opencodex, cursor]
 
 profiles:
   general:
@@ -33,6 +33,8 @@ profiles:
       - profile.invoke
       - control_plane.manage
       - shared_reference.resolve
+      - web.search
+      - code.execute
     allowed_callers: []
     allowed_targets:
       - calendar

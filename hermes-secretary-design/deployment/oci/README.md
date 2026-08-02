@@ -1,7 +1,7 @@
 # OCI minimal deployment
 
-このディレクトリは、Hermes Gateway、Discord、Calendar Profile、共有日時ツール、
-最小 Profile Router、**Cursor Direct model-provider** を OCI Linux に載せるための
+このディレクトリは、Hermes Gateway、Discord、Calendar Profile、Researcher Profile、
+共有日時ツール、最小 Profile Router、**Cursor Direct model-provider** を OCI Linux に載せるための
 実行資産です。Calendar の5操作はリポジトリの tools/Calendar-agent をそのまま使い、
 Hermes plugin は薄い境界として動きます。
 
@@ -9,9 +9,10 @@ Hermes plugin は薄い境界として動きます。
 
 * Discord Gateway は指定 Guild の general / calendar チャンネルを Profile にルーティングします。
   gateway.env の `DISCORD_GENERAL_CHANNEL_ID` と `DISCORD_CALENDAR_CHANNEL_ID` を設定し、
-  それぞれ general / calendar Profile へ接続します。
+  それぞれ general / calendar Profile へ接続します。Researcher は Discord channel route ではありません。
 * loopback の Hermes API server を 127.0.0.1:8642 で有効化します。
-* invoke_profile は HERMES_ALLOWED_TARGET_PROFILES にある Profile だけを呼び出します。
+* invoke_profile は HERMES_ALLOWED_TARGET_PROFILES にある Profile だけを呼び出します。OCI minimal の
+  既定 allowlist は `calendar,researcher` で、general から researcher への deep research 委譲に使います。
 * **Cursor Direct は必須**です。install.sh が design リポジトリの provider plugin を
   `${HERMES_HOME}/plugins/model-providers/cursor/` に配置し、Node bridge
   (`runtime/dist/cursor-direct-bridge.mjs`) を起動します。Cursor 用の別 systemd unit は
@@ -42,16 +43,17 @@ Hermes plugin は薄い境界として動きます。
 
 ## モデルとシークレット
 
-推論 provider は `HERMES_MODEL_PROVIDER` で切り替え可能です。未設定時は runtime が
-`cursor` に正規化し、gateway の `config.yaml` と各 Profile の
-`profiles/<name>/config.yaml` に **`model.provider` が必ず出力**されます。
-`openai-api` / `openai-codex` / `custom` など別 provider を使うときだけ
-`HERMES_MODEL_PROVIDER` を明示します（例: `openai-api`、`openai-codex`、`custom`）。
+推論 provider は `HERMES_MODEL_PROVIDER` で切り替え可能です。登録済み provider は
+Cursor (`cursor`) と Opencodex (`opencodex`) の2つです。未設定・空文字・`cursor` は
+runtime が `cursor` に正規化し、それ以外の非 Cursor 値は `opencodex` に正規化します。
+gateway の `config.yaml` と各 Profile の `profiles/<name>/config.yaml` には、正規化後の
+`model.provider` が必ず出力されます。旧値 `openai-api` / `openai-codex` / `custom` も
+`opencodex` に正規化されるため、新しい設定では `opencodex` を指定してください。
 
 **OCI minimal の install.sh / smoke-test.sh は、推論 provider に関係なく Cursor Direct
 runtime（plugin 配置・Node 20.11+・シークレットファイル・loopback `/health`）を常に要求します。**
-`HERMES_MODEL_PROVIDER=openai-api` などにしても、Cursor Direct の設定とシークレットは
-省略できません。
+`HERMES_MODEL_PROVIDER=opencodex` など非 Cursor 値にしても、Cursor Direct の設定と
+シークレットは省略できません。
 
 ### Cursor Direct（必須）
 
@@ -63,7 +65,7 @@ gateway.env に Cursor Direct 用のファイルパスを設定します。値�
 | 変数 | 用途 |
 |---|---|
 | `HERMES_MODEL` | 使用するモデル alias（**必ず明示**）。例: `cursor-model-composer-2-5@1` |
-| `HERMES_MODEL_PROVIDER` | 既定 `cursor`。未設定時も runtime が `cursor` に正規化 |
+| `HERMES_MODEL_PROVIDER` | 登録済み provider は `cursor`（既定）または `opencodex`。未設定・空文字・`cursor` は `cursor`、それ以外は `opencodex` に正規化 |
 | `HERMES_CURSOR_DIRECT_KEY_FILE` | loopback bridge 用ローカル bearer key ファイル |
 | `CURSOR_API_KEY_FILE` | Cursor API key ファイル（OAuth 交換用）。**access token と排他** |
 | `CURSOR_ACCESS_TOKEN_FILE` | 代替: OAuth access token ファイル。**API key と排他** |
@@ -86,34 +88,38 @@ plugin の配置先:
 └── runtime/dist/cursor-direct-bridge.mjs
 ```
 
-### 任意の OpenAI / Codex / custom provider 登録枠
+### Opencodex（非 Cursor 推論）と OpenAI 互換設定（任意）
 
 **Cursor Direct 自体は必須**です（plugin・Node・secret・`/health` が無いと install/smoke が失敗します）。
-そのうえで、追加の推論先を gateway.env から登録できます。
+そのうえで、Opencodex の追加推論先を gateway.env から設定できます。登録済み provider ID は
+`opencodex` だけを使い、OpenAI 互換 endpoint / named proxy の接続情報は次の変数で
+指定します。
 
 | 変数 | 用途 |
 |---|---|
-| `HERMES_MODEL_PROVIDER` | 非 Cursor 推論時のみ明示（`openai-api` / `openai-codex` / `custom` など） |
-| `OPENAI_API_KEY` | `HERMES_MODEL_PROVIDER=openai-api` のとき必須 |
-| `OPENAI_BASE_URL` | OpenAI 互換 endpoint（`openai-api` / `custom` で利用可） |
-| `HERMES_CUSTOM_PROVIDERS_JSON` | 名前付き OpenAI 互換 provider の JSON 配列（`name`/`base_url` 必須、`key_env`/`api_mode` 任意） |
+| `HERMES_MODEL_PROVIDER` | `cursor`（既定）または `opencodex`。未設定・空文字・`cursor` は `cursor`、それ以外の値は `opencodex` に正規化 |
+| `OPENAI_API_KEY` | `HERMES_MODEL_PROVIDER=opencodex` で OpenAI API 互換 endpoint を使う場合の API key（必要な構成のみ） |
+| `OPENAI_BASE_URL` | Opencodex が接続する OpenAI 互換 endpoint |
+| `HERMES_CUSTOM_PROVIDERS_JSON` | Opencodex が参照する named OpenAI 互換接続先の JSON 配列（`name`/`base_url` 必須、`key_env`/`api_mode` 任意） |
 
 例:
 
 ~~~bash
-# 既定モデルは明示したまま、OpenAI API も使えるようにする
+# OpenAI API 互換 endpoint を Opencodex で使用
 HERMES_MODEL=gpt-4.1
-HERMES_MODEL_PROVIDER=openai-api
+HERMES_MODEL_PROVIDER=opencodex
 OPENAI_API_KEY=sk-...
 OPENAI_BASE_URL=https://api.openai.com/v1
 
-# または named custom proxy
-HERMES_MODEL_PROVIDER=custom
+# または named proxy を Opencodex の接続先として登録
+HERMES_MODEL_PROVIDER=opencodex
 HERMES_CUSTOM_PROVIDERS_JSON='[{"name":"my-proxy","base_url":"http://127.0.0.1:8080/v1","key_env":"MY_PROXY_KEY","api_mode":"chat_completions"}]'
 MY_PROXY_KEY=...
 ~~~
 
-`openai-codex` は Hermes 側の OAuth/`auth.json` を使う想定で、OCI preflight は API key を強制しません。
+`opencodex` の Codex 接続は Hermes 側の OAuth/`auth.json` を使う想定で、OCI preflight は API key を強制しません。
+旧値 `openai-api` / `openai-codex` / `custom` はすべて `opencodex` に正規化されるため、
+provider ID としては使用しません。
 
 ## インストール
 
@@ -132,7 +138,7 @@ sudo install -d -m 0750 -o root -g hermes /etc/hermes-secrets
 sudo install -o root -g hermes -m 0600 /dev/null /etc/hermes-secrets/cursor-direct.key
 sudo install -o root -g hermes -m 0600 /dev/null /etc/hermes-secrets/cursor-api.key
 # 例: openssl rand -hex 32 | sudo tee /etc/hermes-secrets/cursor-direct.key >/dev/null
-# gateway.env に HERMES_MODEL, HERMES_MODEL_PROVIDER=cursor,
+# gateway.env に HERMES_MODEL, HERMES_MODEL_PROVIDER=cursor または opencodex,
 # HERMES_CURSOR_DIRECT_KEY_FILE=/etc/hermes-secrets/cursor-direct.key,
 # CURSOR_API_KEY_FILE=/etc/hermes-secrets/cursor-api.key を設定
 
@@ -145,7 +151,7 @@ sudo hermes-secretary-design/deployment/oci/install.sh
 sudo hermes-secretary-design/deployment/oci/smoke-test.sh
 ~~~
 
-install.sh は general / calendar Profile について、既存の operator ファイルを上書きしません。
+install.sh は general / calendar / researcher Profile について、既存の operator ファイルを上書きしません。
 `SOUL.md` が無い場合は design リポジトリの `profiles/<name>/SOUL.md` と
 `profiles/<name>/system-prompt.md` を空行1行で連結して作成します。
 `system-prompt.md` が無い場合は design 側の同名ファイルをコピーします。
@@ -171,9 +177,10 @@ Calendar Profile は最初に secretary_current_datetime を使って現在日�
 確定し、その後 calendar_list_events を呼び出します。作成・更新・削除は候補を特定して
 から composite tool を1回だけ呼びます。
 
-general チャンネルでは総合窓口として受け、Calendar 依頼は `invoke_profile` で calendar へ
-委譲します。両方の Channel ID を gateway.env に入れ、Bot がそのチャンネルを読めることを
-確認してください。
+general チャンネルでは総合窓口として受け、Calendar 依頼は `invoke_profile` で calendar へ、
+deep research 依頼は `invoke_profile` で researcher へ委譲します。researcher は Discord channel
+route ではなく child Profile です。深い調査の委譲には gateway.env の
+`HERMES_ALLOWED_TARGET_PROFILES` に `researcher` を含めてください。
 
 ログと状態:
 
@@ -184,7 +191,8 @@ curl --fail http://127.0.0.1:8642/health
 ~~~
 
 smoke-test.sh は生成済み `config.yaml` と各 Profile の `model.provider` が
-`HERMES_MODEL_PROVIDER`（未設定時は `cursor`）と一致することを確認し、gateway `/health` の後、
+runtime の正規化結果（未設定・空文字・`cursor` は `cursor`、それ以外は `opencodex`）
+と一致することを確認し、gateway `/health` の後、
 Cursor シークレットファイルの存在（`HERMES_CURSOR_DIRECT_KEY_FILE`、API key / access token の
 XOR、refresh は access token 必須）を検証してから、loopback key の Bearer で Cursor Direct
 `/health` を最大約30秒リトライします。install.sh も config 生成直後に同様の provider 検証を

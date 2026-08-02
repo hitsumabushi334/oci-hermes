@@ -23,8 +23,8 @@ toolset_catalog:
 
 profile_toolsets:
   general:
-    allow: [clarify, memory, session_search, todo, secretary_current_datetime, secretary_invoke, secretary_control_plane, secretary_reference_read]
-    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
+    allow: [clarify, memory, session_search, todo, secretary_current_datetime, secretary_invoke, secretary_control_plane, secretary_reference_read, web, code_execution]
+    disabled_tools: [terminal, file, browser, discord_admin, moa]
     credential_scopes: [control-plane-client, shared-reference-read]
 
   calendar:
