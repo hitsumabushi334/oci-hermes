@@ -235,8 +235,8 @@
     "semantic_hash": "14376a63414bf2a8b9eabd1d7d93eb6d"
   },
   "hermes-secretary-design/tests/test_deployment_contracts.py": {
-    "mtime": 1785637627.535004,
-    "ast_hash": "6c4a724dfd5d05e1de05439b22746e26",
+    "mtime": 1785641574.5933914,
+    "ast_hash": "60765f7bbf8c59418e760c5d36f95561",
     "semantic_hash": ""
   },
   "hermes-secretary-design/tests/test_local_links.py": {
@@ -285,9 +285,9 @@
     "semantic_hash": "2d76a40502ad3639e68dd7b4362f61b5"
   },
   "hermes-secretary-design/tests/test_version_pins.py": {
-    "mtime": 1785565090.9860303,
-    "ast_hash": "526e545f3dfa1654ac8443f2db12c7d5",
-    "semantic_hash": "526e545f3dfa1654ac8443f2db12c7d5"
+    "mtime": 1785641574.592391,
+    "ast_hash": "f23d4e1028b6a5350e1fbd9001156efc",
+    "semantic_hash": ""
   },
   "WATCHDOG.yml": {
     "mtime": 1785022851.1460211,
@@ -385,8 +385,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/deployment/runbook.md": {
-    "mtime": 1785636684.9901114,
-    "ast_hash": "dc70d26bc5354b933f10599da9a80245",
+    "mtime": 1785642426.0577674,
+    "ast_hash": "38b35bd1709647e66da652f4d9eedc5a",
     "semantic_hash": ""
   },
   "hermes-secretary-design/deployment/x86-fallback.md": {
@@ -555,8 +555,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/versions.lock.yml": {
-    "mtime": 1785565090.9885397,
-    "ast_hash": "a55135c2e3f4c0c2a5175c6962acba72",
+    "mtime": 1785641791.9814615,
+    "ast_hash": "a0e18e32d28102f8e101c2415ad4bc95",
     "semantic_hash": ""
   },
   "hermes-secretary-design/\u8981\u4ef6\u5b9a\u7fa9\u66f8/hermes_secretary_requirements_v2_1.md": {
@@ -700,13 +700,13 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/deployment/oci/install.sh": {
-    "mtime": 1785637856.0413752,
-    "ast_hash": "46e209a5af77506a2afb66ab59b138da",
+    "mtime": 1785641914.308106,
+    "ast_hash": "bbf7d0beffaf1a30deb9c9570e3b364b",
     "semantic_hash": ""
   },
   "hermes-secretary-design/deployment/oci/smoke-test.sh": {
-    "mtime": 1785638742.8136213,
-    "ast_hash": "35f0af90c0cf69f19ff41cb28ff3df5d",
+    "mtime": 1785642431.4432218,
+    "ast_hash": "7a828da54375da32d94b9721763dae99",
     "semantic_hash": ""
   },
   "hermes-secretary-design/deployment/oci/terraform/main.tf": {
@@ -750,8 +750,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/runtime/config.py": {
-    "mtime": 1785638592.260606,
-    "ast_hash": "5ccc12955fa09779e4948f450c407e6b",
+    "mtime": 1785642488.7026675,
+    "ast_hash": "cbe6792ed3ba25afd0492e59e4f65c18",
     "semantic_hash": ""
   },
   "hermes-secretary-design/runtime/preflight.py": {
@@ -770,8 +770,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/tests/test_runtime_foundation.py": {
-    "mtime": 1785638827.95771,
-    "ast_hash": "67c89f89ab8eff375cc599f9cf732891",
+    "mtime": 1785642483.43897,
+    "ast_hash": "b0c7caa3b89170d43d9ce2bf2aa1d4ba",
     "semantic_hash": ""
   },
   "hermes-secretary-design/tests/test_temporal_contract.py": {
@@ -815,8 +815,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/deployment/oci/README.md": {
-    "mtime": 1785638465.0109904,
-    "ast_hash": "f2c0d2669f959efe7c454a59b849aba3",
+    "mtime": 1785642426.056766,
+    "ast_hash": "54f938622cb3e473883680c7d1ba4a0c",
     "semantic_hash": ""
   },
   "hermes-secretary-design/deployment/oci/profiles/calendar/SOUL.md": {
@@ -855,8 +855,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/opencodex/provider-plugin/opencodex/__init__.py": {
-    "mtime": 1785636094.5604906,
-    "ast_hash": "d1856cdef92487521880b1e7f5d7f205",
+    "mtime": 1785641492.967413,
+    "ast_hash": "0451c92fb67cc2be301cbc72acae9ac6",
     "semantic_hash": ""
   },
   "hermes-secretary-design/tests/test_model_registry_runtime.py": {
@@ -865,18 +865,28 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/tests/test_smoke_registry_contracts.py": {
-    "mtime": 1785638755.0072033,
-    "ast_hash": "29bba449d186ef504707649e0720f640",
+    "mtime": 1785642247.7457962,
+    "ast_hash": "041561ef5afb044138a60cae034c1459",
     "semantic_hash": ""
   },
   "hermes-secretary-design/opencodex/provider-plugin/opencodex/README.md": {
-    "mtime": 1785636100.2295494,
-    "ast_hash": "f8c18dc8671162e12c50c3e0f872117a",
+    "mtime": 1785641493.9620183,
+    "ast_hash": "1ddb63885a74ffcf63597ddc40df4ca8",
     "semantic_hash": ""
   },
   "hermes-secretary-design/opencodex/provider-plugin/opencodex/plugin.yaml": {
     "mtime": 1785636089.5025427,
     "ast_hash": "d053d7e6d80de1abbfbfbca642ec521c",
+    "semantic_hash": ""
+  },
+  "hermes-secretary-design/tests/test_opencodex_deploy_contracts.py": {
+    "mtime": 1785642426.0582714,
+    "ast_hash": "3b091c59559f8d1f668dd9b097d07165",
+    "semantic_hash": ""
+  },
+  ".github/workflows/ci.yml": {
+    "mtime": 1785642194.649447,
+    "ast_hash": "c9c5b337b2342f0d76e07bd76a5fdadd",
     "semantic_hash": ""
   }
 }
