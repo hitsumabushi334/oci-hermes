@@ -30,6 +30,8 @@ def test_smoke_test_uses_registry_and_independent_provider_health() -> None:
     assert "cursor /health failed; profiles using cursor are not ready" in text
     assert "cursor direct runtime is required for OCI minimal smoke" not in text
     assert "Cursor Direct health skipped (no generated profile uses cursor)" in text
+    assert "secretary_(calendar|bridge|time)" in text or "secretary_bridge" in text
+    assert "invoke_profile" not in text
 
 
 def test_standard_deploy_registry_emits_api_mode_for_all_profiles(tmp_path: Path) -> None:
@@ -41,7 +43,7 @@ def test_standard_deploy_registry_emits_api_mode_for_all_profiles(tmp_path: Path
     write_configs(tmp_path, settings)
 
     profile_ids = list_profile_ids()
-    assert len(profile_ids) == 10
+    assert len(profile_ids) == 11
     for profile_id in profile_ids:
         expected = resolve_model_block(profile_id)
         assert expected["provider"] == "opencodex"

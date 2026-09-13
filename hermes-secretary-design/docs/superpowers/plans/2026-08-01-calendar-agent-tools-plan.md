@@ -15,8 +15,9 @@
 - Recurring parent references remain while future occurrences exist; past occurrences expire independently.
 - The external calendar is the source of truth; local storage is a minimal reference and operation ledger.
 - No arbitrary SQL, provider URL, credential, or raw event body is exposed to the Agent.
-- Caller profile and owner scope come from trusted Tool Context, not model-provided authority fields.
-- Provider/database mutations use a server-generated operation ID and are retry-safe; no distributed transaction is assumed.
+- Owner scope comes from trusted Tool Context and overwrites any model-provided value; the Calendar source profile is fixed by the Toolset.
+- Provider/database mutations accept an optional caller-supplied idempotency `operation_id`; omission generates a UUID at the Toolset boundary. Reused IDs return the stored outcome, and no distributed transaction is assumed.
+- Read-only `calendar_get_event` accepts either a stored `reference_id` or a direct `external_event_id`; update and delete require a stored `reference_id`.
 - The Calendar Profile must use only the configured Calendar Domain Tools and must not use Gmail, Web, File, Shell, or raw provider tools.
 - System Prompt behavior changes require behavior cases and fresh pytest verification before completion claims.
 
@@ -118,7 +119,7 @@
 
 **Interfaces:**
 - `CalendarProvider` exposes `list_events`, `get_event`, `create_event`, `update_event`, and `delete_event` with provider-specific IDs hidden behind typed values.
-- `CalendarService(provider: CalendarProvider, references: ReferenceRepository, operation_ids: OperationLedger)` exposes `list_events`, `get_event`, `create_event`, `update_event`, and `delete_event`.
+- `CalendarService(provider: CalendarProvider, references: ReferenceRepository)` exposes `list_events`, `get_event`, `create_event`, `update_event`, and `delete_event`; `ReferenceRepository` also owns the operation ledger.
 - Every write returns an operation status of `completed`, `retryable`, or `reconciliation_required`; repeated operation IDs return the original outcome instead of duplicating the external event.
 
 - [ ] **Step 1: Implement provider-neutral typed interfaces**
@@ -131,11 +132,11 @@
 
 - [ ] **Step 3: Implement composite mutations**
 
-  Record intent, call the provider, upsert or transition the local reference only after the provider result is known, and record retry/reconciliation state when the outcome is uncertain.
+  Accept an optional caller `operation_id`, generate a UUID when omitted, return the stored outcome when an ID is reused, call the provider, upsert or transition the local reference only after the provider result is known, and record retry/reconciliation state when the outcome is uncertain.
 
 - [ ] **Step 4: Implement get and delete semantics**
 
-  Require a reference ID for mutation targets, re-fetch the external event before update/delete, and never mutate an event from a stale Snapshot alone.
+  Allow read-only get by `reference_id` or direct `external_event_id`. Require a reference ID for mutation targets, re-fetch the external event before update/delete, and never mutate an event from a stale Snapshot alone.
 
 - [ ] **Step 5: Run domain tests and verify green**
 

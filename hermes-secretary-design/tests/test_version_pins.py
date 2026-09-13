@@ -13,9 +13,9 @@ def test_runtime_dependency_set_is_exactly_pinned() -> None:
     )
 
     assert lock["hermes"] == {
-        "version": "0.19.0",
-        "release": "2026.7.20",
-        "commit": "3ef6bbd201263d354fd83ec55b3c306ded2eb72a",
+        "version": "0.21.2",
+        "release": "2026.9.11",
+        "commit": "939e45c91d751fadd94dcd1b873ac3cb44846213",
         "source": "https://github.com/NousResearch/hermes-agent",
         "update_gate": "canary_contract_suite",
     }

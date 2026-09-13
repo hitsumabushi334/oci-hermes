@@ -1,66 +1,62 @@
-# v2.3 要件トレーサビリティ
+# v3.0 要件トレーサビリティ
 
-`hermes_secretary_requirements_v2_3.md`を唯一の要件正本とする。Statusは本パッケージ
-内の設計契約への反映を表し、実環境E2Eの完了を意味しない。
+現行要件の正本は [`要件定義書/hermes_secretary_requirements_v3_0.md`](要件定義書/hermes_secretary_requirements_v3_0.md) である。v2.3 は superseded な歴史資料であり、現行設計の実行経路ではない。Status は本パッケージ内の設計契約への反映を表し、実環境 E2E の完了を意味しない。
 
-| Requirement | Design | Machine contract | Verification | Status |
+## Functional requirements
+
+| Requirement | Design | Machine contract / owner | Verification | Status |
 |---|---|---|---|---|
-| FR-001 Discord Channel Routing | architecture、EXT-03/04 | profiles schema | Multiplex routing | designed |
-| FR-002 Profile分離 | architecture、Profile prompts | profiles/toolsets | Tool isolation | designed |
-| FR-003 Tool制限 | Toolset config、threat model | toolsets.yml | Inventory tests | designed |
-| FR-004 General Profile | General prompt、EXT-05〜09 | permissions.yml | General behavior | designed |
-| FR-005 `invoke_profile` | EXT-01 | Profile Result schema | Invocation cases | designed |
-| FR-006 Config Registry | EXT-02/03 | 3 config schemas | Static/apply tests | designed |
-| FR-007 Dynamic Profile/Channel | EXT-05/06 | Control Plane OpenAPI | Quarantine/rollback | designed |
-| FR-008 Profile Lifecycle | EXT-06 state machine | Control Plane OpenAPI | State transitions | designed |
-| FR-009 Cron | EXT-07 | permissions/toolsets | Fixed target/delivery | designed |
-| FR-010 Skill管理 | EXT-08 | tool install policy | Profile-scope tests | designed |
-| FR-011 Tool追加 | EXT-09 | request contract | Preview/approval | designed |
-| FR-012 Tool導入Policy | EXT-09 | permissions schema | Deny/approval matrix | designed |
-| FR-013 Progress/Streaming | architecture、EXT-01 | API/SSE contract | Event relay/cancel | designed |
-| FR-014 Session | architecture、ephemeral contract | invocation context | Namespace/child session | designed |
-| FR-015 Attachment | EXT-11 | Shared Reference schema | MIME/size/quarantine | designed |
-| FR-016 Model Provider | Cursor Direct design、Provider Plugin、OMP contract | models schema、Provider Plugin、bundle hash | Direct bridge and Hermes CLI contracts | designed |
-| FR-017 Shared Reference | EXT-12 | OpenAPI、Reference schema | Resolution/data policy | designed |
-| FR-018 Discussion/MoA | EXT-13〜15、prompts | Evidence schema | Activation/isolation | designed |
-| FR-019 Fail-closed Route Guard | EXT-04 | profiles schema/hash contract | Drift/dangling route | designed |
+| FR-001 Hermes 0.21.2 pin | README、architecture、capability audit | `versions.lock.yml`、Hermes profile pin | version/pin checks | designed |
+| FR-002 Native Profile/Bot isolation | architecture、threat model、v3 requirements | `policy/profiles.yml`、Hermes profile config | isolation、runtime inventory | designed |
+| FR-003 Multiplex routing | architecture、EXT-03/04 | Hermes Gateway routes + policy hash | routing、drift、fail-closed | designed |
+| FR-004 General routing | architecture、v3 requirements | profile capability expectations | self/specialist/delegation/Worker routing | designed |
+| FR-005 Persistent specialist messaging | architecture、EXT-01 | Bot Chat + official Hermes CLI | Calendar continuity、Discord/Desktop dispatch | designed |
+| FR-006 `delegate_task` | architecture、threat model | Hermes native delegation + policy ceiling | delegate task isolation | designed |
+| FR-007 Worker/Kanban | architecture、EXT-16 | Hermes Worker + `~/.hermes/kanban.db` | Kanban restart、lease、idempotency | designed |
+| FR-008 Hermes Cron | architecture、EXT-07/10 | Hermes cron job + fixed delivery | Cron target/delivery | designed |
+| FR-009 Runtime capability inventory | v3 requirements、threat model | policy capability expectations + Hermes inventory | per-profile inventory | designed |
+| FR-010 Governance tools | extensions EXT-02〜09 | policy files、Hermes CLI | preview/apply/rollback、approval | designed |
+| FR-011 Calendar domain | v3 requirements、EXT-12 | Calendar Bot tools + external API | continuity、approval、source re-fetch | designed |
+| FR-012 Mail domain | v3 requirements、EXT-12 | Mail Bot tools + external API | continuity、approval、source re-fetch | designed |
+| FR-013 Discussion/MoA | v3 requirements、EXT-13〜15 | isolated `discussion_moa` profile | MoA isolation、bundle hash | designed |
+| FR-014 Cross-Bot Resource Identity | architecture、EXT-12 | typed shared-reference contract | identity、TTL、provenance | designed |
+| FR-015 Audit | threat model、EXT-16 | append-only audit schema/store | redaction、metadata、drift | designed |
+| FR-016 Provider integration | README、architecture | Cursor/OpenCodex provider plugin、model aliases | provider contract/canary | designed |
 
 ## Non-functional requirements
 
 | Requirement | Design location | Verification |
 |---|---|---|
-| Security 12.1 Logical isolation | threat model、toolsets | Credential/Session/Tool inventory |
-| Security 12.2 Multiplex boundary | threat model、EXT-09/15 | Plugin/MCP/Shell negative tests |
-| Security 12.3 Network | deployment runbook/systemd | Listener、NSG、metadata deny |
-| Security 12.4 Secret | runbook、Audit schema | Log/config secret scan |
-| Security 12.5 SSRF/Path | EXT-01、profiles schema | URL/Slash/`..` negative tests |
-| Security 12.6 Privilege escalation | permissions.yml | General capability approval |
-| Availability 13 | runbook、state machine | Restart/rollback/degraded mode |
-| Performance 14 | invocation/Cursor limits | Loopback latency、queue、SSE |
-| Audit 15 | EXT-16、Audit schema | Allowlist/redaction/immutability |
-| Acceptance 16 | testing/acceptance.md | Staging/Test Guild suite |
-| Phases 17 | README apply order、runbook | Phase gate evidence |
+| NFR-001 Least privilege / fail-closed | architecture、threat model、policy | runtime inventory、negative tool tests |
+| NFR-002 Secret/data minimization | threat model、extensions、v3 requirements | secret scan、audit redaction、reference minimization |
+| NFR-003 state.db no-write boundary | architecture、threat model | state.db concurrency E2E |
+| NFR-004 Version/config/capability hashes | architecture、extensions | apply/rollback and drift checks |
+| NFR-005 Idempotency and restart safety | architecture、migration note | Bot Chat、Kanban、Cron restart cases |
+| NFR-006 Live E2E gating | testing/acceptance | `HERMES_E2E=1` gate; skipped live case is not PASS |
 
-## v2.1廃止項目
+## Security controls
 
-| Deprecated design | v2.3 replacement | Guard |
+| Control | Boundary | Verification |
 |---|---|---|
-| 独自Agent Router | Hermes Multiplex Profile Routes | Route生成にLLM/Routerコードを禁止 |
-| Profile別固定Port | Shared Listener `/p/{profile}` | Base URL const schema |
-| Trusted Routing Metadata | Tool Context + Registry | Callerを入力Schemaから除外 |
-| 独自SSE Proxy/Store | Hermes標準Progress/SSE | 独自Event正本を作らない |
-| 独自Model fan-out/Aggregator | Hermes標準MoA | `discussion_moa`は`moa`だけ |
-| Secondary Gateway Process | 単一Multiplex Gateway | systemd Unitを一つだけ定義 |
+| Caller/target authorization | Hermes context + `message_specialist` policy | spoofing、target allowlist、audit |
+| Bot Chat continuity | canonical Bot Chat title/profile identity | calendar/mail continuity + restart |
+| Delegation ceiling | parent capability inheritance | `delegate_task` no-escalation |
+| Worker isolation | Worker profile has Kanban but no business credential | capability inventory、Kanban E2E |
+| Route safety | Hermes Multiplex + fail-closed policy | missing/disabled/unhealthy/hash drift |
+| MCP/skill/toolset scope | profile-specific source/scope/egress | inventory + deny cases |
+| state.db ownership | Hermes native process only | concurrent access/no oci write |
+| External truth | domain Bot re-fetch before destructive action | Calendar/Mail negative cases |
+| MoA isolation | `discussion_moa` MoA-only | no external tool、credential、recursive MoA |
+| Secret and prompt redaction | audit + log policy | redaction scan |
 
-## Source pins
+## Source pins and new documents
 
-- Hermes Agent `0.19.0`, release `2026.7.20`,
-  commit `3ef6bbd201263d354fd83ec55b3c306ded2eb72a`
-- Hermes Model Provider Plugin:
-  <https://github.com/NousResearch/hermes-agent/blob/3ef6bbd201263d354fd83ec55b3c306ded2eb72a/website/docs/developer-guide/model-provider-plugin.md>
-- Hermes Prompt Assembly:
-  <https://github.com/NousResearch/hermes-agent/blob/3ef6bbd201263d354fd83ec55b3c306ded2eb72a/website/docs/developer-guide/prompt-assembly.md>
-- Hermes Toolsets:
-  <https://github.com/NousResearch/hermes-agent/blob/3ef6bbd201263d354fd83ec55b3c306ded2eb72a/website/docs/reference/toolsets-reference.md>
-- Oh My Pi Cursor provider contract, pinned commit `667111575ebba136dadfd6989379e7f67e0d40d9`:
-  <https://github.com/can1357/oh-my-pi>
+- Current requirements: [要件定義書/hermes_secretary_requirements_v3_0.md](要件定義書/hermes_secretary_requirements_v3_0.md)
+- Capability boundary: [docs/hermes-0.21.2-capability-audit.md](docs/hermes-0.21.2-capability-audit.md)
+- Migration: [docs/migration-v2.3-to-v3.0.md](docs/migration-v2.3-to-v3.0.md)
+- Architecture: [architecture/architecture.md](architecture/architecture.md)
+- Threat model: [architecture/threat-model.md](architecture/threat-model.md)
+- Extensions: [extensions/extensions.md](extensions/extensions.md)
+- Acceptance: [testing/acceptance.md](testing/acceptance.md)
+- Hermes Agent `0.21.2`, release `v2026.9.11`, commit `939e45c91d751fadd94dcd1b873ac3cb44846213`
+- Oh My Pi Cursor provider contract: `667111575ebba136dadfd6989379e7f67e0d40d9`

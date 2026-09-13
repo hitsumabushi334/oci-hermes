@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hermes-secretary.local/schemas/shared-reference.schema.json",
-  "title": "Shared Reference v1",
+  "title": "Cross-Bot Shared Reference v1",
   "type": "object",
   "additionalProperties": false,
   "required": ["reference_id", "owner_user_id", "resource_type", "source_profile_id", "source_channel_id", "source_thread_id", "source_session_id", "source_message_id", "external_system", "external_resource_id", "display_label", "registered_at", "last_operation_at", "last_operation_type", "state", "classification", "created_at", "updated_at"],

@@ -4,9 +4,8 @@
   "title": "Delete a calendar event and its searchable reference",
   "type": "object",
   "additionalProperties": false,
-  "required": ["owner_user_id", "reference_id"],
+  "required": ["reference_id"],
   "properties": {
-    "owner_user_id": {"type": "string", "minLength": 1},
     "reference_id": {"type": "string", "minLength": 1},
     "operation_id": {"type": ["string", "null"]}
   }

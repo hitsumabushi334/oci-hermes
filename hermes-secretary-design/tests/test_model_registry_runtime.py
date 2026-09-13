@@ -19,7 +19,7 @@ from runtime.config import (
 
 def _models_doc() -> dict[str, object]:
     return {
-        "schema_version": "2.3.0",
+        "schema_version": "3.0.0",
         "providers": {
             "opencodex": {
                 "type": "hermes_model_provider_plugin",
@@ -91,9 +91,9 @@ def _toolsets_doc(*profile_ids: str) -> dict[str, object]:
                 "kind": "hermes_plugin",
                 "plugin": "secretary_time",
             },
-            "secretary_invoke": {
+            "secretary_bridge": {
                 "kind": "hermes_plugin",
-                "plugin": "invoke_profile",
+                "plugin": "secretary_bridge",
             },
             "clarify": {"kind": "hermes_builtin"},
         },

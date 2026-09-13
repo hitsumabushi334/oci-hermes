@@ -14,6 +14,7 @@ import yaml
 
 EXPECTED_PROFILES = {
     "general",
+    "worker",
     "calendar",
     "mail",
     "researcher",
@@ -24,6 +25,24 @@ EXPECTED_PROFILES = {
     "briefing",
     "ops",
 }
+EXPECTED_ROLES = frozenset({"orchestrator", "specialist", "moa", "gateway"})
+EXPECTED_HERMES_PIN = {
+    "version": "0.21.2",
+    "release": "2026.9.11",
+    "commit": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+}
+FORBIDDEN_PROFILE_FIELDS = frozenset(
+    {
+        "api_profile",
+        "profile_prefix_template",
+        "run_path",
+        "session_mode",
+        "invocation_mode",
+        "invoke_profile",
+        "secretary_invoke",
+        "profile.invoke",
+    }
+)
 ALLOWED_MODEL_PROVIDERS = frozenset({"cursor", "opencodex"})
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 TEMPORAL_TOOL = "secretary_current_datetime"
@@ -88,30 +107,73 @@ def validate_schemas(root: Path, errors: list[str]) -> None:
             add_error(errors, str(path.relative_to(root)), "root schema type must be object")
         if not schema.get("$id"):
             add_error(errors, str(path.relative_to(root)), "schema must declare $id")
+    required = root / "schemas" / "specialist-message.schema.json"
+    if not required.is_file():
+        add_error(errors, "schemas/specialist-message.schema.json", "required specialist message schema is missing")
+    for obsolete_name in ("profile-invocation.schema.json", "profile-result.schema.json"):
+        if (root / "schemas" / obsolete_name).exists():
+            add_error(errors, f"schemas/{obsolete_name}", "obsolete profile invocation schema must be deleted")
+
+
+def _reject_forbidden_fields(document: Any, path: str, errors: list[str]) -> None:
+    """Reject fields and tool names from the removed API overlay."""
+    if isinstance(document, dict):
+        for key, value in document.items():
+            key_text = str(key)
+            if key_text in FORBIDDEN_PROFILE_FIELDS:
+                add_error(errors, f"{path}.{key_text}", "legacy profile invocation field is forbidden")
+            _reject_forbidden_fields(value, f"{path}.{key_text}", errors)
+    elif isinstance(document, list):
+        for index, value in enumerate(document):
+            _reject_forbidden_fields(value, f"{path}[{index}]", errors)
+    elif document in FORBIDDEN_PROFILE_FIELDS:
+        add_error(errors, path, "legacy profile invocation value is forbidden")
+
+
+def _validate_hermes_pin(document: Any, path: str, errors: list[str]) -> None:
+    if not isinstance(document, dict):
+        add_error(errors, path, "must be a mapping")
+        return
+    for field, expected in EXPECTED_HERMES_PIN.items():
+        if document.get(field) != expected:
+            add_error(errors, f"{path}.{field}", f"must equal {expected!r}")
+
+
+def _validate_string_list(value: Any, path: str, errors: list[str]) -> list[str]:
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        add_error(errors, path, "must be a list of strings")
+        return []
+    if len(value) != len(set(value)):
+        add_error(errors, path, "must not contain duplicates")
+    return value
 
 
 def validate_profiles(
     root: Path, profiles_doc: dict[str, Any], errors: list[str]
 ) -> set[str]:
-    profiles = profiles_doc.get("profiles", {})
+    _reject_forbidden_fields(profiles_doc, "config/profiles.yml", errors)
+    if profiles_doc.get("registry_version") != 3:
+        add_error(errors, "config/profiles.yml.registry_version", "must equal 3")
+    if profiles_doc.get("schema_version") != "3.0.0":
+        add_error(errors, "config/profiles.yml.schema_version", "must equal 3.0.0")
+    _validate_hermes_pin(profiles_doc.get("hermes"), "config/profiles.yml.hermes", errors)
+    defaults = profiles_doc.get("profile_defaults")
+    if not isinstance(defaults, dict):
+        add_error(errors, "config/profiles.yml.profile_defaults", "must be a mapping")
+        defaults = {}
+    if set(defaults.get("allowed_model_providers") or []) != ALLOWED_MODEL_PROVIDERS:
+        add_error(
+            errors,
+            "config/profiles.yml.profile_defaults.allowed_model_providers",
+            "must equal exactly {cursor, opencodex}",
+        )
+
+    if "api" in profiles_doc:
+        add_error(errors, "config/profiles.yml.api", "API settings are not profile policy")
+
+    profiles_value = profiles_doc.get("profiles", {})
+    profiles = profiles_value if isinstance(profiles_value, dict) else {}
     profile_ids = set(profiles)
-    for profile_id, profile in profiles.items():
-        temporal_tools = profile.get("temporal_tools")
-        if not isinstance(temporal_tools, list) or any(
-            not isinstance(tool, str) for tool in temporal_tools
-        ):
-            add_error(
-                errors,
-                f"profiles.{profile_id}.temporal_tools",
-                "must be a list of tool names",
-            )
-        expected_temporal_tools = [] if profile_id == "discussion_moa" else [TEMPORAL_TOOL]
-        if temporal_tools != expected_temporal_tools:
-            add_error(
-                errors,
-                f"profiles.{profile_id}.temporal_tools",
-                f"must equal {expected_temporal_tools!r}",
-            )
     if profile_ids != EXPECTED_PROFILES:
         add_error(
             errors,
@@ -119,50 +181,65 @@ def validate_profiles(
             f"profile set must be {sorted(EXPECTED_PROFILES)}, got {sorted(profile_ids)}",
         )
 
-    api = profiles_doc.get("api", {})
-    if api.get("base_url") != "http://127.0.0.1:8642":
-        add_error(errors, "config/profiles.yml.api.base_url", "must be fixed loopback URL")
-    if api.get("profile_prefix_template") != "/p/{profile_id}":
-        add_error(
-            errors,
-            "config/profiles.yml.api.profile_prefix_template",
-            "must be /p/{profile_id}",
-        )
-
-    defaults = profiles_doc.get("profile_defaults", {})
-    default_providers = set(defaults.get("allowed_model_providers", []))
-    if default_providers != ALLOWED_MODEL_PROVIDERS:
-        add_error(
-            errors,
-            "config/profiles.yml.profile_defaults.allowed_model_providers",
-            "must equal exactly {cursor, opencodex}",
-        )
-
     binding_names: set[str] = set()
     binding_routes: dict[tuple[str, str, str | None], str] = {}
-    for profile_id, profile in profiles.items():
-        if not PROFILE_ID_RE.fullmatch(profile_id):
+    required_fields = (
+        "display_name",
+        "hermes_profile",
+        "role",
+        "classification_ceiling",
+        "toolset_policy",
+        "temporal_tools",
+        "allowed_capabilities",
+        "allowed_initiators",
+        "allowed_targets",
+        "discord_bindings",
+    )
+    for profile_id, profile_value in profiles.items():
+        profile = profile_value if isinstance(profile_value, dict) else {}
+        if not PROFILE_ID_RE.fullmatch(str(profile_id)):
             add_error(errors, f"profiles.{profile_id}", "unsafe profile id")
+        for field in required_fields:
+            if field not in profile:
+                add_error(errors, f"profiles.{profile_id}.{field}", "is required")
+        role = profile.get("role")
+        if role not in EXPECTED_ROLES:
+            add_error(errors, f"profiles.{profile_id}.role", "unknown profile role")
+        temporal_tools = _validate_string_list(
+            profile.get("temporal_tools"), f"profiles.{profile_id}.temporal_tools", errors
+        )
+        expected_temporal_tools = [] if profile_id == "discussion_moa" else [TEMPORAL_TOOL]
+        if temporal_tools != expected_temporal_tools:
+            add_error(
+                errors,
+                f"profiles.{profile_id}.temporal_tools",
+                f"must equal {expected_temporal_tools!r}",
+            )
         if "allowed_model_providers" in profile:
-            profile_providers = set(profile.get("allowed_model_providers") or [])
-            if profile_providers != ALLOWED_MODEL_PROVIDERS:
+            if set(profile.get("allowed_model_providers") or []) != ALLOWED_MODEL_PROVIDERS:
                 add_error(
                     errors,
                     f"profiles.{profile_id}.allowed_model_providers",
                     "must equal exactly {cursor, opencodex}",
                 )
-        api_profile = profile.get("api_profile")
-        if api_profile is not None and not PROFILE_ID_RE.fullmatch(str(api_profile)):
-            add_error(errors, f"profiles.{profile_id}.api_profile", "unsafe api profile")
-        for field in ("allowed_callers", "allowed_targets"):
-            unknown = set(profile.get(field, [])) - profile_ids
-            if unknown:
-                add_error(
-                    errors,
-                    f"profiles.{profile_id}.{field}",
-                    f"unknown profile references: {sorted(unknown)}",
-                )
-        for binding in profile.get("discord_bindings", []):
+        for field in ("allowed_capabilities", "allowed_initiators", "allowed_targets"):
+            values = _validate_string_list(profile.get(field), f"profiles.{profile_id}.{field}", errors)
+            if field != "allowed_capabilities":
+                unknown = set(values) - profile_ids
+                if unknown:
+                    add_error(
+                        errors,
+                        f"profiles.{profile_id}.{field}",
+                        f"unknown profile references: {sorted(unknown)}",
+                    )
+        bindings = profile.get("discord_bindings", [])
+        if not isinstance(bindings, list):
+            add_error(errors, f"profiles.{profile_id}.discord_bindings", "must be a list")
+            bindings = []
+        for binding in bindings:
+            if not isinstance(binding, dict):
+                add_error(errors, f"profiles.{profile_id}.discord_bindings", "binding must be a mapping")
+                continue
             name = binding.get("name")
             if name in binding_names:
                 add_error(errors, f"profiles.{profile_id}.discord_bindings", f"duplicate binding {name}")
@@ -176,20 +253,50 @@ def validate_profiles(
                 )
             else:
                 binding_routes[route_key] = f"{profile_id}:{name}"
-        profile_dir = root / "profiles" / profile_id
-        if not (profile_dir / "SOUL.md").is_file():
-            add_error(errors, f"profiles/{profile_id}", "missing SOUL.md")
-        if not (profile_dir / "system-prompt.md").is_file():
-            add_error(errors, f"profiles/{profile_id}", "missing system-prompt.md")
+        # Worker prompt assets are owned by the Hermes bootstrap/runtime layer;
+        # the policy package only declares the worker Bot and its boundaries.
+        if profile_id != "worker":
+            profile_dir = root / "profiles" / str(profile_id)
+            if not (profile_dir / "SOUL.md").is_file():
+                add_error(errors, f"profiles/{profile_id}", "missing SOUL.md")
+            if not (profile_dir / "system-prompt.md").is_file():
+                add_error(errors, f"profiles/{profile_id}", "missing system-prompt.md")
 
-    moa = profiles.get("discussion_moa", {})
+    general_value = profiles.get("general", {})
+    general = general_value if isinstance(general_value, dict) else {}
+    if general.get("allowed_targets") != [
+        "worker",
+        "calendar",
+        "mail",
+        "researcher",
+        "analysis",
+        "librarian",
+        "ops",
+        "briefing",
+    ]:
+        add_error(
+            errors,
+            "profiles.general.allowed_targets",
+            "must include worker and specialists but not discussion",
+        )
+    calendar_value = profiles.get("calendar", {})
+    calendar = calendar_value if isinstance(calendar_value, dict) else {}
+    if calendar.get("allowed_initiators") != ["general", "worker", "briefing"]:
+        add_error(
+            errors,
+            "profiles.calendar.allowed_initiators",
+            "must equal ['general', 'worker', 'briefing']",
+        )
+
+    moa_value = profiles.get("discussion_moa", {})
+    moa = moa_value if isinstance(moa_value, dict) else {}
     moa_invariants = {
-        "exposure": "internal_only",
-        "allowed_callers": ["discussion"],
+        "role": "moa",
+        "classification_ceiling": "INTERNAL",
+        "allowed_initiators": ["discussion"],
         "allowed_targets": [],
         "toolset_policy": "moa_only",
-        "moa_recursion": "disabled",
-        "business_credentials": "none",
+        "temporal_tools": [],
         "discord_bindings": [],
     }
     for field, expected in moa_invariants.items():
@@ -202,9 +309,259 @@ def validate_profiles(
     return profile_ids
 
 
+def validate_policy_profiles(
+    policy_doc: dict[str, Any],
+    config_profile_ids: set[str],
+    errors: list[str],
+) -> set[str]:
+    path = "policy/profiles.yml"
+    _reject_forbidden_fields(policy_doc, path, errors)
+    if "api" in policy_doc:
+        add_error(errors, f"{path}.api", "API settings are not profile policy")
+    if policy_doc.get("schema_version") != "3.0.0":
+        add_error(errors, f"{path}.schema_version", "must equal 3.0.0")
+    _validate_hermes_pin(policy_doc.get("hermes"), f"{path}.hermes", errors)
+    profiles_value = policy_doc.get("profiles", {})
+    profiles = profiles_value if isinstance(profiles_value, dict) else {}
+    profile_ids = set(profiles)
+    if profile_ids != EXPECTED_PROFILES:
+        add_error(
+            errors,
+            path,
+            f"profile set must be {sorted(EXPECTED_PROFILES)}, got {sorted(profile_ids)}",
+        )
+    if profile_ids != config_profile_ids:
+        add_error(errors, path, "policy profile set must match config/profiles.yml")
+
+    required_fields = (
+        "role",
+        "classification_ceiling",
+        "allowed_capabilities",
+        "allowed_initiators",
+        "allowed_targets",
+    )
+    for profile_id, profile_value in profiles.items():
+        profile = profile_value if isinstance(profile_value, dict) else {}
+        for field in required_fields:
+            if field not in profile:
+                add_error(errors, f"{path}.profiles.{profile_id}.{field}", "is required")
+        if profile.get("role") not in EXPECTED_ROLES:
+            add_error(errors, f"{path}.profiles.{profile_id}.role", "unknown profile role")
+        for field in ("allowed_capabilities", "allowed_initiators", "allowed_targets"):
+            values = _validate_string_list(
+                profile.get(field), f"{path}.profiles.{profile_id}.{field}", errors
+            )
+            if field != "allowed_capabilities":
+                unknown = set(values) - profile_ids
+                if unknown:
+                    add_error(
+                        errors,
+                        f"{path}.profiles.{profile_id}.{field}",
+                        f"unknown profile references: {sorted(unknown)}",
+                    )
+        bindings = profile.get("discord_bindings", [])
+        if not isinstance(bindings, list) or any(
+            not isinstance(name, str) or not re.fullmatch(r"^[a-z][a-z0-9-]{0,63}$", name)
+            for name in bindings
+        ):
+            add_error(
+                errors,
+                f"{path}.profiles.{profile_id}.discord_bindings",
+                "must be a list of safe binding names",
+            )
+
+    general_value = profiles.get("general", {})
+    general = general_value if isinstance(general_value, dict) else {}
+    general_targets = general.get("allowed_targets")
+    expected_general_targets = [
+        "worker",
+        "calendar",
+        "mail",
+        "researcher",
+        "analysis",
+        "librarian",
+        "ops",
+        "briefing",
+    ]
+    if general_targets != expected_general_targets:
+        add_error(
+            errors,
+            f"{path}.profiles.general.allowed_targets",
+            "must include worker and specialists but not discussion",
+        )
+    calendar_value = profiles.get("calendar", {})
+    calendar = calendar_value if isinstance(calendar_value, dict) else {}
+    calendar_initiators = calendar.get("allowed_initiators")
+    if calendar_initiators != ["general", "worker", "briefing"]:
+        add_error(
+            errors,
+            f"{path}.profiles.calendar.allowed_initiators",
+            "must equal ['general', 'worker', 'briefing']",
+        )
+    moa_value = profiles.get("discussion_moa", {})
+    moa = moa_value if isinstance(moa_value, dict) else {}
+    for field, expected in {
+        "role": "moa",
+        "classification_ceiling": "INTERNAL",
+        "allowed_initiators": ["discussion"],
+        "allowed_targets": [],
+        "allowed_capabilities": ["discussion.moa"],
+        "discord_bindings": [],
+    }.items():
+        if moa.get(field) != expected:
+            add_error(errors, f"{path}.profiles.discussion_moa.{field}", f"must equal {expected!r}")
+    return profile_ids
+
+
+def validate_capability_expectations(
+    expectations_doc: dict[str, Any],
+    profile_ids: set[str],
+    errors: list[str],
+) -> None:
+    path = "policy/capability-expectations.yml"
+    if expectations_doc.get("schema_version") != "3.0.0":
+        add_error(errors, f"{path}.schema_version", "must equal 3.0.0")
+    profiles_value = expectations_doc.get("profiles", {})
+    profiles = profiles_value if isinstance(profiles_value, dict) else {}
+    if set(profiles) != profile_ids:
+        add_error(errors, f"{path}.profiles", "must cover every profile")
+    for profile_id, value in profiles.items():
+        profile = value if isinstance(value, dict) else {}
+        tools = profile.get("expected_tools")
+        if not isinstance(tools, dict) or any(not isinstance(flag, bool) for flag in tools.values()):
+            add_error(errors, f"{path}.profiles.{profile_id}.expected_tools", "must map tool names to booleans")
+
+    required_flags = {
+        "calendar": {"calendar": True, "time": True, "terminal": False, "gmail": False, "browser": False, "web": False, "ops": False},
+        "mail": {"gmail": True, "time": True, "calendar": False},
+        "researcher": {"web": True, "browser": True, "calendar": False, "gmail-send": False, "ops": False},
+        "general": {"business_credentials": False, "host_root": False},
+        "worker": {"kanban": True, "calendar": False, "gmail": False, "business_credentials": False},
+        "discussion_moa": {"moa": True, "calendar": False, "gmail": False, "web": False, "terminal": False, "business_credentials": False},
+    }
+    for profile_id, flags in required_flags.items():
+        profile_value = profiles.get(profile_id, {})
+        profile = profile_value if isinstance(profile_value, dict) else {}
+        tools = profile.get("expected_tools", {})
+        if not isinstance(tools, dict):
+            continue
+        for tool, expected in flags.items():
+            if tools.get(tool) is not expected:
+                add_error(
+                    errors,
+                    f"{path}.profiles.{profile_id}.expected_tools.{tool}",
+                    f"must equal {expected!r}",
+                )
+    moa_value = profiles.get("discussion_moa", {})
+    moa_profile = moa_value if isinstance(moa_value, dict) else {}
+    moa_tools = moa_profile.get("expected_tools", {})
+    if isinstance(moa_tools, dict) and moa_tools.get("moa") is True:
+        unexpected = {name for name, enabled in moa_tools.items() if name != "moa" and enabled}
+        if unexpected:
+            add_error(errors, f"{path}.profiles.discussion_moa.expected_tools", "MoA must be the only enabled tool")
+
+
+def validate_governance(governance_doc: dict[str, Any], errors: list[str]) -> None:
+    path = "policy/governance.yml"
+    if governance_doc.get("schema_version") != "3.0.0":
+        add_error(errors, f"{path}.schema_version", "must equal 3.0.0")
+    approvals = governance_doc.get("approval_rules", {})
+    if not isinstance(approvals, dict):
+        approvals = {}
+        add_error(errors, f"{path}.approval_rules", "must be a mapping")
+    for rule in ("destructive_profile_delete", "credential_add", "external_mcp", "capability_escalation"):
+        value = approvals.get(rule, {})
+        rule_doc = value if isinstance(value, dict) else {}
+        if rule_doc.get("approval_required") is not True:
+            add_error(errors, f"{path}.approval_rules.{rule}", "approval_required must be true")
+    prohibitions = governance_doc.get("prohibitions", {})
+    if not isinstance(prohibitions, dict):
+        prohibitions = {}
+    for rule in ("oci_iam_mutation", "arbitrary_shell"):
+        value = prohibitions.get(rule, {})
+        rule_doc = value if isinstance(value, dict) else {}
+        if rule_doc.get("effect") != "deny":
+            add_error(errors, f"{path}.prohibitions.{rule}", "must be denied")
+    guards_value = governance_doc.get("profile_guards", {})
+    guards = guards_value if isinstance(guards_value, dict) else {}
+    general_value = guards.get("general", {})
+    general = general_value if isinstance(general_value, dict) else {}
+    host_root_value = general.get("host_root", {})
+    host_root = host_root_value if isinstance(host_root_value, dict) else {}
+    if host_root.get("effect") != "deny":
+        add_error(errors, f"{path}.profile_guards.general.host_root", "must be denied")
+
+
+def validate_policy_files(
+    root: Path,
+    config_profiles: dict[str, Any],
+    config_permissions: dict[str, Any],
+    errors: list[str],
+) -> None:
+    policy_dir = root / "policy"
+    required = {
+        "profiles": policy_dir / "profiles.yml",
+        "permissions": policy_dir / "permissions.yml",
+        "capability-expectations": policy_dir / "capability-expectations.yml",
+        "governance": policy_dir / "governance.yml",
+    }
+    documents: dict[str, dict[str, Any]] = {}
+    for name, path in required.items():
+        if not path.is_file():
+            add_error(errors, f"policy/{path.name}", "required policy artifact is missing")
+            documents[name] = {}
+            continue
+        value = load_yaml(path)
+        if not isinstance(value, dict):
+            add_error(errors, f"policy/{path.name}", "must contain a YAML mapping")
+            documents[name] = {}
+        else:
+            documents[name] = value
+
+    config_profiles_value = config_profiles.get("profiles", {})
+    config_profiles_map = config_profiles_value if isinstance(config_profiles_value, dict) else {}
+    config_profile_ids = set(config_profiles_map)
+    policy_profile_ids = validate_policy_profiles(documents["profiles"], config_profile_ids, errors)
+    policy_profiles_value = documents["profiles"].get("profiles", {})
+    policy_profiles = policy_profiles_value if isinstance(policy_profiles_value, dict) else {}
+    for profile_id in sorted(policy_profile_ids & set(config_profiles_map)):
+        policy_profile = policy_profiles.get(profile_id, {})
+        config_profile = config_profiles_map.get(profile_id, {})
+        if not isinstance(policy_profile, dict) or not isinstance(config_profile, dict):
+            continue
+        for field in (
+            "role",
+            "classification_ceiling",
+            "allowed_capabilities",
+            "allowed_initiators",
+            "allowed_targets",
+        ):
+            if policy_profile.get(field) != config_profile.get(field):
+                add_error(
+                    errors,
+                    f"policy/profiles.yml.profiles.{profile_id}.{field}",
+                    "must match config/profiles.yml",
+                )
+    validate_capability_expectations(
+        documents["capability-expectations"], policy_profile_ids, errors
+    )
+    validate_governance(documents["governance"], errors)
+
+    policy_permissions = documents["permissions"]
+    if policy_permissions.get("schema_version") != "3.0.0":
+        add_error(errors, "policy/permissions.yml.schema_version", "must equal 3.0.0")
+    if policy_permissions != config_permissions:
+        add_error(errors, "policy/permissions.yml", "must mirror config/permissions.yml")
+    permission_profiles = set(policy_permissions.get("profile_permissions", {}))
+    if permission_profiles != policy_profile_ids:
+        add_error(errors, "policy/permissions.yml.profile_permissions", "must cover every profile")
+
+
 def validate_models(
     models_doc: dict[str, Any], profile_ids: set[str], errors: list[str]
 ) -> None:
+    if models_doc.get("schema_version") != "3.0.0":
+        add_error(errors, "config/models.yml.schema_version", "must equal 3.0.0")
     providers_value = models_doc.get("providers", {})
     aliases_value = models_doc.get("model_aliases", {})
     if not isinstance(providers_value, dict):
@@ -558,16 +915,35 @@ def validate_toolsets(
     profile_ids: set[str],
     errors: list[str],
 ) -> None:
-    catalog = set(toolsets_doc.get("toolset_catalog", {}))
-    policies = toolsets_doc.get("profile_toolsets", {})
-    profiles = profiles_doc.get("profiles", {})
+    if toolsets_doc.get("schema_version") != "3.0.0":
+        add_error(errors, "config/toolsets.yml.schema_version", "must equal 3.0.0")
+    catalog_value = toolsets_doc.get("toolset_catalog", {})
+    catalog_map = catalog_value if isinstance(catalog_value, dict) else {}
+    if "secretary_invoke" in catalog_map:
+        add_error(errors, "config/toolsets.yml.toolset_catalog.secretary_invoke", "legacy bridge name is forbidden")
+    bridge = catalog_map.get("secretary_bridge", {})
+    if not isinstance(bridge, dict) or bridge.get("plugin") != "secretary_bridge":
+        add_error(errors, "config/toolsets.yml.toolset_catalog.secretary_bridge", "must use secretary_bridge plugin")
+    if not isinstance(bridge, dict) or bridge.get("tool_name") != "message_specialist":
+        add_error(errors, "config/toolsets.yml.toolset_catalog.secretary_bridge", "must expose message_specialist")
+    _reject_forbidden_fields(toolsets_doc, "config/toolsets.yml", errors)
+    catalog = set(catalog_map)
+    policies_value = toolsets_doc.get("profile_toolsets", {})
+    policies = policies_value if isinstance(policies_value, dict) else {}
+    profiles_value = profiles_doc.get("profiles", {})
+    profiles = profiles_value if isinstance(profiles_value, dict) else {}
     if set(policies) != profile_ids:
         add_error(errors, "config/toolsets.yml.profile_toolsets", "must cover every profile")
 
-    for profile_id, policy in policies.items():
-        allowed = set(policy.get("allow", []))
-        disabled = set(policy.get("disabled_tools", []))
-        profile_temporal_tools = profiles.get(profile_id, {}).get("temporal_tools", [])
+    for profile_id, policy_value in policies.items():
+        policy = policy_value if isinstance(policy_value, dict) else {}
+        allowed_value = policy.get("allow", [])
+        disabled_value = policy.get("disabled_tools", [])
+        allowed = set(allowed_value) if isinstance(allowed_value, list) else set()
+        disabled = set(disabled_value) if isinstance(disabled_value, list) else set()
+        profile_value = profiles.get(profile_id, {})
+        profile = profile_value if isinstance(profile_value, dict) else {}
+        profile_temporal_tools = profile.get("temporal_tools", [])
         requires_temporal_tool = profile_temporal_tools == [TEMPORAL_TOOL]
         if requires_temporal_tool and TEMPORAL_TOOL not in allowed:
             add_error(
@@ -593,8 +969,26 @@ def validate_toolsets(
         overlap = allowed & disabled
         if overlap:
             add_error(errors, f"profile_toolsets.{profile_id}", f"allowed tools are also disabled: {sorted(overlap)}")
+    expected_bridge_profiles = {"general", "worker", "briefing", "discussion"}
+    for profile_id in expected_bridge_profiles:
+        policy_value = policies.get(profile_id, {})
+        policy = policy_value if isinstance(policy_value, dict) else {}
+        if "secretary_bridge" not in policy.get("allow", []):
+            add_error(
+                errors,
+                f"profile_toolsets.{profile_id}.allow",
+                "must include secretary_bridge",
+            )
+    worker_value = policies.get("worker", {})
+    worker_policy = worker_value if isinstance(worker_value, dict) else {}
+    worker_allowed = set(worker_policy.get("allow", []))
+    if "kanban" not in worker_allowed:
+        add_error(errors, "profile_toolsets.worker.allow", "must include kanban")
+    if worker_allowed & {"secretary_calendar", "secretary_mail"}:
+        add_error(errors, "profile_toolsets.worker.allow", "must not include business credential toolsets")
 
-    moa = policies.get("discussion_moa", {})
+    moa_value = policies.get("discussion_moa", {})
+    moa = moa_value if isinstance(moa_value, dict) else {}
     if moa.get("allow") != ["moa"]:
         add_error(errors, "profile_toolsets.discussion_moa.allow", "must contain only moa")
     if TEMPORAL_TOOL not in moa.get("disabled_tools", []):
@@ -604,6 +998,7 @@ def validate_toolsets(
             add_error(errors, f"profile_toolsets.discussion_moa.{field}", "must be empty")
     if moa.get("credential_scopes") != ["model-provider-only"]:
         add_error(errors, "profile_toolsets.discussion_moa.credential_scopes", "must be model-provider-only")
+
 
 def validate_openapi(root: Path, errors: list[str]) -> None:
     for path in sorted((root / "api").glob("*.yaml")):
@@ -638,23 +1033,68 @@ def validate_secret_material(documents: dict[str, Any], errors: list[str]) -> No
         walk(document, name)
 
 
+def _load_required_mapping(root: Path, relative: str, errors: list[str]) -> dict[str, Any]:
+    path = root / relative
+    if not path.is_file():
+        add_error(errors, relative, "required artifact is missing")
+        return {}
+    value = load_yaml(path)
+    if not isinstance(value, dict):
+        add_error(errors, relative, "must contain a YAML mapping")
+        return {}
+    return value
+
+
+
+def validate_deployment_bridge(root: Path, errors: list[str]) -> None:
+    relative = "deployment/oci/install.sh"
+    path = root / relative
+    if not path.is_file():
+        add_error(errors, relative, "required install script is missing")
+        return
+    text = path.read_text(encoding="utf-8")
+    if "secretary_bridge" not in text:
+        add_error(errors, relative, "must install secretary_bridge")
+    if 'cp -a "${DESIGN_ROOT}/policy/." "${PREFIX}/policy/"' not in text:
+        add_error(errors, relative, "must install canonical policy/ to PREFIX/policy")
+    if 'cp -a "${DESIGN_ROOT}/config/." "${PREFIX}/config/"' not in text:
+        add_error(errors, relative, "must still install config/ bootstrap overlay")
+    for line in text.splitlines():
+        stripped = line.strip()
+        if "secretary_invoke" in stripped and not stripped.startswith("rm -rf"):
+            add_error(errors, relative, "must not copy secretary_invoke")
+            break
+
+
 def validate_package(root: Path) -> list[str]:
     errors: list[str] = []
     validate_parseable_files(root, errors)
     if errors:
         return errors
 
-    profiles_doc = load_yaml(root / "config" / "profiles.yml")
-    models_doc = load_yaml(root / "config" / "models.yml")
-    toolsets_doc = load_yaml(root / "config" / "toolsets.yml")
-    permissions_doc = load_yaml(root / "config" / "permissions.yml")
+    profiles_doc = _load_required_mapping(root, "config/profiles.yml", errors)
+    models_doc = _load_required_mapping(root, "config/models.yml", errors)
+    toolsets_doc = _load_required_mapping(root, "config/toolsets.yml", errors)
+    permissions_doc = _load_required_mapping(root, "config/permissions.yml", errors)
+    policy_documents = {
+        relative: _load_required_mapping(root, relative, errors)
+        for relative in (
+            "policy/profiles.yml",
+            "policy/permissions.yml",
+            "policy/capability-expectations.yml",
+            "policy/governance.yml",
+        )
+    }
 
+    _reject_forbidden_fields(permissions_doc, "config/permissions.yml", errors)
+    _reject_forbidden_fields(models_doc, "config/models.yml", errors)
     validate_secret_material(
         {
             "config/profiles.yml": profiles_doc,
             "config/models.yml": models_doc,
             "config/toolsets.yml": toolsets_doc,
             "config/permissions.yml": permissions_doc,
+            **policy_documents,
         },
         errors,
     )
@@ -662,10 +1102,14 @@ def validate_package(root: Path) -> list[str]:
     profile_ids = validate_profiles(root, profiles_doc, errors)
     validate_models(models_doc, profile_ids, errors)
     validate_toolsets(toolsets_doc, profiles_doc, profile_ids, errors)
+    validate_policy_files(root, profiles_doc, permissions_doc, errors)
     validate_openapi(root, errors)
     validate_cursor_direct_package(root, errors)
     validate_opencodex_package(root, errors)
+    validate_deployment_bridge(root, errors)
 
+    if permissions_doc.get("schema_version") != "3.0.0":
+        add_error(errors, "config/permissions.yml.schema_version", "must equal 3.0.0")
     permission_profiles = set(permissions_doc.get("profile_permissions", {}))
     if permission_profiles != profile_ids:
         add_error(errors, "config/permissions.yml.profile_permissions", "must cover every profile")

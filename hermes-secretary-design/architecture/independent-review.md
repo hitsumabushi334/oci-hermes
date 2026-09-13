@@ -2,7 +2,7 @@
 
 ## Review scope
 
-Hermes 0.19.0 の Provider Plugin 境界、OMP 由来の Cursor AgentService 接続、tool ownership、
+Hermes 0.21.2 の Provider Plugin 境界、OMP 由来の Cursor AgentService 接続、tool ownership、
 streaming、credential isolation、fail-closed lifecycle を再審査した。
 
 ## Findings resolved

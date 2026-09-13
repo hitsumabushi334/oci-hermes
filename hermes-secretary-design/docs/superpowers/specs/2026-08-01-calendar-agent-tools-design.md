@@ -51,8 +51,8 @@ The service exposes five typed operations:
   state, or calendar. Each result includes `reference_id`, event name,
   start/end, timezone, calendar label, and state. It does not return complete
   event bodies by default.
-- `calendar_get_event`: retrieve one reference by `reference_id` and return a
-  need-to-know view.
+- `calendar_get_event`: retrieve a need-to-know view by stored `reference_id`
+  or by a caller-supplied `external_event_id` for read-only direct lookup.
 - `calendar_create_event`: create the external event and register its local
   reference as one operation.
 - `calendar_update_event`: update the external event and its local reference as
@@ -66,8 +66,9 @@ context is always returned so duplicate names can be disambiguated.
 
 ## Mutation workflow
 
-Every mutation receives a server-generated operation ID and follows this state
-flow:
+Every mutation accepts an optional client-supplied operation ID. The Calendar
+Toolset generates a UUID when the caller omits it. A supplied ID is an
+idempotency key, not an authorization token, and follows this state flow:
 
 ```text
 INTENT_RECORDED
@@ -76,9 +77,10 @@ INTENT_RECORDED
 ```
 
 Failures are retained as `RETRYABLE` or `RECONCILIATION_REQUIRED` operations.
-Retries use the operation ID and external event identity to avoid duplicate
-events. The design does not assume a distributed transaction between the
-Calendar provider and SQLite.
+Retries reuse the operation ID and external event identity to avoid duplicate
+events. Reusing an ID returns the stored outcome, so callers must reuse an ID
+only for the same logical mutation. The design does not assume a distributed
+transaction between the Calendar provider and SQLite.
 
 The reference row contains only the fields needed for lookup and safe
 follow-up operations, including owner scope, profile/session provenance,
@@ -123,10 +125,15 @@ because that permits partial completion and non-deterministic ordering.
 
 ## Security and ownership
 
-- Caller Profile and owner scope come from trusted Tool Context, not free-form
-  model arguments.
-- External event IDs are resolved through stored references; arbitrary provider
-  URLs and arbitrary SQL are not accepted.
+- Owner scope comes from trusted Tool Context at the Hermes Plugin boundary;
+  any model-supplied owner field is discarded. The Calendar source profile is
+  fixed to `calendar` by the Toolset.
+- `calendar_get_event` may perform a read-only lookup by `reference_id` or by a
+  caller-supplied `external_event_id`. Update and delete continue to require a
+  stored `reference_id`; arbitrary provider URLs and arbitrary SQL are not
+  accepted.
+- Create, update, and delete may receive an optional caller-supplied
+  `operation_id`; omission generates a UUID at the Toolset boundary.
 - Calendar credentials stay in the adapter/service boundary and never enter the
   reference database or diagnostics.
 - List and get results are filtered by user, profile, classification, and

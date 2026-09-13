@@ -1,221 +1,263 @@
-index_version: 1
-requirements_source: hermes_secretary_requirements_v2_3.md
+index_version: 3
+schema_version: "3.0.0"
+requirements_source: 要件定義書/hermes_secretary_requirements_v3_0.md
+superseded_sources:
+  - 要件定義書/hermes_secretary_requirements_v2_3.md
+  - 要件定義書/hermes_secretary_requirements_v2_1.md
 baseline:
-  hermes_version: "0.19.0"
-  hermes_commit: "3ef6bbd201263d354fd83ec55b3c306ded2eb72a"
+  hermes_version: "0.21.2"
+  hermes_release: "v2026.9.11"
+  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+  current_spec: v3.0
+  architecture: Hermes Native Multi-Agent + oci-hermes Policy/Governance/Domain
+
+source_documents:
+  requirements: 要件定義書/hermes_secretary_requirements_v3_0.md
+  capability_audit: docs/hermes-0.21.2-capability-audit.md
+  migration: docs/migration-v2.3-to-v3.0.md
+  architecture: architecture/architecture.md
+  threat_model: architecture/threat-model.md
+  extensions: extensions/extensions.md
+  acceptance: testing/acceptance.md
+  traceability: traceability.md
 
 requirements:
   - id: FR-001
-    title: Discord Channel Routing
-    design_refs: [architecture/architecture.md, extensions/extensions.md#ext-0204-configroute]
-    verification_refs: [testing/acceptance.md#multiplex-routing]
+    title: Hermes 0.21.2 version pin
+    design_refs: [README.md, docs/hermes-0.21.2-capability-audit.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#version-set]
     status: designed
   - id: FR-002
-    title: Profile separation
-    design_refs: [architecture/architecture.md, config/profiles.yml, profiles/]
-    verification_refs: [testing/acceptance.md#tool-isolation]
+    title: Native Profile/Bot isolation
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, architecture/architecture.md, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#profile-isolation]
     status: designed
   - id: FR-003
-    title: Tool restriction
-    design_refs: [config/toolsets.yml, architecture/threat-model.md]
-    verification_refs: [testing/acceptance.md#tool-isolation]
-    status: designed
-  - id: FR-004
-    title: General Profile
-    design_refs: [profiles/general/system-prompt.md, config/permissions.yml]
-    verification_refs: [testing/acceptance.md#invocation]
-    status: designed
-  - id: FR-005
-    title: invoke_profile
-    design_refs: [extensions/extensions.md#ext-01-invoke_profile, schemas/profile-invocation.schema.json]
-    verification_refs: [testing/acceptance.md#invocation]
-    status: designed
-  - id: FR-006
-    title: Config-driven Profile Registry
-    design_refs: [config/profiles.yml, schemas/profiles.schema.json, api/control-plane.openapi.yaml]
-    verification_refs: [tests/test_validator.py, tests/test_validator_policies.py]
-    status: designed
-  - id: FR-007
-    title: Dynamic Profile and Channel creation
-    design_refs: [extensions/extensions.md#ext-0509-管理typed-tools, api/control-plane.openapi.yaml]
-    verification_refs: [testing/acceptance.md#side-effects]
-    status: designed
-  - id: FR-008
-    title: Profile Lifecycle
-    design_refs: [extensions/extensions.md#profile-state-machine, api/control-plane.openapi.yaml]
+    title: Hermes Multiplex routing and fail-closed drift
+    design_refs: [architecture/architecture.md, extensions/extensions.md]
     verification_refs: [testing/acceptance.md#multiplex-routing]
     status: designed
+  - id: FR-004
+    title: General routing policy
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#general-routing]
+    status: designed
+  - id: FR-005
+    title: Persistent specialist Bot Chat and Discord bridge
+    design_refs: [architecture/architecture.md, extensions/extensions.md, docs/migration-v2.3-to-v3.0.md]
+    verification_refs: [testing/acceptance.md#calendar-mail-continuity]
+    status: designed
+  - id: FR-006
+    title: Hermes delegate_task
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#delegate-task]
+    status: designed
+  - id: FR-007
+    title: Worker and Hermes Kanban
+    design_refs: [architecture/architecture.md, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#worker-kanban]
+    status: designed
+  - id: FR-008
+    title: Hermes Cron and fixed delivery
+    design_refs: [extensions/extensions.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#cron]
+    status: designed
   - id: FR-009
-    title: Cron
-    design_refs: [extensions/extensions.md#ext-07-cron, config/permissions.yml]
-    verification_refs: [testing/acceptance.md#side-effects]
+    title: Runtime capability verification
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#runtime-capability-inventory]
     status: designed
   - id: FR-010
-    title: Skill management
-    design_refs: [extensions/extensions.md#ext-0509-管理typed-tools, config/permissions.yml]
-    verification_refs: [testing/acceptance.md#static-gates]
+    title: Policy enforcement over Hermes CLI
+    design_refs: [extensions/extensions.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#unit-policy-01]
     status: designed
   - id: FR-011
-    title: Tool addition
-    design_refs: [extensions/extensions.md#ext-0509-管理typed-tools, config/toolsets.yml]
-    verification_refs: [testing/acceptance.md#static-gates]
+    title: Calendar domain isolation and approval
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#calendar-mail-continuity]
     status: designed
   - id: FR-012
-    title: Tool installation policy
-    design_refs: [config/permissions.yml, extensions/extensions.md#ext-0509-管理typed-tools]
-    verification_refs: [tests/test_validator_security.py]
+    title: Mail domain isolation and approval
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#calendar-mail-continuity]
     status: designed
   - id: FR-013
-    title: Standard Progress and Streaming
-    design_refs: [schemas/runtime-event.schema.json, extensions/extensions.md#ext-01-invoke_profile]
-    verification_refs: [testing/acceptance.md#invocation]
-    status: designed
-  - id: FR-014
-    title: Session
-    design_refs: [profiles/common/ephemeral-contract.md, architecture/architecture.md]
-    verification_refs: [testing/acceptance.md#invocation]
-    status: designed
-  - id: FR-015
-    title: Attachment
-    design_refs: [extensions/extensions.md#ext-11-attachment-relay, schemas/shared-reference.schema.json]
-    verification_refs: [testing/acceptance.md#side-effects]
-    status: designed
-  - id: FR-016
-    title: Model Provider
-    design_refs: [config/models.yml, cursor/README.md, cursor/provider-plugin/cursor/, api/cursor-direct-provider.openapi.yaml]
-    verification_refs: [tests/test_cursor_contracts.py, tests/test_cursor_direct_package.py, tests/test_cursor_direct_node.py, tests/test_cursor_direct_plugin_e2e.py, testing/acceptance.md#cursor-direct-provider]
-    status: designed
-  - id: FR-017
-    title: Shared Reference Registry
-    design_refs: [api/shared-reference.openapi.yaml, schemas/shared-reference.schema.json, extensions/extensions.md#ext-12-shared-reference]
-    verification_refs: [testing/acceptance.md#shared-reference]
-    status: designed
-  - id: FR-018
-    title: Discussion and MoA separation
-    design_refs: [profiles/discussion/, profiles/discussion_moa/, schemas/evidence-bundle.schema.json, schemas/aggregated-discussion.schema.json]
-    verification_refs: [testing/acceptance.md#discussionmoa, tests/test_validator.py]
-    status: designed
-  - id: FR-019
-    title: Fail-closed Route Guard
-    design_refs: [extensions/extensions.md#ext-0204-configroute, architecture/threat-model.md]
-    verification_refs: [testing/acceptance.md#multiplex-routing, tests/test_validator_policies.py]
-    status: designed
-
-  - id: SEC-12.1
-    title: Logical Profile isolation
-    design_refs: [architecture/threat-model.md, config/toolsets.yml]
-    verification_refs: [testing/acceptance.md#tool-isolation]
-    status: designed
-  - id: SEC-12.2
-    title: Multiplex Process boundary
-    design_refs: [architecture/threat-model.md, profiles/discussion_moa/system-prompt.md]
+    title: Discussion and isolated Hermes MoA
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, extensions/extensions.md]
     verification_refs: [testing/acceptance.md#discussionmoa]
     status: designed
+  - id: FR-014
+    title: Cross-Bot Resource Identity
+    design_refs: [architecture/architecture.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#cross-bot-resource-identity]
+    status: designed
+  - id: FR-015
+    title: Audit and redaction
+    design_refs: [architecture/threat-model.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#audit]
+    status: designed
+  - id: FR-016
+    title: Cursor/OpenCodex provider and model pin
+    design_refs: [README.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#version-set]
+    status: designed
+  - id: FR-017
+    title: Worker Bot and Hermes Kanban orchestration
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#workerkanban]
+    status: designed
+  - id: FR-018
+    title: Discord specialist message bridge
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#discord-vs-desktop-dispatch]
+    status: designed
+  - id: FR-019
+    title: Fail-closed route and capability guard
+    design_refs: [architecture/architecture.md, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#multiplex-routing, testing/acceptance.md#runtime-capability-inventory]
+    status: designed
+  - id: SEC-12.1
+    title: Logical Profile isolation
+    design_refs: [architecture/threat-model.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#profile-isolation]
+    status: designed
+  - id: SEC-12.2
+    title: Multiplex and process boundary
+    design_refs: [architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#multiplex-routing]
+    status: designed
   - id: SEC-12.3
-    title: Network
-    design_refs: [deployment/runbook.md, deployment/systemd/]
-    verification_refs: [testing/acceptance.md#ocisystemd]
+    title: Network and peer boundary
+    design_refs: [architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#version-set]
     status: designed
   - id: SEC-12.4
-    title: Secrets
-    design_refs: [architecture/threat-model.md, deployment/runbook.md]
-    verification_refs: [tests/test_validator_security.py]
+    title: Secrets and redaction
+    design_refs: [architecture/threat-model.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#audit]
     status: designed
   - id: SEC-12.5
-    title: SSRF and Path Injection
-    design_refs: [schemas/profiles.schema.json, schemas/profile-invocation.schema.json]
-    verification_refs: [tests/test_runtime_contracts.py, testing/acceptance.md#invocation]
+    title: SSRF and path/command injection
+    design_refs: [architecture/threat-model.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#unit-policy-01]
     status: designed
   - id: SEC-12.6
     title: Privilege escalation
-    design_refs: [config/permissions.yml, extensions/extensions.md#ext-0509-管理typed-tools]
-    verification_refs: [testing/acceptance.md#side-effects]
+    design_refs: [architecture/threat-model.md, 要件定義書/hermes_secretary_requirements_v3_0.md]
+    verification_refs: [testing/acceptance.md#runtime-capability-inventory]
     status: designed
   - id: OPS-13
     title: Availability and operations
-    design_refs: [deployment/runbook.md, deployment/systemd/]
-    verification_refs: [testing/acceptance.md#ocisystemd]
+    design_refs: [architecture/architecture.md, docs/migration-v2.3-to-v3.0.md]
+    verification_refs: [testing/acceptance.md#worker-kanban]
     status: designed
   - id: PERF-14
-    title: Performance
-    design_refs: [architecture/architecture.md, cursor/README.md]
-    verification_refs: [testing/acceptance.md#cursor-direct-provider]
+    title: Performance and bounded delivery
+    design_refs: [architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#discord-vs-desktop-dispatch]
     status: designed
   - id: AUDIT-15
-    title: Audit
-    design_refs: [schemas/audit-event.schema.json, extensions/extensions.md#ext-16-audit]
-    verification_refs: [testing/acceptance.md#release-verdict]
+    title: Audit and data minimization
+    design_refs: [architecture/threat-model.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#audit]
     status: designed
-
   - id: AC-16.1
-    title: Standard Multiplex Routing
+    title: Standard Multiplex routing
     design_refs: [architecture/architecture.md]
     verification_refs: [testing/acceptance.md#multiplex-routing]
     status: designed
   - id: AC-16.2
-    title: Fail-closed Routing
-    design_refs: [extensions/extensions.md#ext-0204-configroute]
+    title: Fail-closed routing
+    design_refs: [extensions/extensions.md]
     verification_refs: [testing/acceptance.md#multiplex-routing]
     status: designed
   - id: AC-16.3
     title: Tool separation
-    design_refs: [config/toolsets.yml]
-    verification_refs: [testing/acceptance.md#tool-isolation]
+    design_refs: [architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#runtime-capability-inventory]
     status: designed
   - id: AC-16.4
-    title: General Invocation
-    design_refs: [schemas/profile-invocation.schema.json]
-    verification_refs: [testing/acceptance.md#invocation]
+    title: General routing
+    design_refs: [architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#general-routing]
     status: designed
   - id: AC-16.5
-    title: Config-driven addition
-    design_refs: [api/control-plane.openapi.yaml]
-    verification_refs: [tests/test_validator.py]
+    title: Policy-driven apply
+    design_refs: [extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#unit-policy-01]
     status: designed
   - id: AC-16.6
-    title: Dynamic Profile
-    design_refs: [extensions/extensions.md#profile-state-machine]
-    verification_refs: [testing/acceptance.md#side-effects]
+    title: Profile lifecycle
+    design_refs: [extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#unit-policy-01]
     status: designed
   - id: AC-16.7
-    title: Cron
-    design_refs: [extensions/extensions.md#ext-07-cron]
-    verification_refs: [testing/acceptance.md#side-effects]
+    title: Hermes Cron
+    design_refs: [extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#cron]
     status: designed
   - id: AC-16.8
-    title: Skill and Tool
-    design_refs: [config/permissions.yml]
-    verification_refs: [testing/acceptance.md#static-gates]
+    title: Skill and tool policy
+    design_refs: [extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#runtime-capability-inventory]
     status: designed
   - id: AC-16.9
-    title: Progress
-    design_refs: [schemas/runtime-event.schema.json]
-    verification_refs: [testing/acceptance.md#invocation]
+    title: Progress and result safety
+    design_refs: [architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#discord-vs-desktop-dispatch]
     status: designed
   - id: AC-16.10
     title: Security
     design_refs: [architecture/threat-model.md]
-    verification_refs: [testing/acceptance.md#release-verdict]
+    verification_refs: [testing/acceptance.md#profile-isolation]
     status: designed
   - id: AC-16.11
-    title: Shared Reference
-    design_refs: [api/shared-reference.openapi.yaml]
-    verification_refs: [testing/acceptance.md#shared-reference]
+    title: Shared Resource Identity
+    design_refs: [extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#cross-bot-resource-identity]
     status: designed
   - id: AC-16.12
     title: Discussion and MoA
-    design_refs: [schemas/evidence-bundle.schema.json, schemas/aggregated-discussion.schema.json]
+    design_refs: [extensions/extensions.md]
     verification_refs: [testing/acceptance.md#discussionmoa]
     status: designed
 
-deprecated_v2_1:
-  - id: DEP-ROUTER
-    replacement: Hermes Multiplex Profile Routes
-  - id: DEP-PER-PROFILE-PORT
-    replacement: Shared Listener with profile prefix
-  - id: DEP-TRUSTED-ROUTING-METADATA
-    replacement: Tool Context and Registry
-  - id: DEP-CUSTOM-SSE
-    replacement: Hermes standard Progress and SSE
-  - id: DEP-CUSTOM-MOA
-    replacement: Hermes standard MoA in discussion_moa
+security:
+  - id: SEC-001
+    title: Least privilege and capability ceiling
+    design_refs: [architecture/threat-model.md, 要件定義書/hermes_secretary_requirements_v3_0.md]
+    verification_refs: [testing/acceptance.md#runtime-capability-inventory]
+    status: designed
+  - id: SEC-002
+    title: Caller/target and route authorization
+    design_refs: [extensions/extensions.md, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#discord-vs-desktop-dispatch]
+    status: designed
+  - id: SEC-003
+    title: state.db no-write boundary
+    design_refs: [architecture/architecture.md, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#state-db-concurrency]
+    status: designed
+  - id: SEC-004
+    title: Secret, prompt, and body minimization
+    design_refs: [architecture/threat-model.md, extensions/extensions.md]
+    verification_refs: [testing/acceptance.md#audit]
+    status: designed
+  - id: SEC-005
+    title: Discussion MoA isolation
+    design_refs: [要件定義書/hermes_secretary_requirements_v3_0.md, architecture/threat-model.md]
+    verification_refs: [testing/acceptance.md#discussionmoa]
+    status: designed
+
+non_functional:
+  - id: NFR-001
+    title: Restart, idempotency, and rollback
+    design_refs: [docs/migration-v2.3-to-v3.0.md, architecture/architecture.md]
+    verification_refs: [testing/acceptance.md#worker-kanban]
+    status: designed
+  - id: NFR-002
+    title: Live E2E gating
+    design_refs: [testing/acceptance.md]
+    verification_refs: [testing/acceptance.md#scope-and-gating]
+    status: designed

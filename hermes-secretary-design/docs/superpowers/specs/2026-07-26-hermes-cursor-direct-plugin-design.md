@@ -263,6 +263,14 @@ Each model record retains separate identifiers:
 - Cursor display model ID/name; and
 - Cursor `requestModelId`, which is authoritative on the wire.
 
+Readable aliases are generated from `displayName`, `displayNameShort`,
+`displayModelId`, the first upstream alias, then `modelId`, in that order. The
+Node bridge applies NFKD normalization, strips combining marks, lowercases ASCII,
+replaces non-`[a-z0-9]` runs with hyphens, and rejects an empty slug. Slugs are
+not length-limited. Collisions are numbered after sorting by raw `modelId`.
+Legacy dynamic hex aliases are not accepted; provider-name compatibility aliases
+are handled separately by the Hermes Plugin.
+
 For each `Run` request:
 
 1. Resolve the Hermes alias only against the fresh authenticated and

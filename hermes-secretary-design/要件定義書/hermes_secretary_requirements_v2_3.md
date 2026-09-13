@@ -256,31 +256,25 @@ Research Endpoint: /p/researcher/v1/...
 
 Profile別に独立Port・独立Processを必要とする構成は、標準Multiplexingとは別のDeployment Modeとして将来検討する。初期ReleaseでMultiplex GatewayとSecondary Gatewayを`--force`により同時起動しない。
 
-## 4.6 `invoke_profile`は設定駆動とする
+## 4.6 `invoke_profile`は最小同期Invokerとする
 
-Handlerは特定Profile名、Port、URL、Credentialをコードへ埋め込まない。
-
-Profile追加・削除・権限変更は設定ファイルで管理する。
-
-```text
-/etc/hermes-secretary/
-├─ profiles.yml
-├─ permissions.yml
-├─ models.yml
-└─ schemas/
-   ├─ profiles.schema.json
-   ├─ permissions.schema.json
-   └─ models.schema.json
-```
+現行Handlerは特定Profile名、Port、URL、Credentialをコードへ埋め込まず、環境設定から
+Base URL、Credential、対象Allowlist、Timeoutを取得する。LLMが指定できるのは
+論理`profile_id`と`task`だけとする。
 
 Handlerは次だけを行う。
 
-1. `profile_id`をRegistryで解決する。
-2. Caller ProfileをTool Contextから取得する。
-3. 呼出し権限を検証する。
-4. Profile PrefixとAPI Pathを安全に構築する。
-5. Hermes APIへRunを作成する。
-6. Progress・Cancel・Resultを中継する。
+1. `profile_id`の形式と`HERMES_ALLOWED_TARGET_PROFILES`への所属を検証する。
+2. 固定Base URLとProfile PrefixからRun URLを安全に構築する。
+3. Hermes APIへRunを作成する。
+4. Terminal Statusまで同期ポーリングする。
+5. 完了または失敗を簡略Resultとして返す。
+
+現行Handlerは`profiles.yml`のEnabled/ACTIVE、`allowed_callers`、Profile別Timeout・
+ConcurrencyをRunごとに解決しない。非同期実行、Child Session作成、Progress・Approval・
+Cancel中継、最大深度・全体Concurrency、Config Snapshot固定も現行契約に含めない。
+Profile追加時はHandlerコードではなく`HERMES_ALLOWED_TARGET_PROFILES`等のDeployment設定を
+更新する。
 
 ## 4.7 Control Plane設定を単一正本とする
 
@@ -585,26 +579,23 @@ General Profileが使用する唯一のProfile Invocation Toolとする。
 ```json
 {
   "profile_id": "calendar",
-  "task": "明日の予定を確認して",
-  "mode": "sync",
-  "session_mode": "child",
-  "reference_ids": []
+  "task": "明日の予定を確認して"
 }
 ```
 
-LLMが指定できるのは論理`profile_id`とTask等だけとする。
+LLMが指定できるのは論理`profile_id`と`task`だけとする。
 
 次はHandler・Tool Context側で決定し、LLM Inputにしない。
 
-- Caller Profile ID
 - Base URL
 - API Key
 - API Path
-- Allowed Caller判定
-- Source Discord Channel・Thread
-- Max Depth
-- Max Concurrency
-- Audit Metadata
+- Target Allowlist
+- Timeout・Poll Interval
+- Gatewayへ渡すSession Key
+
+Caller Profile、Enabled/ACTIVE/Health、Allowed Caller、Max Depth、Max Concurrency、
+Config Snapshotは現行Pluginでは評価しない。
 
 ## 6.5 設定ファイル構成
 
@@ -881,28 +872,25 @@ Generalは専門ProfileのCredentialを持たず、`invoke_profile`を通じて�
 
 ## FR-005 `invoke_profile`
 
-Generalおよび許可されたProfileは登録済みProfileを論理IDで呼び出せること。
+`invoke_profile` Toolを持つProfileは、Deployment Allowlistに登録されたProfileを
+論理IDで同期呼出しできること。
 
 要件：
 
-1. `profiles.yml`に存在し、`enabled: true`のProfileだけを呼び出せる。
-2. Profile IDから任意URLを指定できない。
-3. API Base URLはHandler設定で固定する。
-4. `api_profile`は安全なProfile ID形式に制限する。
-5. Caller ProfileはTool Contextから取得し、LLM引数を信用しない。
-6. `allowed_callers`を検証する。
-7. 同期・非同期を選択できる。
-8. 専門ProfileのProgressを元Channelへ中継できる。
-9. 専門Profileの最終回答をTool Resultとして返せる。
-10. Profile固有ToolsetをCallerへ一時付与しない。
-11. Generalからの文章を承認済みの根拠として扱わない。
-12. 最大深度と同時実行数を設定できる。
-13. 初期値は深度2、全体並列3以下とする。
-14. ProfileごとのTimeoutとConcurrencyを設定できる。
-15. Cancelを対象Runへ伝播できる。
-16. Errorを`PROFILE_NOT_FOUND`、`PROFILE_DISABLED`、`FORBIDDEN`、`TIMEOUT`、`RUN_FAILED`、`CANCELLED`等に分類する。
-17. Profile追加時にHandlerコードを変更しない。
-18. Config Reload中は旧Snapshotまたは新Snapshotのどちらか一方だけを使用する。
+1. Tool入力は`profile_id`と`task`だけとする。
+2. Profile IDは`^[a-z][a-z0-9_]{0,47}$`で検証する。
+3. `HERMES_ALLOWED_TARGET_PROFILES`にないProfileを拒否する。
+4. Profile IDから任意URLを指定できない。
+5. API Base URLはHandler環境設定で固定する。
+6. `/p/{profile_id}/v1/runs`へRunを作成し、Terminal Statusまで同期ポーリングする。
+7. Tool ContextにSession IDがある場合はGateway Session Keyとして渡す。
+8. 専門Profileの最終回答をTool Resultとして返す。
+9. Profile固有ToolsetをCallerへ一時付与しない。
+10. Run失敗、取消、Timeoutを簡略Errorへ分類する。
+11. HTTP接続失敗やRun失敗を別Profileへの暗黙Fallbackへ変換しない。
+12. Profile追加時はDeployment Allowlistを変更し、Handlerコードは変更しない。
+13. 非同期、Child Session作成、Progress・Approval・Cancel中継、Caller/Enabled/Health/
+    Depth/Concurrency/Config Snapshot検証は現行要件に含めない。
 
 ### Result Contract
 
@@ -913,7 +901,6 @@ profile_invocation_result:
   run_id: "..."
   status: completed
   output: "..."
-  references: []
   error: null
 ```
 
@@ -1114,10 +1101,10 @@ Profile Prefix APIを通じたEvent Contractは固定VersionでE2E Testする。
 2. Multiplex GatewayはProfileごとのSession Namespaceを使用する。
 3. 同じProfile・Channel・Thread・Userは同じSessionへ接続する。
 4. 異なるProfile間でSessionを共有しない。
-5. Generalから専門Profileを呼ぶ場合はChild Sessionを作成する。
-6. Specialist結果の要約だけをGeneral Sessionへ戻すことを既定とする。
-7. Full TranscriptをShared Reference Registryへ保存しない。
-8. Child Session IDはCallerとTargetの両方をAudit可能にする。
+5. 現行`invoke_profile`はTool ContextのSession IDをGateway Session Keyとして伝播する。
+6. 現行`invoke_profile`自身はChild Sessionを作成せず、Target側のSession解決はHermes Gatewayに委ねる。
+7. Specialist結果の最終出力だけをTool ResultとしてGeneral Sessionへ戻す。
+8. Full TranscriptをShared Reference Registryへ保存しない。
 
 ## FR-015 Attachment
 
@@ -2229,7 +2216,7 @@ GeneralはProfile Manager、Config Schema、Route Guard、Approval Policyを変�
 追加Contract Test：
 
 - Profile Prefix配下のRuns・Sessions・Health API Path
-- `invoke_profile`からのProgress・Cancel
+- `invoke_profile`のTarget Allowlist、同期Polling、Session Key、Terminal Result
 - CronからPlugin Toolを呼べるか
 - Config変更時のReload・Restart要否
 - Route Guard実装Hook
@@ -2247,18 +2234,16 @@ GeneralはProfile Manager、Config Schema、Route Guard、Approval Policyを変�
 - Per-profile Toolset Test
 - Shared API Listener有効化
 
-## Phase 2: Config-driven General Invocation
+## Phase 2: Minimal Synchronous General Invocation
 
-- `profiles.yml` Schema
-- `permissions.yml` Schema
-- Generic `invoke_profile`
-- Profile Prefix Resolution
-- Child Session
-- Progress中継
-- Cancel
-- Result統合
-- Concurrency・Timeout
-- Config Snapshot
+- `profile_id`・`task`だけのGeneric `invoke_profile`
+- Environment Target Allowlist
+- Fixed Loopback Base URLと安全なProfile Prefix
+- 同期Run作成・Terminal Status Polling
+- Session Key伝播
+- 簡略Result統合
+- Invoker Timeout
+- 暗黙Fallback禁止
 
 ## Phase 2.5: Shared Reference Registry
 
@@ -2339,24 +2324,23 @@ GeneralはProfile Manager、Config Schema、Route Guard、Approval Policyを変�
 以下は実装前またはPhase 0で確認する。
 
 1. Profile Prefix配下のRuns API、Sessions API、Jobs APIの正確なPathとEvent Contract。
-2. `invoke_profile`から`hermes.tool.progress`、Approval、Clarify、Cancelを完全中継できるか。
-3. Standard CronからCustom Plugin Toolである`invoke_profile`を呼べるか。
-4. `gateway.profile_routes`変更にHot Reloadが使えるか、Gateway Restartが必要か。
-5. Route先ProfileのRuntime不整合をDefault Fallback前に遮断できるGateway Hookがあるか。
-6. Gateway Hookで不足する場合、Hermes Core Forkを避けた最小Fail-closed Patchの方法。
-7. Profile Prefix APIでChild Sessionを作る最適なSession ID・Session Key規則。
-8. Non-image Discord AttachmentをProfile Prefix APIへ渡す最小方式。
-9. Toolset・Plugin・MCP変更後のRestart・Session Reset手順。
-10. Multiplex Process内でProfileごとのShell・File Path Allowlistをどこまで強制できるか。
-11. 高機密CredentialをExternal MCP Sidecarへ隔離するProfileの選定基準。
-12. Shared Reference RegistryのRetention期間とArchive条件。
-13. SQLite単一DBで開始するか、Concurrency増加時にService DBへ移行するか。
-14. Hermes 0.19.0で標準MoAだけを`discussion_moa`へ公開する正確なTool・Toolset設定名。
-15. `discussion_moa` Profileに未登録のToolがReference Model・Aggregatorへ継承されず、標準MoA自体も再帰呼出しされないことのContract Test方法。
-16. Hermes標準MoA OutputをAggregated Result Contractへ正規化する最小Adapterの要否。
-17. Reference Model・Aggregator OutputをSessionとArtifact Storeへどこまで残すか。
-18. `discussion_moa`のModel Provider Secretだけを業務Credentialから分離するConfig配置。
-19. Cursor Providerを初期Model経路へ含めるか、本体完成後に追加するか。
+2. Standard CronからCustom Plugin Toolである`invoke_profile`を呼べるか。
+3. `gateway.profile_routes`変更にHot Reloadが使えるか、Gateway Restartが必要か。
+4. Route先ProfileのRuntime不整合をDefault Fallback前に遮断できるGateway Hookがあるか。
+5. Gateway Hookで不足する場合、Hermes Core Forkを避けた最小Fail-closed Patchの方法。
+6. 現行の`X-Hermes-Session-Key`伝播をGateway側でどのSessionへ解決するか。
+7. Non-image Discord AttachmentをProfile Prefix APIへ渡す最小方式。
+8. Toolset・Plugin・MCP変更後のRestart・Session Reset手順。
+9. Multiplex Process内でProfileごとのShell・File Path Allowlistをどこまで強制できるか。
+10. 高機密CredentialをExternal MCP Sidecarへ隔離するProfileの選定基準。
+11. Shared Reference RegistryのRetention期間とArchive条件。
+12. SQLite単一DBで開始するか、Concurrency増加時にService DBへ移行するか。
+13. Hermes 0.19.0で標準MoAだけを`discussion_moa`へ公開する正確なTool・Toolset設定名。
+14. `discussion_moa` Profileに未登録のToolがReference Model・Aggregatorへ継承されず、標準MoA自体も再帰呼出しされないことのContract Test方法。
+15. Hermes標準MoA OutputをAggregated Result Contractへ正規化する最小Adapterの要否。
+16. Reference Model・Aggregator OutputをSessionとArtifact Storeへどこまで残すか。
+17. `discussion_moa`のModel Provider Secretだけを業務Credentialから分離するConfig配置。
+18. Cursor Providerを初期Model経路へ含めるか、本体完成後に追加するか。
 
 ---
 

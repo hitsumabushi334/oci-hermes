@@ -168,12 +168,22 @@ def _validate_model_registry() -> tuple[int, str, set[str]]:
     if not isinstance(aliases, Mapping) or not aliases:
         raise PreflightError("config/models.yml must define model_aliases")
 
-    profile_defaults = profiles_doc.get("profile_defaults", {})
+    # v3 policy/profiles.yml owns routing and capabilities, while the bootstrap
+    # config registry still owns model defaults used by this preflight check.
+    config_profiles_doc: Mapping[str, Any] = {}
+    if "profile_defaults" not in profiles_doc:
+        config_profiles_doc = _load_yaml_document(_CONFIG_DIR / "profiles.yml", "config/profiles.yml")
+    profile_defaults = profiles_doc.get("profile_defaults")
+    if not isinstance(profile_defaults, Mapping):
+        profile_defaults = config_profiles_doc.get("profile_defaults", {})
     if not isinstance(profile_defaults, Mapping):
         raise PreflightError("config/profiles.yml profile_defaults must be a mapping")
     profiles = profiles_doc.get("profiles")
     if not isinstance(profiles, Mapping):
         raise PreflightError("config/profiles.yml must define profiles")
+    config_profiles = config_profiles_doc.get("profiles", {})
+    if not isinstance(config_profiles, Mapping):
+        config_profiles = {}
 
     profile_ids = _profile_ids(profiles_doc)
     first_provider = ""
@@ -182,6 +192,10 @@ def _validate_model_registry() -> tuple[int, str, set[str]]:
         profile = profiles.get(profile_id)
         if not isinstance(profile, Mapping):
             raise PreflightError(f"config/profiles.yml profile {profile_id} must be a mapping")
+        config_profile = config_profiles.get(profile_id, {})
+        if not isinstance(config_profile, Mapping):
+            config_profile = {}
+        model_profile = {**config_profile, **profile}
 
         policy = _effective_policy(profile_id, models_doc)
         alias_name = str(policy.get("default_alias", "")).strip()
@@ -211,9 +225,12 @@ def _validate_model_registry() -> tuple[int, str, set[str]]:
         if not str(provider.get("api_mode", "")).strip():
             raise PreflightError(f"model provider {provider_id} api_mode is required")
 
-        classification = profile.get(
+        classification = model_profile.get(
             "default_classification",
-            profile_defaults.get("default_classification"),
+            model_profile.get(
+                "classification_ceiling",
+                profile_defaults.get("default_classification", "CONFIDENTIAL"),
+            ),
         )
         classification = str(classification or "").strip().upper()
         if not classification:
@@ -232,7 +249,7 @@ def _validate_model_registry() -> tuple[int, str, set[str]]:
                 f"for model alias {alias_name}"
             )
 
-        allowed_model_providers = profile.get(
+        allowed_model_providers = model_profile.get(
             "allowed_model_providers",
             profile_defaults.get("allowed_model_providers"),
         )
@@ -268,6 +285,7 @@ def _validate_model_registry() -> tuple[int, str, set[str]]:
     if not first_provider:
         raise PreflightError("config/profiles.yml must define at least one profile")
     return len(profile_ids), first_provider, used_providers
+
 
 
 def _normalize_legacy_provider(raw: str) -> str:

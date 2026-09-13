@@ -1,74 +1,78 @@
 # Readable Cursor Model Aliases
 
+## Status
+
+Implemented in the Cursor Direct Node bridge. This document was reconciled
+with the runtime contract on 2026-08-13; the checked-in implementation and its
+tests are authoritative for alias behavior.
+
 ## Goal
 
-Make dynamic Cursor models understandable in the Hermes CLI picker while keeping
-Hermes Tool execution, model-policy validation, and raw Cursor model-ID rejection
-intact.
+Expose Cursor's authenticated model catalog to Hermes with readable aliases,
+while keeping the exact Cursor request model ID internal and rejecting unknown
+aliases and raw wire IDs.
 
-## Current behavior
+## Runtime placement
 
-The Cursor Adapter exposes dynamic models as `cursor-model-<hex>@1`. The hex is
-the UTF-8 encoding of the upstream Cursor model ID. Hermes v0.19.0's picker
-reads only `data[].id` from `/v1/models`, so the model list is technically
-selectable but not human-readable.
+Alias construction and resolution live in
+`cursor/provider-plugin/cursor/runtime/src/model-catalog.mjs`. The bridge calls
+`/agent.v1.AgentService/GetUsableModels`, validates the complete response, then
+atomically replaces its in-memory alias map. The generated Node bundle carries
+the same implementation for installation without an on-host `npm install`.
 
-## Design
+## Alias construction
 
-Dynamic models will use readable aliases:
+The display source is selected in this order:
 
-```text
-cursor-model-claude-4-1-opus@1
-cursor-model-claude-4-1-sonnet@1
-```
+1. `displayName`;
+2. `displayNameShort`;
+3. `displayModelId`;
+4. the first entry in `aliases`;
+5. `modelId`.
 
-The Adapter will maintain an in-memory mapping from the readable alias to the
-validated raw Cursor model ID. The mapping is rebuilt from the authenticated
-Cursor `/v1/models` catalog whenever the catalog is fetched, so no raw model ID
-is sent as Hermes's request model. Request validation resolves a readable alias
-through this mapping and refreshes the catalog once before rejecting a missing
-alias.
+The selected value is normalized with NFKD, combining marks are removed, ASCII
+letters are lowercased, every run outside `[a-z0-9]` becomes `-`, and leading
+or trailing hyphens are removed. The bridge emits
+`cursor-model-<slug>@1`.
 
-Alias construction rules:
+Models are sorted by raw `modelId` before aliases are assigned. When multiple
+records produce the same slug, the first keeps the base alias and later records
+receive `-2`, `-3`, and so on. Duplicate or missing raw model IDs invalidate the
+whole catalog.
 
-- Keep the `cursor-model-` namespace and `@1` policy version.
-- Lowercase ASCII letters and digits are preserved.
-- Every other run is replaced by `-` and leading/trailing `-` are removed.
-- Limit the display slug to 96 characters; use `model` if the result is empty.
-- If multiple raw IDs produce the same slug, append deterministic `-2`, `-3`,
-  etc. in sorted raw-ID order.
-- Static `cursor-auto@1` and `cursor-confidential@1` remain unchanged.
-- Existing hex aliases remain accepted for backward compatibility, but are not
-  generated in new model listings.
-- Raw Cursor IDs remain invalid request model values.
+The current contract deliberately has no slug-length cap. A display source
+that normalizes to an empty slug invalidates the catalog; it is not renamed to
+`model`. Legacy `cursor-model-<hex>@1` dynamic aliases are not decoded or
+accepted. Provider-name compatibility aliases such as `cursor-direct` are a
+separate plugin concern and are unaffected.
 
-The mapping is internal to the Adapter and is never used to execute a Tool.
-Dynamic aliases continue to have a `CONFIDENTIAL` classification floor, and all
-existing nonce, schema, allowlist, one-tool, and size limits remain unchanged.
+## Resolution and freshness
 
-## Affected components
+Each alias record keeps its Cursor `modelId` as the internal
+`requestModelId`. `/v1/models` returns the readable alias, display name, and a
+content-free SHA-256 binding of alias and request ID; it does not expose the raw
+wire ID.
 
-- `cursor/adapter.py`: readable alias generation, alias-to-raw catalog mapping,
-  request resolution, and backward-compatible hex decoding.
-- `tests/test_cursor_adapter.py`: readable listing, collision, refresh, and
-  legacy alias coverage.
-- `cursor/README.md` and `cursor/provider-plugin/cursor/README.md`: document
-  the new visible alias format and the fact that raw IDs remain rejected.
+Resolution refreshes an absent or expired catalog before lookup. An unknown
+alias or raw wire ID returns `CURSOR_MODEL_NOT_FOUND`; it never falls back to
+Cursor's default model. A previously good catalog may be retained only inside
+its configured TTL. Once stale, refresh failure returns
+`CURSOR_MODEL_CATALOG_STALE`.
 
-## Error behavior
+## Security properties
 
-- A readable alias not present in the refreshed Cursor catalog returns the
-  existing `MODEL_NOT_FOUND` error.
-- A catalog entry that cannot produce a valid readable slug is still assigned
-  the deterministic `model` fallback and remains selectable.
-- Ambiguous slugs are disambiguated deterministically rather than silently
-  selecting a different upstream model.
+- Raw Cursor model IDs remain internal to the authenticated bridge.
+- Alias mapping is never used to execute a Tool.
+- Alias-to-wire binding is deterministic and content-free.
+- Unknown, malformed, empty, duplicate, and stale catalog states fail closed.
+- Model resolution does not select a fallback model.
 
 ## Acceptance criteria
 
-1. Hermes CLI lists readable `cursor-model-*` aliases without hex suffixes.
-2. Every listed readable alias selects exactly its corresponding Cursor model.
-3. Two colliding slugs receive stable distinct aliases.
-4. Existing hex aliases continue to work during migration.
-5. Raw Cursor model IDs continue to be rejected.
-6. Tool protocol, streaming, classification, and policy tests remain green.
+1. Hermes lists readable `cursor-model-*` aliases generated from display data.
+2. Every listed alias resolves to exactly one validated Cursor `modelId`.
+3. Colliding slugs receive stable suffixes after sorting by raw model ID.
+4. Unknown aliases, raw wire IDs, and legacy dynamic hex aliases are rejected.
+5. Empty slugs and duplicate raw IDs invalidate the catalog.
+6. A last-good catalog is usable only within its TTL.
+7. Tool protocol, streaming, classification, and policy behavior are unchanged.

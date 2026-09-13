@@ -1,5 +1,7 @@
-schema_version: "2.3.0"
+schema_version: "3.0.0"
 
+# The renderer overlay names Hermes-native toolsets and the thin oci-hermes
+# boundary plugins. Hermes remains the live tool loader and session owner.
 toolset_catalog:
   clarify: {kind: hermes_builtin}
   memory: {kind: hermes_builtin}
@@ -7,8 +9,9 @@ toolset_catalog:
   todo: {kind: hermes_builtin}
   web: {kind: hermes_builtin}
   code_execution: {kind: hermes_builtin}
+  kanban: {kind: hermes_builtin}
   moa: {kind: hermes_builtin, renderer_name: mixture_of_agents}
-  secretary_invoke: {kind: hermes_plugin, plugin: invoke_profile}
+  secretary_bridge: {kind: hermes_plugin, plugin: secretary_bridge, tool_name: message_specialist}
   secretary_control_plane: {kind: hermes_plugin, plugin: profile_manager_tools}
   secretary_reference_read: {kind: custom_toolset, sidecar: shared-reference-service}
   secretary_current_datetime: {kind: hermes_plugin, plugin: secretary_time, default_timezone: Asia/Tokyo}
@@ -23,33 +26,38 @@ toolset_catalog:
 
 profile_toolsets:
   general:
-    allow: [clarify, memory, session_search, todo, secretary_current_datetime, secretary_invoke, secretary_control_plane, secretary_reference_read, web, code_execution]
-    disabled_tools: [terminal, file, browser, discord_admin, moa]
+    allow: [clarify, memory, session_search, todo, secretary_current_datetime, secretary_bridge, secretary_control_plane, secretary_reference_read, web, code_execution]
+    disabled_tools: [terminal, file, browser, discord_admin, moa, secretary_calendar, secretary_mail, secretary_ops]
     credential_scopes: [control-plane-client, shared-reference-read]
+
+  worker:
+    allow: [clarify, memory, session_search, todo, secretary_current_datetime, kanban, secretary_bridge, secretary_reference_read]
+    disabled_tools: [terminal, file, browser, web, discord_admin, moa, secretary_calendar, secretary_mail, secretary_ops]
+    credential_scopes: [shared-reference-read, kanban]
 
   calendar:
     allow: [clarify, secretary_current_datetime, secretary_calendar]
-    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
+    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa, secretary_mail, secretary_bridge, kanban]
     credential_scopes: [google-calendar]
 
   mail:
     allow: [clarify, secretary_current_datetime, secretary_mail]
-    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
+    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa, secretary_calendar, secretary_bridge, kanban]
     credential_scopes: [gmail]
 
   researcher:
     allow: [secretary_current_datetime, web, secretary_research_browser, secretary_attachment_read]
-    disabled_tools: [terminal, file, discord_admin, code_execution, moa]
+    disabled_tools: [terminal, file, discord_admin, code_execution, moa, secretary_calendar, secretary_mail, secretary_ops, secretary_bridge, kanban]
     credential_scopes: []
 
   discussion:
-    allow: [clarify, secretary_current_datetime, secretary_invoke, secretary_reference_read]
-    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
+    allow: [clarify, secretary_current_datetime, secretary_bridge, secretary_reference_read]
+    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa, secretary_calendar, secretary_mail, kanban]
     credential_scopes: [shared-reference-discussion]
 
   discussion_moa:
     allow: [moa]
-    disabled_tools: [clarify, memory, session_search, todo, terminal, file, browser, web, discord_admin, code_execution, secretary_current_datetime, secretary_invoke, secretary_control_plane, secretary_reference_read, secretary_calendar, secretary_mail, secretary_research_browser, secretary_attachment_read, secretary_artifact_workspace, secretary_librarian, secretary_delivery, secretary_ops]
+    disabled_tools: [clarify, memory, session_search, todo, terminal, file, browser, web, discord_admin, code_execution, secretary_current_datetime, secretary_bridge, secretary_control_plane, secretary_reference_read, secretary_calendar, secretary_mail, secretary_research_browser, secretary_attachment_read, secretary_artifact_workspace, secretary_librarian, secretary_delivery, secretary_ops, kanban]
     credential_scopes: [model-provider-only]
     plugins: []
     mcp_servers: []
@@ -57,20 +65,20 @@ profile_toolsets:
 
   analysis:
     allow: [secretary_current_datetime, code_execution, secretary_artifact_workspace]
-    disabled_tools: [terminal, browser, web, discord_admin, moa]
+    disabled_tools: [terminal, browser, web, discord_admin, moa, secretary_calendar, secretary_mail, secretary_bridge, kanban]
     credential_scopes: [artifact-store]
 
   librarian:
     allow: [secretary_current_datetime, secretary_librarian, secretary_reference_read]
-    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
+    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa, secretary_calendar, secretary_mail, secretary_bridge, kanban]
     credential_scopes: [obsidian-vault, git-remote, shared-reference-note]
 
   briefing:
-    allow: [secretary_current_datetime, secretary_invoke, secretary_reference_read, secretary_delivery]
-    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
+    allow: [secretary_current_datetime, secretary_bridge, secretary_reference_read, secretary_delivery]
+    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa, secretary_calendar, secretary_mail, secretary_ops, kanban]
     credential_scopes: [shared-reference-read, delivery-relay-client]
 
   ops:
     allow: [secretary_current_datetime, secretary_ops]
-    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa]
+    disabled_tools: [terminal, file, browser, web, discord_admin, code_execution, moa, secretary_calendar, secretary_mail, secretary_bridge, kanban]
     credential_scopes: [observability-read, supervisor-request]

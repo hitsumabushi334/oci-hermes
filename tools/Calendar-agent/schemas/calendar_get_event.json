@@ -4,13 +4,11 @@
   "title": "Get the latest calendar event",
   "type": "object",
   "additionalProperties": false,
-  "required": ["owner_user_id"],
   "oneOf": [
     {"required": ["reference_id"]},
     {"required": ["external_event_id"]}
   ],
   "properties": {
-    "owner_user_id": {"type": "string", "minLength": 1},
     "reference_id": {"type": ["string", "null"]},
     "external_event_id": {"type": ["string", "null"]}
   }

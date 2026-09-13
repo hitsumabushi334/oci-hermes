@@ -25,7 +25,7 @@ Hermes Agent Loop
 $HERMES_HOME/plugins/model-providers/cursor/
 ```
 
-Hermes 0.19.0 は `plugin.yaml` と `__init__.py` を検出し、Provider のモデル一覧取得時に
+Hermes 0.21.2 は `plugin.yaml` と `__init__.py` を検出し、Provider のモデル一覧取得時に
 同梱 Node runtime を自動起動する。起動済み listener を再利用するのは、`/health` の
 service、protocol version、bundle build がすべて一致する場合だけである。
 
@@ -45,6 +45,11 @@ service、protocol version、bundle build がすべて一致する場合だけ�
 Bridge は Cursor の `GetUsableModels` を認証付きで取得する。表示名から Hermes Alias を
 生成し、同じ catalog entry の wire request ID と対で保持する。raw wire ID は
 `/v1/models` や Hermes 設定へ公開しない。
+
+Alias元は`displayName`、`displayNameShort`、`displayModelId`、最初のupstream alias、
+`modelId`の順で選ぶ。NFKD正規化後に結合文字を除き、小文字ASCII英数字以外を`-`へ
+まとめる。長さ制限は設けず、空slugはcatalog不正として拒否する。旧動的hex Aliasは
+受け付けない。raw wire IDと未知Aliasも`CURSOR_MODEL_NOT_FOUND`でfail-closedにする。
 
 代表 Alias:
 

@@ -5,6 +5,7 @@ import yaml
 ROOT = Path(__file__).parents[1]
 PROFILE_IDS = {
     "general",
+    "worker",
     "calendar",
     "mail",
     "researcher",

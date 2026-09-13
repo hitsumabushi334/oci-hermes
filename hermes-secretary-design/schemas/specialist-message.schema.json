@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/specialist-message.schema.json",
+  "title": "Hermes Secretary Specialist Message",
+  "description": "A policy-checked message delivered to a specialist's canonical Bot Chat session.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "target",
+    "message"
+  ],
+  "properties": {
+    "target": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,47}$",
+      "not": {
+        "pattern": "(\\.\\.|/|\\\\|://)"
+      }
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32768
+    },
+    "conversation_hint": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "classification": {
+      "type": "string",
+      "enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"],
+      "description": "Message classification. Omitted values are treated as CONFIDENTIAL. Unknown values are denied."
+    }
+  }
+}

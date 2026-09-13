@@ -134,7 +134,7 @@ def test_installer_rolls_back_plugin_legacy_artifacts_and_env(tmp_path: Path) ->
             ],
             cwd=ROOT,
             text=True,
-            encoding="utf-8",
+            encoding="utf-8", errors="replace",
             capture_output=True,
             check=False,
             shell=False,
@@ -149,7 +149,7 @@ def test_installer_rolls_back_plugin_legacy_artifacts_and_env(tmp_path: Path) ->
     assert result.returncode != 0
     assert stopped_by_installer is True
     assert "CURSOR_DIRECT_TEST_FAILURE_AFTER_PLUGIN_SWAP" in (
-        result.stdout + result.stderr
+        (result.stdout or "") + (result.stderr or "")
     )
     assert (plugin_target / "old-plugin.txt").read_text(encoding="utf-8") == "old"
     assert not (plugin_target / "plugin.yaml").exists()
@@ -226,7 +226,7 @@ def test_installer_never_stops_a_near_match_legacy_process(tmp_path: Path) -> No
             ],
             cwd=ROOT,
             text=True,
-            encoding="utf-8",
+            encoding="utf-8", errors="replace",
             capture_output=True,
             check=False,
             shell=False,
@@ -239,5 +239,7 @@ def test_installer_never_stops_a_near_match_legacy_process(tmp_path: Path) -> No
         near_process.wait(timeout=5)
 
     assert result.returncode != 0
-    assert "Refusing to stop a foreign listener" in (result.stdout + result.stderr)
+    assert "Refusing to stop a foreign listener" in (
+        (result.stdout or "") + (result.stderr or "")
+    )
     assert was_left_running is True

@@ -1,0 +1,191 @@
+schema_version: "3.0.0"
+
+hermes:
+  version: "0.21.2"
+  release: "2026.9.11"
+  commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+
+# oci-hermes owns these policy fields. Hermes owns Bot sessions, memory,
+# tool loading, delegation, Kanban, and the gateway runtime.
+profiles:
+  general:
+    display_name: "General Agent"
+    role: gateway
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: general
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - conversation
+      - specialist.message
+      - control_plane.preview
+      - control_plane.apply
+      - control_plane.delete
+      - shared_reference.resolve
+      - web.search
+      - code.execute
+    allowed_initiators: []
+    allowed_targets:
+      - worker
+      - calendar
+      - mail
+      - researcher
+      - analysis
+      - librarian
+      - ops
+      - briefing
+    discord_bindings: [general-channel]
+
+  worker:
+    display_name: "Worker Agent"
+    role: orchestrator
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: worker
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - conversation
+      - kanban.read
+      - kanban.write
+      - kanban.dispatch
+      - specialist.message
+      - shared_reference.resolve
+    allowed_initiators: [general]
+    allowed_targets:
+      - calendar
+      - mail
+      - researcher
+      - discussion
+      - analysis
+      - librarian
+      - briefing
+      - ops
+    discord_bindings: []
+
+  calendar:
+    display_name: "Calendar Agent"
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: calendar
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - schedule.read
+      - schedule.create
+      - schedule.update
+      - schedule.delete
+      - shared_reference.calendar_write
+    allowed_initiators: [general, worker, briefing]
+    allowed_targets: []
+    discord_bindings: [calendar-channel]
+
+  mail:
+    display_name: "Mail Agent"
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: mail
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - mail.read
+      - mail.draft
+      - mail.send
+      - shared_reference.mail_write
+    allowed_initiators: [general, worker, briefing]
+    allowed_targets: []
+    discord_bindings: [mail-channel]
+
+  researcher:
+    display_name: "Research Agent"
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: researcher
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - research.web
+      - research.browser
+      - research.document
+      - shared_reference.research_write
+    allowed_initiators: [general, worker, discussion, briefing]
+    allowed_targets: []
+    discord_bindings: []
+
+  discussion:
+    display_name: "Discussion Agent"
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: discussion
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - discussion.reason
+      - discussion.collect_evidence
+      - discussion.activate_moa
+      - specialist.message
+      - shared_reference.discussion_write
+    allowed_initiators: [general, worker]
+    allowed_targets: [discussion_moa]
+    discord_bindings: [discussion-channel]
+
+  discussion_moa:
+    display_name: "Discussion MoA"
+    role: moa
+    classification_ceiling: INTERNAL
+    toolset_policy: moa_only
+    temporal_tools: []
+    allowed_capabilities: [discussion.moa]
+    allowed_initiators: [discussion]
+    allowed_targets: []
+    discord_bindings: []
+
+  analysis:
+    display_name: "Analysis Agent"
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: analysis
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - analysis.execute
+      - artifact.write
+      - shared_reference.analysis_write
+    allowed_initiators: [general, worker, discussion]
+    allowed_targets: []
+    discord_bindings: []
+
+  librarian:
+    display_name: "Librarian Agent"
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: librarian
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - knowledge.read
+      - knowledge.write
+      - git.sync
+      - shared_reference.note_write
+    allowed_initiators: [general, worker, discussion]
+    allowed_targets: []
+    discord_bindings: []
+
+  briefing:
+    display_name: "Briefing Agent"
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: briefing
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - briefing.compose
+      - specialist.message
+      - delivery.fixed
+    allowed_initiators: [general, worker]
+    allowed_targets: [calendar, mail, researcher]
+    discord_bindings: []
+
+  ops:
+    display_name: "Ops Agent"
+    role: specialist
+    classification_ceiling: INTERNAL
+    toolset_policy: ops
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - operations.observe
+      - operations.runbook
+      - operations.restart_request
+    allowed_initiators: [general, worker]
+    allowed_targets: []
+    discord_bindings: []

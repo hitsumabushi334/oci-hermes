@@ -23,7 +23,7 @@
 - `InteractionUpdate.text_delta` and `thinking_delta` must be flushed immediately as OpenAI `content` and `reasoning_content` deltas.
 - A successful Cursor turn requires both `turn_ended` and a clean HTTP/2/Connect end.
 - Preserve the intent of the user's pre-existing plugin changes: load safe runtime file paths from Hermes `.env`, never hydrate the Cursor secret value into the Hermes process, and support CLI autostart.
-- Preserve raw Cursor model-ID rejection and the existing readable Hermes aliases.
+- Preserve raw Cursor model-ID rejection and the Node catalog's current readable Hermes aliases; do not add dynamic hex alias compatibility, slug truncation, or an empty-slug fallback.
 - Keep the final runtime compatible with the installed Hermes path `C:\Users\issho\AppData\Local\hermes`.
 - Run the installed E2E with `hermes chat -q ... --cli`, not `-z` or `-Q`.
 - Use TDD for every behavior change and make a focused commit after every task.
@@ -574,7 +574,8 @@ const display = details.displayName
 
 Normalize to lowercase ASCII alphanumerics/hyphens and emit
 `cursor-model-${slug}@1`. Sort by `modelId` before collision numbering. Store
-`modelId` only as `requestModelId` internally.
+`modelId` only as `requestModelId` internally. Do not truncate the slug. Reject
+an empty slug and do not decode legacy dynamic hex aliases.
 
 - [ ] **Step 5: Add catalog generation and freshness rules.**
 
@@ -1102,7 +1103,8 @@ def test_cli_autostart_launches_checked_in_node_bundle(monkeypatch, tmp_path) ->
 ```
 
 Assert stdout/stderr are UTF-8 log files rather than `PIPE`/`DEVNULL`, and
-legacy aliases remain accepted.
+provider-name compatibility aliases remain accepted. This compatibility does
+not include legacy dynamic model hex aliases.
 
 - [ ] **Step 2: Run RED.**
 

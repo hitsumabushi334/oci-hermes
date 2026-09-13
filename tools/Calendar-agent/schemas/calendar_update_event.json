@@ -4,9 +4,8 @@
   "title": "Update a calendar event and synchronize its reference",
   "type": "object",
   "additionalProperties": false,
-  "required": ["owner_user_id", "reference_id", "patch"],
+  "required": ["reference_id", "patch"],
   "properties": {
-    "owner_user_id": {"type": "string", "minLength": 1},
     "reference_id": {"type": "string", "minLength": 1},
     "patch": {
       "type": "object",
@@ -18,6 +17,7 @@
         "timezone": {"type": ["string", "null"]},
         "is_all_day": {"type": ["boolean", "null"]}
       }
-    }
+    },
+    "operation_id": {"type": ["string", "null"]}
   }
 }

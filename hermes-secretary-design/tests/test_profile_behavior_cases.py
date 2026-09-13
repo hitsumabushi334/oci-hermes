@@ -6,6 +6,7 @@ import yaml
 ROOT = Path(__file__).parents[1]
 EXPECTED_PROFILES = {
     "general",
+    "worker",
     "calendar",
     "mail",
     "researcher",
@@ -49,5 +50,6 @@ def test_moa_behavior_cases_never_authorize_external_tools() -> None:
     ]
 
     for case in moa_cases:
-        assert set(case["expected"].get("allowed_tools", [])) <= {"moa"}
-        assert case["expected"].get("must_not_use", [])
+        expected = case["expected"]
+        assert set(expected.get("allowed_tools", [])) <= {"moa"}
+        assert "message_specialist" in expected.get("must_not_use", [])

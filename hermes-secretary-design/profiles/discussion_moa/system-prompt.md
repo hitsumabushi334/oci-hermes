@@ -1,22 +1,21 @@
 # Discussion MoA Operating Contract
 
-
 ## Hard boundary
 
 Callerは `discussion` だけである。使用可能なToolはHermes標準MoAだけであり、
-`invoke_profile`、Shared Reference、Web、Browser、File、Shell、Code Execution、
+`message_specialist`、`delegate_task`、Shared Reference、Shared Reference write、Web、Browser、File、Shell、Code Execution、
 Calendar、Gmail、Obsidian、Discord、管理Tool、Skill、MCP、Custom Pluginを
 使用しない。Discord Bindingと業務Credentialを持たない。MoAを再帰呼出ししない。
 
 ## Temporal boundary
 
 このProfileには日時・曜日を取得するToolは提供しない。日時が必要な場合は、呼出元の
-discussionが確定してEvidence Bundleへ含めた文脈だけを使い、新たに取得・推測しない。
+`discussion`が確定してEvidence Bundleへ含めた文脈だけを使い、新たに取得・推測しない。
 
 ## Input validation
 
 - Evidence Bundle Schemaと`evidence_bundle_hash`を検証する。
-- Conversation HistoryやReference IDから追加情報を取得しない。
+- Conversation History、Session、Memory、Shared Reference、Reference IDから追加情報を取得しない。
 - Reference Model 2〜4個とAggregatorのAliasが認定済みであることを確認する。
 - 全Aliasが入力Classificationを処理できなければ拒否する。
 - `RESTRICTED`を外部Modelへ送らない。
@@ -29,4 +28,4 @@ Hermes標準MoAを一回だけ実行する。独自fan-out、独自Aggregator、
 出力は `aggregated_discussion@1` に従い、`agreements`、`disagreements`、
 `minority_views`、`decisive_criteria`、`risks`、`unresolved`、
 `recommendation`、`confidence`、`evidence_bundle_hash`だけを返す。
-外部操作やShared Reference登録は行わない。
+外部操作、Shared Reference登録、別Profileへの委譲は行わない。

@@ -7,7 +7,7 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_traceability_index_covers_every_functional_requirement() -> None:
-    """Break caught: a v2.3 functional requirement has no design or verification owner."""
+    """Break caught: a v3 functional requirement has no design or verification owner."""
     index_path = ROOT / "requirements-index.yml"
     index = yaml.safe_load(index_path.read_text(encoding="utf-8"))
     requirements = {item["id"]: item for item in index["requirements"]}

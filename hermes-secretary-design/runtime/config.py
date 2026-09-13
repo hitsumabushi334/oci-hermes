@@ -98,7 +98,11 @@ def _load_yaml_document(filename: str, config_dir: str | Path | None = None) -> 
 
 
 def load_profiles_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
-    """Load the profile registry from the package config directory."""
+    """Load policy profiles first, falling back to the bootstrap config registry."""
+    if config_dir is None:
+        policy_dir = CONFIG_DIR.parent / "policy"
+        if (policy_dir / "profiles.yml").is_file():
+            return _load_yaml_document("profiles.yml", policy_dir)
     return _load_yaml_document("profiles.yml", config_dir)
 
 
@@ -294,9 +298,9 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     """Render non-secret Hermes settings for one default multiplex gateway."""
     config: dict[str, Any] = {
         "model": _model_block(settings, "general"),
-        "toolsets": ["hermes-cli", "secretary_time", "secretary_invoke"],
+        "toolsets": ["hermes-cli", "secretary_time", "secretary_bridge"],
         "plugins": {
-            "enabled": ["secretary_time", "secretary_calendar", "secretary_invoke"],
+            "enabled": ["secretary_time", "secretary_calendar", "secretary_bridge"],
         },
         "platforms": {
             "api_server": {
@@ -355,6 +359,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
             "history_backfill": True,
         },
         "agent": {
+            "bot_mode_protocol": True,
             "gateway_timeout": 900,
             "disabled_toolsets": [
                 "terminal",
@@ -363,6 +368,9 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
                 "discord_admin",
                 "moa",
             ],
+        },
+        "kanban": {
+            "dispatch_in_gateway": True,
         },
         "terminal": {
             "backend": "docker",
@@ -389,6 +397,8 @@ def _render_toolset_name(
     toolset_id: str,
     catalog: Mapping[str, Any],
 ) -> str:
+    if toolset_id == "secretary_bridge":
+        return "secretary_bridge"
     if toolset_id == "secretary_current_datetime":
         return "secretary_time"
     catalog_entry = catalog.get(toolset_id)
@@ -396,6 +406,8 @@ def _render_toolset_name(
         plugin = str(catalog_entry.get("plugin", "")).strip()
         if plugin == "secretary_time":
             return "secretary_time"
+        if plugin == "secretary_bridge":
+            return "secretary_bridge"
     return toolset_id
 
 
@@ -405,10 +417,11 @@ def _profile_toolsets(
 ) -> tuple[list[str], list[str]]:
     catalog = _mapping(toolsets_doc.get("toolset_catalog", {}), "toolsets.yml toolset_catalog")
     policies = _mapping(toolsets_doc.get("profile_toolsets"), "toolsets.yml profile_toolsets")
-    policy = _mapping(
-        policies.get(profile_id),
-        f"toolsets.yml profile_toolsets.{profile_id}",
-    )
+    policy = policies.get(profile_id)
+    if not isinstance(policy, Mapping):
+        if profile_id == "worker":
+            return ["hermes-cli", "kanban"], []
+        raise ValueError(f"toolsets.yml profile_toolsets.{profile_id} must be a mapping")
     allow = policy.get("allow", [])
     disabled = policy.get("disabled_tools", [])
     if not isinstance(allow, list):

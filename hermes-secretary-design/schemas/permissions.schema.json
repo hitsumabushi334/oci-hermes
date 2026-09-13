@@ -4,21 +4,25 @@
   "title": "Hermes Secretary Permission Policy",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "invocation", "data_policy", "profile_permissions", "tool_install_policy"],
+  "required": ["schema_version", "data_policy", "profile_permissions", "tool_install_policy"],
   "properties": {
-    "schema_version": {"type": "string", "pattern": "^2\\.3\\.[0-9]+$"},
-    "invocation": {
+    "schema_version": {"type": "string", "pattern": "^3\\.0\\.[0-9]+$"},
+    "specialist_message": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["max_depth", "global_max_concurrency", "require_child_session", "caller_source", "allow_arbitrary_url", "snapshot_consistency"],
+      "required": ["delivery", "session_title", "target_source"],
       "properties": {
-        "max_depth": {"type": "integer", "minimum": 1, "maximum": 4},
-        "global_max_concurrency": {"type": "integer", "minimum": 1, "maximum": 16},
-        "require_child_session": {"const": true},
-        "caller_source": {"const": "tool_context"},
-        "allow_arbitrary_url": {"const": false},
-        "snapshot_consistency": {"const": "run_start"}
+        "delivery": {"const": "hermes_cli_bot_chat"},
+        "session_title": {"const": "Bot Chat"},
+        "target_source": {"const": "policy_profiles"},
+        "timeout_seconds_env": {"type": "string"},
+        "default_timeout_seconds": {"type": "integer", "minimum": 1},
+        "allow_arbitrary_url": {"const": false}
       }
+    },
+    "invocation": {
+      "type": "object",
+      "additionalProperties": true
     },
     "data_policy": {
       "type": "object",

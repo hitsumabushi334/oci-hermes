@@ -1,66 +1,74 @@
-registry_version: 2
-schema_version: "2.3.0"
+registry_version: 3
+schema_version: "3.0.0"
+
 hermes:
-  version: "0.19.0"
-  commit: "3ef6bbd201263d354fd83ec55b3c306ded2eb72a"
+  version: "0.21.2"
+  release: "2026.9.11"
+  commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
 
-api:
-  base_url: "http://127.0.0.1:8642"
-  profile_prefix_template: "/p/{profile_id}"
-  run_path: "/v1/runs"
-  health_path: "/health"
-
+# Bootstrap overlay consumed by the renderer. Policy authority is
+# policy/profiles.yml; Hermes owns Bot sessions and profile runtime state.
 profile_defaults:
-  enabled: true
-  state: ACTIVE
-  timeout_seconds: 300
-  max_concurrency: 1
-  invocation_mode: multiplex_api
-  exposure: discord
-  session_mode: child
-  default_classification: CONFIDENTIAL
   allowed_model_providers: [opencodex, cursor]
 
 profiles:
   general:
     display_name: "General Agent"
-    hermes_profile: default
-    api_profile: null
+    hermes_profile: general
+    role: gateway
+    classification_ceiling: CONFIDENTIAL
     toolset_policy: general
     temporal_tools: [secretary_current_datetime]
-    capabilities:
+    allowed_capabilities:
       - conversation
-      - profile.invoke
-      - control_plane.manage
+      - specialist.message
+      - control_plane.preview
+      - control_plane.apply
+      - control_plane.delete
       - shared_reference.resolve
       - web.search
       - code.execute
-    allowed_callers: []
-    allowed_targets:
-      - calendar
-      - mail
-      - researcher
-      - discussion
-      - analysis
-      - librarian
-      - briefing
-      - ops
+    allowed_initiators: []
+    allowed_targets: [worker, calendar, mail, researcher, analysis, librarian, ops, briefing]
+    discord_bindings:
+      - name: general-channel
+        platform: discord
+        guild_id: "<discord-guild-id>"
+        chat_id: "<general-channel-id>"
+        thread_id: null
+
+  worker:
+    display_name: "Worker Agent"
+    hermes_profile: worker
+    role: orchestrator
+    classification_ceiling: CONFIDENTIAL
+    toolset_policy: worker
+    temporal_tools: [secretary_current_datetime]
+    allowed_capabilities:
+      - conversation
+      - kanban.read
+      - kanban.write
+      - kanban.dispatch
+      - specialist.message
+      - shared_reference.resolve
+    allowed_initiators: [general]
+    allowed_targets: [calendar, mail, researcher, discussion, analysis, librarian, briefing, ops]
     discord_bindings: []
 
   calendar:
     display_name: "Calendar Agent"
     hermes_profile: calendar
-    api_profile: calendar
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
     toolset_policy: calendar
     temporal_tools: [secretary_current_datetime]
-    timeout_seconds: 120
-    capabilities:
+    allowed_capabilities:
       - schedule.read
       - schedule.create
       - schedule.update
       - schedule.delete
       - shared_reference.calendar_write
-    allowed_callers: [general, briefing]
+    allowed_initiators: [general, worker, briefing]
     allowed_targets: []
     discord_bindings:
       - name: calendar-channel
@@ -72,16 +80,16 @@ profiles:
   mail:
     display_name: "Mail Agent"
     hermes_profile: mail
-    api_profile: mail
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
     toolset_policy: mail
     temporal_tools: [secretary_current_datetime]
-    timeout_seconds: 180
-    capabilities:
+    allowed_capabilities:
       - mail.read
       - mail.draft
       - mail.send
       - shared_reference.mail_write
-    allowed_callers: [general, briefing]
+    allowed_initiators: [general, worker, briefing]
     allowed_targets: []
     discord_bindings:
       - name: mail-channel
@@ -93,111 +101,110 @@ profiles:
   researcher:
     display_name: "Research Agent"
     hermes_profile: researcher
-    api_profile: researcher
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
     toolset_policy: researcher
     temporal_tools: [secretary_current_datetime]
-    max_concurrency: 2
-    capabilities:
+    allowed_capabilities:
       - research.web
+      - research.browser
       - research.document
       - shared_reference.research_write
-    allowed_callers: [general, discussion, briefing]
+    allowed_initiators: [general, worker, discussion, briefing]
     allowed_targets: []
     discord_bindings: []
 
   discussion:
     display_name: "Discussion Agent"
     hermes_profile: discussion
-    api_profile: discussion
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
     toolset_policy: discussion
     temporal_tools: [secretary_current_datetime]
-    capabilities:
+    allowed_capabilities:
       - discussion.reason
       - discussion.collect_evidence
       - discussion.activate_moa
-      - profile.invoke
+      - specialist.message
       - shared_reference.discussion_write
-    allowed_callers: [general]
-    allowed_targets: [researcher, analysis, librarian, discussion_moa]
+    allowed_initiators: [general, worker]
+    allowed_targets: [discussion_moa]
     discord_bindings:
       - name: discussion-channel
         platform: discord
         guild_id: "<discord-guild-id>"
-        chat_id: "<discussion-channel-id>"
+        chat_id: "<discord-discussion-channel-id>"
         thread_id: null
 
   discussion_moa:
     display_name: "Discussion MoA"
     hermes_profile: discussion_moa
-    api_profile: discussion_moa
+    role: moa
+    classification_ceiling: INTERNAL
     toolset_policy: moa_only
     temporal_tools: []
-    exposure: internal_only
-    timeout_seconds: 900
-    max_concurrency: 1
-    default_classification: INTERNAL
-    capabilities: [discussion.moa]
-    allowed_callers: [discussion]
+    allowed_capabilities: [discussion.moa]
+    allowed_initiators: [discussion]
     allowed_targets: []
-    moa_recursion: disabled
-    business_credentials: none
     discord_bindings: []
 
   analysis:
     display_name: "Analysis Agent"
     hermes_profile: analysis
-    api_profile: analysis
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
     toolset_policy: analysis
     temporal_tools: [secretary_current_datetime]
-    timeout_seconds: 600
-    capabilities:
+    allowed_capabilities:
       - analysis.execute
       - artifact.write
       - shared_reference.analysis_write
-    allowed_callers: [general, discussion]
+    allowed_initiators: [general, worker, discussion]
     allowed_targets: []
     discord_bindings: []
 
   librarian:
     display_name: "Librarian Agent"
     hermes_profile: librarian
-    api_profile: librarian
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
     toolset_policy: librarian
     temporal_tools: [secretary_current_datetime]
-    timeout_seconds: 300
-    capabilities:
+    allowed_capabilities:
       - knowledge.read
       - knowledge.write
       - git.sync
       - shared_reference.note_write
-    allowed_callers: [general, discussion]
+    allowed_initiators: [general, worker, discussion]
     allowed_targets: []
     discord_bindings: []
 
   briefing:
     display_name: "Briefing Agent"
     hermes_profile: briefing
-    api_profile: briefing
+    role: specialist
+    classification_ceiling: CONFIDENTIAL
     toolset_policy: briefing
     temporal_tools: [secretary_current_datetime]
-    capabilities:
+    allowed_capabilities:
       - briefing.compose
-      - profile.invoke
+      - specialist.message
       - delivery.fixed
-    allowed_callers: [general]
+    allowed_initiators: [general, worker]
     allowed_targets: [calendar, mail, researcher]
     discord_bindings: []
 
   ops:
     display_name: "Ops Agent"
     hermes_profile: ops
-    api_profile: ops
+    role: specialist
+    classification_ceiling: INTERNAL
     toolset_policy: ops
     temporal_tools: [secretary_current_datetime]
-    capabilities:
+    allowed_capabilities:
       - operations.observe
       - operations.runbook
       - operations.restart_request
-    allowed_callers: [general]
+    allowed_initiators: [general, worker]
     allowed_targets: []
     discord_bindings: []

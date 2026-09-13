@@ -1,0 +1,48 @@
+schema_version: "3.0.0"
+
+approval_rules:
+  destructive_profile_delete:
+    approval_required: true
+    preview_required: true
+    audit_event: profile.delete
+  credential_add:
+    approval_required: true
+    audit_event: credential.add
+  external_mcp:
+    approval_required: true
+    audit_event: mcp.external_add
+  capability_escalation:
+    approval_required: true
+    preview_required: true
+    audit_event: capability.escalate
+
+prohibitions:
+  oci_iam_mutation:
+    effect: deny
+  arbitrary_shell:
+    effect: deny
+  state_db_write:
+    effect: deny
+  message_agent_patch:
+    effect: deny
+  bypass_approval:
+    effect: deny
+
+profile_guards:
+  general:
+    host_root:
+      effect: deny
+    business_credentials:
+      effect: deny
+    docker_socket:
+      effect: deny
+  worker:
+    business_credentials:
+      effect: deny
+    host_root:
+      effect: deny
+  discussion_moa:
+    recursive_moa:
+      effect: deny
+    external_tools:
+      effect: deny

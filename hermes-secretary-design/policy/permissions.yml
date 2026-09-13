@@ -1,0 +1,112 @@
+schema_version: "3.0.0"
+
+specialist_message:
+  delivery: hermes_cli_bot_chat
+  session_title: "Bot Chat"
+  target_source: policy_profiles
+  timeout_seconds_env: HERMES_SPECIALIST_TIMEOUT_SECONDS
+  default_timeout_seconds: 180
+
+data_policy:
+  default_unstructured_input: CONFIDENTIAL
+  cursor:
+    PUBLIC: allow
+    INTERNAL: allow
+    CONFIDENTIAL: certified_alias_only
+    RESTRICTED: deny
+  external_moa:
+    PUBLIC: allow
+    INTERNAL: certified_alias_only
+    CONFIDENTIAL: certified_alias_only
+    RESTRICTED: deny
+
+profile_permissions:
+  general:
+    conversation: {approval_required: false}
+    specialist.message: {approval_required: false, policy_guard: target_allowlist}
+    control_plane.preview: {approval_required: false}
+    control_plane.apply: {approval_required: policy_dependent}
+    control_plane.delete: {approval_required: true}
+    shared_reference.resolve: {approval_required: false}
+    web.search: {approval_required: false}
+    code.execute: {approval_required: false}
+
+  worker:
+    conversation: {approval_required: false}
+    kanban.read: {approval_required: false}
+    kanban.write: {approval_required: false}
+    kanban.dispatch: {approval_required: false, policy_guard: target_allowlist}
+    specialist.message: {approval_required: false, policy_guard: target_allowlist}
+    shared_reference.resolve: {approval_required: false}
+
+  calendar:
+    schedule.read: {approval_required: false}
+    schedule.create: {approval_required: false, preview_required: true}
+    schedule.update: {approval_required: false, preview_required: true}
+    schedule.delete: {approval_required: true, preview_required: true}
+    shared_reference.calendar_write: {approval_required: false}
+
+  mail:
+    mail.read: {approval_required: false}
+    mail.draft: {approval_required: false}
+    mail.send: {approval_required: true, preview_required: true}
+    mail.delete: {effect: deny}
+    shared_reference.mail_write: {approval_required: false}
+
+  researcher:
+    research.web: {approval_required: false}
+    research.browser: {approval_required: false}
+    research.document: {approval_required: false}
+    external.write: {effect: deny}
+
+  discussion:
+    discussion.reason: {approval_required: false}
+    discussion.collect_evidence: {approval_required: false}
+    discussion.activate_moa: {approval_required: false, policy_guard: discussion_activation}
+    shared_reference.discussion_write: {approval_required: false}
+    specialist.message: {approval_required: false, policy_guard: target_allowlist}
+
+  discussion_moa:
+    discussion.moa: {approval_required: false, policy_guard: moa_only}
+    external.tool: {effect: deny}
+    specialist.message: {effect: deny}
+
+  analysis:
+    analysis.execute: {approval_required: false, workspace_guard: analysis_workspace}
+    artifact.write: {approval_required: false, workspace_guard: analysis_workspace}
+    host.access: {effect: deny}
+
+  librarian:
+    knowledge.read: {approval_required: false}
+    knowledge.write: {approval_required: false}
+    git.sync: {approval_required: false}
+    git.force_or_rewrite: {effect: deny}
+
+  briefing:
+    briefing.compose: {approval_required: false}
+    specialist.message: {approval_required: false, policy_guard: target_allowlist}
+    delivery.fixed: {approval_required: false, destination_source: cron_context}
+    delivery.arbitrary: {effect: deny}
+
+  ops:
+    operations.observe: {approval_required: false}
+    operations.runbook: {approval_required: false}
+    operations.restart_request: {approval_required: true, executor: external_supervisor}
+    host.admin: {effect: deny}
+
+tool_install_policy:
+  bundled_skill_create_or_update: auto
+  general_authored_skill: auto
+  built_in_toolset_for_specialist: explicit_user_scope
+  certified_plugin_for_specialist: conditional
+  external_git_plugin: approval_required
+  package_or_remote_mcp: approval_required
+  new_secret: approval_required
+  new_egress: approval_required
+  capability_escalation: approval_required
+  disable_route_guard: deny
+  bypass_schema: deny
+  disable_approval: deny
+  change_oci_iam: deny
+  arbitrary_shell: deny
+  grant_host_root: deny

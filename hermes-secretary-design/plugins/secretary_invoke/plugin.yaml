@@ -1,7 +1,0 @@
-name: secretary_invoke
-version: 1.0.0
-description: "Fail-closed Profile Router bridge for the minimal Hermes deployment."
-author: Hermes Secretary
-kind: standalone
-provides_tools:
-  - invoke_profile

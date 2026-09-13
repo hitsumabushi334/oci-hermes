@@ -1,67 +1,36 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hermes-secretary.local/schemas/profiles.schema.json",
-  "title": "Hermes Secretary Profile Registry",
+  "title": "Hermes Secretary v3 Profile Overlay",
+  "description": "The renderer overlay for Hermes 0.21.2 Bots and oci-hermes policy metadata.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "registry_version",
     "schema_version",
     "hermes",
-    "api",
     "profile_defaults",
     "profiles"
   ],
   "properties": {
     "registry_version": {
-      "const": 2
+      "const": 3
     },
     "schema_version": {
-      "type": "string",
-      "pattern": "^2\\.3\\.[0-9]+$"
+      "const": "3.0.0"
     },
     "hermes": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "version",
-        "commit"
-      ],
-      "properties": {
-        "version": {
-          "const": "0.19.0"
-        },
-        "commit": {
-          "const": "3ef6bbd201263d354fd83ec55b3c306ded2eb72a"
-        }
-      }
-    },
-    "api": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "base_url",
-        "profile_prefix_template",
-        "run_path",
-        "health_path"
-      ],
-      "properties": {
-        "base_url": {
-          "const": "http://127.0.0.1:8642"
-        },
-        "profile_prefix_template": {
-          "const": "/p/{profile_id}"
-        },
-        "run_path": {
-          "const": "/v1/runs"
-        },
-        "health_path": {
-          "const": "/health"
-        }
-      }
+      "$ref": "#/$defs/hermesPin"
     },
     "profile_defaults": {
-      "$ref": "#/$defs/profileDefaults"
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed_model_providers"],
+      "properties": {
+        "allowed_model_providers": {
+          "$ref": "#/$defs/allowedModelProvidersExact"
+        }
+      }
     },
     "profiles": {
       "type": "object",
@@ -90,65 +59,37 @@
         "RESTRICTED"
       ]
     },
-    "profileDefaults": {
+    "role": {
+      "enum": [
+        "orchestrator",
+        "specialist",
+        "moa",
+        "gateway"
+      ]
+    },
+    "hermesPin": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "enabled",
-        "state",
-        "timeout_seconds",
-        "max_concurrency",
-        "invocation_mode",
-        "exposure",
-        "session_mode",
-        "default_classification",
-        "allowed_model_providers"
+        "version",
+        "release",
+        "commit"
       ],
       "properties": {
-        "enabled": {
-          "type": "boolean"
+        "version": {
+          "const": "0.21.2"
         },
-        "state": {
-          "enum": [
-            "CREATING",
-            "CONFIGURING",
-            "VALIDATING",
-            "ACTIVE",
-            "DISABLED",
-            "QUARANTINED",
-            "ARCHIVED",
-            "DELETING"
-          ]
+        "release": {
+          "const": "2026.9.11"
         },
-        "timeout_seconds": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1800
-        },
-        "max_concurrency": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 16
-        },
-        "invocation_mode": {
-          "const": "multiplex_api"
-        },
-        "exposure": {
-          "enum": [
-            "discord",
-            "internal_only"
-          ]
-        },
-        "session_mode": {
-          "const": "child"
-        },
-        "default_classification": {
-          "$ref": "#/$defs/classification"
-        },
-        "allowed_model_providers": {
-          "$ref": "#/$defs/allowedModelProvidersExact"
+        "commit": {
+          "const": "939e45c91d751fadd94dcd1b873ac3cb44846213"
         }
       }
+    },
+    "discordId": {
+      "type": "string",
+      "pattern": "^(<[^>]+>|[0-9]{5,25})$"
     },
     "binding": {
       "type": "object",
@@ -169,12 +110,10 @@
           "const": "discord"
         },
         "guild_id": {
-          "type": "string",
-          "pattern": "^(<[^>]+>|[0-9]{5,25})$"
+          "$ref": "#/$defs/discordId"
         },
         "chat_id": {
-          "type": "string",
-          "pattern": "^(<[^>]+>|[0-9]{5,25})$"
+          "$ref": "#/$defs/discordId"
         },
         "thread_id": {
           "oneOf": [
@@ -182,8 +121,7 @@
               "type": "null"
             },
             {
-              "type": "string",
-              "pattern": "^(<[^>]+>|[0-9]{5,25})$"
+              "$ref": "#/$defs/discordId"
             }
           ]
         }
@@ -195,10 +133,12 @@
       "required": [
         "display_name",
         "hermes_profile",
-        "api_profile",
+        "role",
+        "classification_ceiling",
         "toolset_policy",
-        "capabilities",
-        "allowed_callers",
+        "temporal_tools",
+        "allowed_capabilities",
+        "allowed_initiators",
         "allowed_targets",
         "discord_bindings"
       ],
@@ -209,61 +149,27 @@
           "maxLength": 100
         },
         "hermes_profile": {
-          "type": "string",
-          "pattern": "^(default|[a-z][a-z0-9_]{0,47})$"
+          "$ref": "#/$defs/profileId"
         },
-        "api_profile": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/profileId"
-            }
-          ]
+        "role": {
+          "$ref": "#/$defs/role"
+        },
+        "classification_ceiling": {
+          "$ref": "#/$defs/classification"
         },
         "toolset_policy": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,47}$"
         },
-        "enabled": {
-          "type": "boolean"
+        "temporal_tools": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,95}$"
+          }
         },
-        "state": {
-          "enum": [
-            "CREATING",
-            "CONFIGURING",
-            "VALIDATING",
-            "ACTIVE",
-            "DISABLED",
-            "QUARANTINED",
-            "ARCHIVED",
-            "DELETING"
-          ]
-        },
-        "exposure": {
-          "enum": [
-            "discord",
-            "internal_only"
-          ]
-        },
-        "timeout_seconds": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1800
-        },
-        "max_concurrency": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 16
-        },
-        "default_classification": {
-          "$ref": "#/$defs/classification"
-        },
-        "allowed_model_providers": {
-          "$ref": "#/$defs/allowedModelProvidersExact"
-        },
-        "capabilities": {
+        "allowed_capabilities": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
@@ -272,7 +178,7 @@
             "pattern": "^[a-z][a-z0-9_.-]{0,95}$"
           }
         },
-        "allowed_callers": {
+        "allowed_initiators": {
           "type": "array",
           "uniqueItems": true,
           "items": {
@@ -286,29 +192,16 @@
             "$ref": "#/$defs/profileId"
           }
         },
-        "moa_recursion": {
-          "enum": [
-            "disabled"
-          ]
-        },
-        "business_credentials": {
-          "enum": [
-            "none"
-          ]
-        },
         "discord_bindings": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/binding"
           }
+        },
+        "allowed_model_providers": {
+          "$ref": "#/$defs/allowedModelProvidersExact"
         }
       }
-    },
-    "modelProviderId": {
-      "enum": [
-        "cursor",
-        "opencodex"
-      ]
     },
     "allowedModelProvidersExact": {
       "type": "array",
@@ -316,22 +209,11 @@
       "maxItems": 2,
       "uniqueItems": true,
       "items": {
-        "enum": [
-          "cursor",
-          "opencodex"
-        ]
+        "enum": ["cursor", "opencodex"]
       },
       "allOf": [
-        {
-          "contains": {
-            "const": "cursor"
-          }
-        },
-        {
-          "contains": {
-            "const": "opencodex"
-          }
-        }
+        {"contains": {"const": "cursor"}},
+        {"contains": {"const": "opencodex"}}
       ]
     }
   }

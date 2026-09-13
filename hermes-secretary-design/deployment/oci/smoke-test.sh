@@ -218,7 +218,7 @@ for profile_name in "${PROFILE_NAMES[@]}"; do
 done
 
 "${HERMES_BIN}" plugins list
-"${HERMES_BIN}" tools list | grep -E 'secretary_(calendar|invoke|time)'
+"${HERMES_BIN}" tools list | grep -E 'secretary_(calendar|bridge|time)'
 
 health_url="${HERMES_GATEWAY_BASE_URL:-http://127.0.0.1:8642}/health"
 curl --fail --silent --show-error "${health_url}"

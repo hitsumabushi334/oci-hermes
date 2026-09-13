@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 PROFILE_IDS = {
     "general",
+    "worker",
     "calendar",
     "mail",
     "researcher",
@@ -26,6 +27,7 @@ def test_package_exposes_implementation_entrypoints() -> None:
         "config/permissions.yml",
         "config/models.yml",
         "config/toolsets.yml",
+        "policy/profiles.yml",
         "api/control-plane.openapi.yaml",
         "api/shared-reference.openapi.yaml",
         "api/cursor-direct-provider.openapi.yaml",
@@ -34,6 +36,7 @@ def test_package_exposes_implementation_entrypoints() -> None:
         "deployment/runbook.md",
         "testing/acceptance.md",
         "traceability.md",
+        "要件定義書/hermes_secretary_requirements_v3_0.md",
     }
 
     missing = sorted(path for path in required if not (ROOT / path).is_file())
@@ -59,7 +62,7 @@ def test_machine_contracts_are_present() -> None:
         "profiles.schema.json",
         "permissions.schema.json",
         "models.schema.json",
-        "profile-result.schema.json",
+        "specialist-message.schema.json",
         "shared-reference.schema.json",
         "evidence-bundle.schema.json",
         "audit-event.schema.json",

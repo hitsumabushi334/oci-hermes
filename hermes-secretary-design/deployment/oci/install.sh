@@ -50,17 +50,20 @@ install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}"
 install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/data"
 install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles"
 install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/plugins"
-install -d -o root -g root -m 0755 "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/lib"
+install -d -o root -g root -m 0755 "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/policy" "${PREFIX}/lib"
 install -d -o root -g root -m 0755 /etc/hermes-secretary
 install -d -o root -g hermes -m 0750 /etc/hermes-secrets
 
 cp -a "${DESIGN_ROOT}/runtime/." "${PREFIX}/runtime/"
 install -d -o root -g root -m 0755 "${PREFIX}/config"
 cp -a "${DESIGN_ROOT}/config/." "${PREFIX}/config/"
+install -d -o root -g root -m 0755 "${PREFIX}/policy"
+cp -a "${DESIGN_ROOT}/policy/." "${PREFIX}/policy/"
 for package_name in calendar_adapter calendar_tool shared_reference jobs; do
   cp -a "${REPO_ROOT}/tools/Calendar-agent/${package_name}" "${PREFIX}/lib/"
 done
-for plugin_name in secretary_time secretary_calendar secretary_invoke; do
+rm -rf "${HERMES_HOME}/plugins/secretary_invoke"
+for plugin_name in secretary_time secretary_calendar secretary_bridge; do
   cp -a "${DESIGN_ROOT}/plugins/${plugin_name}" "${HERMES_HOME}/plugins/"
 done
 

@@ -14,9 +14,13 @@ MCPはこのサービスのProviderアダプターまたはFacadeに限定し、
 
 - `calendar_tool/`: Agent-facing tool names and composite service
 - `calendar_adapter/`: Provider protocol and deterministic fake adapter
-- `shared_reference/`: searchable SQLite references, operation ledger, tombstones
+- `shared_reference/`: Calendar-Bot-local event identity, TTL, ledger, tombstones.
+  This is not the cross-bot Shared Reference Service. Intra-bot "さっきの予定"
+  resolves via Hermes Session first. Cross-bot resource identity uses the
+  oci-hermes Shared Reference Service. Destructive ops always re-fetch Google Calendar.
 - `jobs/`: event-end-plus-two-local-calendar-days retention job
-- `schemas/`: five tool input contracts
+- `schemas/`: Hermes Pluginがモデルへ公開する5つの入力契約。`owner_user_id`は
+  PluginがTool Contextから注入するため含めない
 - `tests/`: Calendar Agent contract and domain tests
 
 外部Google Calendarへの接続はProviderアダプター境界（`calendar_adapter/protocol.py`）に
@@ -25,8 +29,11 @@ MCPはこのサービスのProviderアダプターまたはFacadeに限定し、
 
 ## Operation semantics
 
-書込みはサーバー側で`operation_id`を発行でき、同じIDの再試行は冪等に処理する。Providerの
-結果が不明な場合は`reconciliation_required`として記録し、成功とは報告しない。Referenceは
+書込みは任意の`operation_id`を受け付け、省略時はToolsetがUUIDを発行する。同じ論理操作で
+同じIDを再利用した場合は保存済み結果を返し、冪等に処理する。`operation_id`は認可情報ではない。
+`calendar_get_event`はReference IDに加え、読取り専用の直接`external_event_id`検索を許可するが、
+更新・削除には保存済みReference IDを必須とする。Providerの結果が不明な場合は
+`reconciliation_required`として記録し、成功とは報告しない。Referenceは
 イベント終了日時からイベントTimezoneのローカル暦で2日経過すると通常検索から除外される。
 将来Occurrenceのある繰り返し親は保持する。
 

@@ -1,12 +1,12 @@
 # Cursor Direct Hermes model-provider plugin
 
-Hermes 0.19.0 model-provider plugin that connects directly to Cursor's
+Hermes 0.21.2 model-provider plugin that connects directly to Cursor's
 `AgentService` over HTTP/2 Connect + protobuf. The plugin owns a loopback
 OpenAI-compatible bridge; Cursor never executes tools locally.
 
 ## Requirements
 
-- Hermes CLI 0.19.0
+- Hermes CLI 0.21.2
 - Node.js 20.11 or newer
 - Cursor API-key file, or OAuth access-token and optional refresh-token files
 - A random local bearer key stored in a file readable only by the current user
@@ -70,6 +70,12 @@ the bridge keeps the exact Cursor wire model ID internal. A content-free SHA-256
 binding is exposed and logged to prove that the live alias maps to the wire ID
 actually encoded in `AgentRunRequest`. Composer 2.5 is not rewritten to `auto`
 or a raw model ID.
+
+Alias input prefers `displayName`, `displayNameShort`, `displayModelId`, the
+first upstream alias, then `modelId`. NFKD normalization removes combining marks,
+lowercases ASCII, and collapses non-alphanumeric runs to hyphens. Slugs are not
+truncated; an empty slug invalidates the catalog. Legacy dynamic hex aliases,
+unknown aliases, and raw wire IDs are rejected.
 
 Agent turns require streaming. Text and reasoning deltas are flushed as soon as
 Cursor sends them. When Cursor requests a tool, the first Hermes response ends

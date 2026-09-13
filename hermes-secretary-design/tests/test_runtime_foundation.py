@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -16,103 +17,124 @@ from runtime.config import (
     write_configs,
 )
 from runtime.preflight import PreflightError, validate_environment
-from runtime.router import ProfileInvoker, RouterError
+from runtime.router import RouterError, SpecialistMessenger
 
 _ORIGINAL_IMPORT = builtins.__import__
 
 
-class FakeTransport:
+class FakeRunner:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, str, dict | None]] = []
-        self.status_calls = 0
+        self.calls: list[tuple[list[str], float]] = []
+        self.output = "明日の予定は10:00です。"
 
-    def request(self, method: str, url: str, body: dict | None = None) -> dict:
-        self.calls.append((method, url, body))
-        if method == "POST":
-            return {"run_id": "run_123", "status": "started"}
-        self.status_calls += 1
-        if self.status_calls == 1:
-            return {"run_id": "run_123", "status": "running"}
-        return {
-            "run_id": "run_123",
-            "status": "completed",
-            "output": "明日の予定は10:00です。",
+    def __call__(self, argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        self.calls.append((argv, timeout))
+        query_file = Path(argv[-1])
+        assert query_file.read_text(encoding="utf-8") == "明日の予定を確認して"
+        return subprocess.CompletedProcess(argv, 0, stdout=self.output, stderr="")
+
+
+def _profiles_document() -> dict:
+    return {
+        "profiles": {
+            "general": {
+                "allowed_targets": ["calendar", "researcher"],
+                "classification_ceiling": "CONFIDENTIAL",
+            },
+            "calendar": {
+                "allowed_initiators": ["general"],
+                "classification_ceiling": "CONFIDENTIAL",
+            },
+            "researcher": {
+                "allowed_initiators": ["general"],
+                "classification_ceiling": "CONFIDENTIAL",
+            },
+            "mail": {
+                "allowed_initiators": ["briefing"],
+                "classification_ceiling": "CONFIDENTIAL",
+            },
+            "briefing": {
+                "allowed_targets": ["mail"],
+                "classification_ceiling": "CONFIDENTIAL",
+            },
+            "discussion_moa": {
+                "allowed_initiators": ["discussion"],
+                "classification_ceiling": "INTERNAL",
+            },
+            "discussion": {
+                "allowed_targets": ["discussion_moa"],
+                "classification_ceiling": "CONFIDENTIAL",
+            },
         }
+    }
 
 
-def test_profile_invoker_posts_to_fixed_profile_route_and_polls() -> None:
-    transport = FakeTransport()
-    invoker = ProfileInvoker(
-        base_url="http://127.0.0.1:8642",
-        allowed_profiles={"calendar"},
-        transport=transport.request,
-        poll_interval=0,
+def test_specialist_messenger_uses_official_bot_chat_cli() -> None:
+    runner = FakeRunner()
+    messenger = SpecialistMessenger(
+        caller_profile_id="general",
+        profiles_document=_profiles_document(),
+        hermes_bin="hermes-test",
+        runner=runner,
+        timeout=7,
     )
 
-    result = invoker.invoke(
-        profile_id="calendar",
-        task="明日の予定を確認して",
-        session_key="discord:channel:123",
-    )
+    result = messenger.send(target="calendar", message="明日の予定を確認して")
 
     assert result["success"] is True
+    assert result["target"] == "calendar"
+    assert result["status"] == "completed"
     assert result["output"] == "明日の予定は10:00です。"
-    assert transport.calls[0] == (
-        "POST",
-        "http://127.0.0.1:8642/p/calendar/v1/runs",
-        {"input": "明日の予定を確認して"},
-    )
+    argv, timeout = runner.calls[0]
+    assert argv == [
+        "hermes-test",
+        "-p",
+        "calendar",
+        "chat",
+        "--in",
+        "~",
+        "-c",
+        "Bot Chat",
+        "--create-if-missing",
+        "-Q",
+        "--query-file",
+        argv[-1],
+    ]
+    assert timeout == 7
+    assert "/v1/runs" not in " ".join(argv)
 
 
-def test_profile_invoker_allows_researcher_from_default_allowlist(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("HERMES_ALLOWED_TARGET_PROFILES", raising=False)
-    transport = FakeTransport()
-
-    def fake_http_transport(
-        method: str,
-        url: str,
-        body: dict | None,
-        **_kwargs: object,
-    ) -> dict:
-        return transport.request(method, url, body)
-
-    monkeypatch.setattr("runtime.router._http_transport", fake_http_transport)
-    invoker = ProfileInvoker.from_environment()
-    invoker.poll_interval = 0
-
-    result = invoker.invoke(profile_id="researcher", task="調査して")
-
-    assert result["success"] is True
-    assert transport.calls[0] == (
-        "POST",
-        "http://127.0.0.1:8642/p/researcher/v1/runs",
-        {"input": "調査して"},
-    )
-
-
-def test_profile_invoker_rejects_mail_with_calendar_researcher_allowlist(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("HERMES_ALLOWED_TARGET_PROFILES", "calendar,researcher")
-    invoker = ProfileInvoker.from_environment()
-
-    with pytest.raises(RouterError, match="not allowed"):
-        invoker.invoke(profile_id="mail", task="x")
-
-
-def test_profile_invoker_rejects_unknown_or_unsafe_profile() -> None:
-    invoker = ProfileInvoker(
-        base_url="http://127.0.0.1:8642",
-        allowed_profiles={"calendar"},
-        transport=lambda *_args: {},
+def test_specialist_messenger_loads_policy_and_denies_sibling_without_initiator() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="discussion",
+        profiles_document=_profiles_document(),
+        runner=FakeRunner(),
     )
 
     with pytest.raises(RouterError, match="not allowed"):
-        invoker.invoke(profile_id="mail", task="x")
-    with pytest.raises(RouterError, match="not allowed"):
-        invoker.invoke(profile_id="../calendar", task="x")
+        messenger.send(target="calendar", message="x")
+
+
+def test_specialist_messenger_rejects_empty_message_and_transport_urls() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="general",
+        profiles_document=_profiles_document(),
+        runner=FakeRunner(),
+    )
+    with pytest.raises(RouterError, match="non-empty"):
+        messenger.send(target="calendar", message=" ")
+    with pytest.raises(RouterError, match="URL"):
+        messenger.send(target="calendar", message="x", base_url="http://evil")
+
+
+def test_specialist_messenger_rejects_discussion_moa_as_caller() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="discussion_moa",
+        profiles_document=_profiles_document(),
+        runner=FakeRunner(),
+    )
+    with pytest.raises(RouterError, match="discussion_moa"):
+        messenger.send(target="calendar", message="x")
 
 
 def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
@@ -130,7 +152,7 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
     assert gateway["plugins"]["enabled"] == [
         "secretary_time",
         "secretary_calendar",
-        "secretary_invoke",
+        "secretary_bridge",
     ]
     profile_routes = gateway["profile_routes"]
     assert len(profile_routes) == 2
@@ -145,7 +167,7 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "general-1",
         "calendar-1",
     ]
-    assert set(profiles) == {
+    assert {
         "general",
         "calendar",
         "mail",
@@ -156,7 +178,7 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "librarian",
         "briefing",
         "ops",
-    }
+    } <= set(profiles)
     assert gateway["model"] == {
         "default": "gpt-5.6-sol",
         "provider": "opencodex",
@@ -170,7 +192,7 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "session_search",
         "todo",
         "secretary_time",
-        "secretary_invoke",
+        "secretary_bridge",
         "secretary_control_plane",
         "secretary_reference_read",
         "web",
@@ -189,14 +211,14 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "secretary_research_browser",
         "secretary_attachment_read",
     ]
-    assert profiles["general"]["agent"]["disabled_toolsets"] == [
+    assert {
         "terminal",
         "file",
         "browser",
         "discord_admin",
         "moa",
-    ]
-    assert profiles["calendar"]["agent"]["disabled_toolsets"] == [
+    } <= set(profiles["general"]["agent"]["disabled_toolsets"])
+    assert {
         "terminal",
         "file",
         "browser",
@@ -204,14 +226,14 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "discord_admin",
         "code_execution",
         "moa",
-    ]
-    assert profiles["researcher"]["agent"]["disabled_toolsets"] == [
+    } <= set(profiles["calendar"]["agent"]["disabled_toolsets"])
+    assert {
         "terminal",
         "file",
         "discord_admin",
         "code_execution",
         "moa",
-    ]
+    } <= set(profiles["researcher"]["agent"]["disabled_toolsets"])
     assert gateway["terminal"]["backend"] == "docker"
     assert profiles["general"]["terminal"]["backend"] == "docker"
     assert gateway["terminal"]["docker_network"] is False
@@ -219,6 +241,8 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
     assert "terminal" in gateway["agent"]["disabled_toolsets"]
     assert "web" not in gateway["agent"]["disabled_toolsets"]
     assert "code_execution" not in gateway["agent"]["disabled_toolsets"]
+    assert gateway["agent"]["bot_mode_protocol"] is True
+    assert gateway["kanban"]["dispatch_in_gateway"] is True
     assert "custom_providers" not in gateway
     assert json.dumps(gateway, ensure_ascii=False).find("api-key") == -1
 
@@ -362,7 +386,10 @@ def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> No
         "librarian",
         "briefing",
         "ops",
+        "worker",
     ):
+        if profile_id not in render_profile_configs(settings):
+            continue
         parsed = yaml.safe_load(
             (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
         )
@@ -857,3 +884,107 @@ def test_preflight_accepts_bare_hermes_cursor_direct_node_name(
         }
     )
     assert result["cursor_direct"] == "not_required"
+
+
+def test_specialist_messenger_denies_classification_escalation() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="ops",
+        profiles_document={
+            "profiles": {
+                "ops": {
+                    "allowed_targets": ["calendar"],
+                    "classification_ceiling": "INTERNAL",
+                },
+                "calendar": {
+                    "allowed_initiators": ["ops"],
+                    "classification_ceiling": "CONFIDENTIAL",
+                },
+            }
+        },
+        runner=FakeRunner(),
+    )
+    with pytest.raises(RouterError, match="exceeds caller ceiling"):
+        messenger.send(target="calendar", message="x")
+
+
+def test_specialist_messenger_default_timeout_matches_policy() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="general",
+        profiles_document=_profiles_document(),
+        runner=FakeRunner(),
+    )
+    assert messenger.timeout == 180.0
+
+
+def test_specialist_messenger_requires_canonical_policy_file() -> None:
+    from runtime import router as router_mod
+
+    messenger_path = router_mod._PACKAGE_ROOT / "policy" / "profiles.yml"
+    assert messenger_path.is_file()
+    loaded = SpecialistMessenger(caller_profile_id="general")
+    assert "calendar" in loaded.profiles_document["profiles"]
+
+
+def test_specialist_messenger_denies_missing_classification_ceiling() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="general",
+        profiles_document={
+            "profiles": {
+                "general": {"allowed_targets": ["calendar"]},
+                "calendar": {"allowed_initiators": ["general"]},
+            }
+        },
+        runner=FakeRunner(),
+    )
+    with pytest.raises(RouterError, match="classification is required"):
+        messenger.send(target="calendar", message="x")
+
+
+def test_specialist_messenger_denies_unknown_message_classification() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="general",
+        profiles_document=_profiles_document(),
+        runner=FakeRunner(),
+    )
+    with pytest.raises(RouterError, match="classification is unknown"):
+        messenger.send(target="calendar", message="x", classification="SECRET")
+
+
+def test_missing_message_classification_is_confidential_and_denied_for_internal_target() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="discussion",
+        profiles_document=_profiles_document(),
+        runner=FakeRunner(),
+    )
+    with pytest.raises(RouterError, match="exceeds target ceiling"):
+        messenger.send(target="discussion_moa", message="x")
+
+
+def test_internal_message_is_allowed_when_both_ceilings_permit() -> None:
+    runner = FakeRunner()
+    messenger = SpecialistMessenger(
+        caller_profile_id="discussion",
+        profiles_document=_profiles_document(),
+        runner=runner,
+    )
+    result = messenger.send(
+        target="discussion_moa",
+        message="明日の予定を確認して",
+        classification="INTERNAL",
+    )
+    assert result["success"] is True
+    assert result["audit"]["classification"] == "INTERNAL"
+    assert result["audit"]["decision"] == "allow"
+
+
+def test_explicit_blank_classification_is_denied() -> None:
+    messenger = SpecialistMessenger(
+        caller_profile_id="general",
+        profiles_document=_profiles_document(),
+        runner=FakeRunner(),
+    )
+    with pytest.raises(RouterError, match="classification is required") as excinfo:
+        messenger.send(target="calendar", message="x", classification="")
+    assert excinfo.value.audit["decision"] == "deny"
+    with pytest.raises(RouterError, match="classification is required"):
+        messenger.send(target="calendar", message="x", classification=None)

@@ -15,9 +15,7 @@ sys.path.insert(0, str(CALENDAR_ROOT))
 def _load_plugin(name: str):
     plugin_dir = DESIGN_ROOT / "plugins" / name
     spec = importlib.util.spec_from_file_location(
-        f"test_{name}",
-        plugin_dir / "__init__.py",
-        submodule_search_locations=[str(plugin_dir)],
+        f"hermes_plugin_{name}", plugin_dir / "__init__.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -72,41 +70,75 @@ def test_calendar_plugin_registers_and_delegates_to_existing_toolset(monkeypatch
     assert result["status"] == "completed"
 
 
-def test_invoke_plugin_is_fail_closed_for_unallowed_profiles(monkeypatch) -> None:
+def test_bridge_plugin_is_fail_closed_without_session_ids(monkeypatch) -> None:
     _install_registry_helpers(monkeypatch)
-    monkeypatch.setenv("HERMES_ALLOWED_TARGET_PROFILES", "calendar")
-
-    plugin = _load_plugin("secretary_invoke")
+    monkeypatch.setenv("HERMES_PROFILE", "general")
+    plugin = _load_plugin("secretary_bridge")
+    plugin.set_caller_resolver(None)
     context = _Context()
     plugin.register(context)
 
     result = json.loads(
-        context.entries["invoke_profile"]["handler"](
-            {"profile_id": "mail", "task": "x"}, session_id="session-1"
+        context.entries["message_specialist"]["handler"](
+            {"target": "calendar", "message": "x"}
         )
     )
     assert "error" in result
+    assert "session_id" in result["error"]
+    assert result.get("audit", {}).get("decision") == "deny"
 
 
-def test_invoke_plugin_allows_researcher_profile(monkeypatch) -> None:
+def test_bridge_plugin_is_fail_closed_for_unallowed_targets(monkeypatch) -> None:
     _install_registry_helpers(monkeypatch)
-    monkeypatch.setenv("HERMES_ALLOWED_TARGET_PROFILES", "calendar,researcher")
-    calls: list[str] = []
-
-    def fake_invoke(self, *, profile_id: str, task: str, session_key: str | None = None):
-        calls.append(profile_id)
-        return {"success": True, "profile_id": profile_id, "output": task}
-
-    monkeypatch.setattr("runtime.router.ProfileInvoker.invoke", fake_invoke)
-    plugin = _load_plugin("secretary_invoke")
+    plugin = _load_plugin("secretary_bridge")
+    plugin.set_caller_resolver(lambda kwargs: "discussion")
     context = _Context()
     plugin.register(context)
 
     result = json.loads(
-        context.entries["invoke_profile"]["handler"](
-            {"profile_id": "researcher", "task": "research this"}, session_id="session-1"
+        context.entries["message_specialist"]["handler"](
+            {"target": "calendar", "message": "x"},
+            session_id="session-discussion",
+            task_id="task-1",
+        )
+    )
+    assert "error" in result
+    rejected_transport = json.loads(
+        context.entries["message_specialist"]["handler"](
+            {"target": "calendar", "message": "x", "base_url": "http://evil"},
+            session_id="session-discussion",
+            task_id="task-1",
+        )
+    )
+    assert "URL" in rejected_transport["error"]
+
+
+def test_bridge_plugin_registers_message_specialist_and_delivers(monkeypatch) -> None:
+    _install_registry_helpers(monkeypatch)
+    calls: list[tuple[str, str, str | None]] = []
+
+    def fake_send(self, *, target: str, message: str, classification=None, conversation_hint=None):
+        calls.append((target, message, self.caller_profile_id))
+        return {"success": True, "target": target, "status": "completed", "output": message}
+
+    monkeypatch.setattr("runtime.router.SpecialistMessenger.send", fake_send)
+    plugin = _load_plugin("secretary_bridge")
+    plugin.set_caller_resolver(lambda kwargs: "general")
+    context = _Context()
+    plugin.register(context)
+
+    result = json.loads(
+        context.entries["message_specialist"]["handler"](
+            {"target": "researcher", "message": "research this"},
+            session_id="session-general",
+            task_id="task-1",
         )
     )
 
     assert result["success"] is True
-    assert calls == ["researcher"]
+    assert calls == [("researcher", "research this", "general")]
+    assert context.entries["message_specialist"]["schema"]["name"] == "message_specialist"
+    assert context.entries["message_specialist"]["schema"]["parameters"]["required"] == [
+        "target",
+        "message",
+    ]
