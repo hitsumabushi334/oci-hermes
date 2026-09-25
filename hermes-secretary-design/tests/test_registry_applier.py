@@ -1,0 +1,282 @@
+"""Privileged registry applier: consumes approved requests from the spool."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parents[1]))
+
+from registry_fixtures import TRAVEL, copy_design_root  # noqa: E402
+from runtime.registry import plan_discord_channel, plan_registry  # noqa: E402
+from runtime.registry_applier import DiscordChannelClient, apply_request, enqueue_request  # noqa: E402
+
+APPROVAL = {"approver": "ops-lead", "plan_id": "plan_" + "a" * 32}
+
+
+class _Discord:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+        self.calls: list[tuple] = []
+
+    def create(self, name: str) -> str:
+        self.calls.append(("create", name))
+        if self.fail:
+            raise RuntimeError("discord down")
+        return "987654321"
+
+    def archive(self, channel_id: str) -> None:
+        self.calls.append(("archive", channel_id))
+
+
+class _Hooks:
+    def __init__(self) -> None:
+        self.regenerated = 0
+        self.restarted = 0
+
+    def regenerate(self) -> None:
+        self.regenerated += 1
+
+    def restart(self) -> None:
+        self.restarted += 1
+
+
+@pytest.fixture()
+def root(tmp_path: Path) -> Path:
+    return copy_design_root(tmp_path)
+
+
+def _run(root: Path, request: Path, discord=None, hooks=None) -> dict:
+    """Apply with verification passed; approval checks have their own tests below."""
+    hooks = hooks or _Hooks()
+    return apply_request(
+        request,
+        root=root,
+        discord=discord or _Discord(),
+        regenerate=hooks.regenerate,
+        restart=hooks.restart,
+        verify=lambda payload: None,
+    )
+
+
+def test_request_is_applied_regenerated_and_restarted(root: Path, tmp_path: Path) -> None:
+    spool = tmp_path / "spool"
+    request = enqueue_request(plan_registry(root, TRAVEL), spool, approval=APPROVAL)
+    hooks = _Hooks()
+
+    result = _run(root, request, hooks=hooks)
+
+    assert result["status"] == "applied"
+    assert "travel" in yaml.safe_load((root / "config/profiles.yml").read_text(encoding="utf-8"))["profiles"]
+    assert (hooks.regenerated, hooks.restarted) == (1, 1)
+    assert json.loads(request.with_suffix(".result.json").read_text(encoding="utf-8"))["status"] == "applied"
+
+
+def test_created_channel_id_replaces_the_pending_route(root: Path, tmp_path: Path) -> None:
+    spool = tmp_path / "spool"
+    _run(root, enqueue_request(plan_registry(root, TRAVEL), spool, approval=APPROVAL))
+    request = enqueue_request(
+        plan_discord_channel(root, {"action": "create", "name": "travel", "profile_id": "travel"}),
+        spool,
+        approval=APPROVAL,
+    )
+    discord = _Discord()
+
+    result = _run(root, request, discord=discord)
+
+    assert result["status"] == "applied"
+    assert discord.calls == [("create", "travel")]
+    routes = yaml.safe_load((root / "config/discord-routes.yml").read_text(encoding="utf-8"))["routes"]
+    [route] = [item for item in routes if item["name"] == "travel-channel"]
+    assert route["chat_id"] == "987654321"
+
+
+def test_stale_request_is_rejected_without_writes(root: Path, tmp_path: Path) -> None:
+    request = enqueue_request(plan_registry(root, TRAVEL), tmp_path / "spool", approval=APPROVAL)
+    profiles = root / "config/profiles.yml"
+    profiles.write_text(profiles.read_text(encoding="utf-8") + "\n# edited after preview\n", encoding="utf-8")
+    before = profiles.read_text(encoding="utf-8")
+    hooks = _Hooks()
+
+    result = _run(root, request, hooks=hooks)
+
+    assert result["status"] == "stale"
+    assert profiles.read_text(encoding="utf-8") == before
+    assert (hooks.regenerated, hooks.restarted) == (0, 0)
+
+
+def test_discord_failure_writes_nothing(root: Path, tmp_path: Path) -> None:
+    spool = tmp_path / "spool"
+    _run(root, enqueue_request(plan_registry(root, TRAVEL), spool, approval=APPROVAL))
+    routes_before = (root / "config/discord-routes.yml").read_text(encoding="utf-8")
+    request = enqueue_request(
+        plan_discord_channel(root, {"action": "create", "name": "travel", "profile_id": "travel"}),
+        spool,
+        approval=APPROVAL,
+    )
+    hooks = _Hooks()
+
+    result = _run(root, request, discord=_Discord(fail=True), hooks=hooks)
+
+    assert result["status"] == "failed"
+    assert (root / "config/discord-routes.yml").read_text(encoding="utf-8") == routes_before
+    assert hooks.restarted == 0
+
+
+def test_invalid_result_is_rolled_back(root: Path, tmp_path: Path) -> None:
+    request = enqueue_request(plan_registry(root, TRAVEL), tmp_path / "spool", approval=APPROVAL)
+    payload = json.loads(request.read_text(encoding="utf-8"))
+    # Tamper after approval: a toolset the validator rejects.
+    payload["files"]["config/toolsets.yml"] = payload["files"]["config/toolsets.yml"].replace(
+        "secretary_current_datetime\n", "terminal\n", 1
+    )
+    request.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    def snapshot() -> dict:
+        return {
+            name: (root / name).read_text(encoding="utf-8") if (root / name).is_file() else None
+            for name in payload["files"]
+        }
+
+    originals = snapshot()
+    hooks = _Hooks()
+
+    result = _run(root, request, hooks=hooks)
+
+    assert result["status"] in {"rejected", "rolled_back"}
+    assert snapshot() == originals
+    assert hooks.restarted == 0
+
+
+def test_discord_client_uses_rest_api_and_never_logs_token(caplog) -> None:
+    sent: list = []
+
+    class _Response:
+        def __init__(self, body: dict) -> None:
+            self._body = json.dumps(body).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def opener(request, timeout=None):
+        sent.append((request.get_method(), request.full_url, request.headers, request.data))
+        return _Response({"id": "555"})
+
+    caplog.set_level(logging.DEBUG)
+    client = DiscordChannelClient(token="secret-bot-token", guild_id="guild-1", opener=opener)
+
+    assert client.create("travel") == "555"
+    client.archive("555")
+
+    method, url, headers, data = sent[0]
+    assert (method, url) == ("POST", "https://discord.com/api/v10/guilds/guild-1/channels")
+    assert json.loads(data)["name"] == "travel"
+    assert {entry[0] for entry in sent[1:]} >= {"PATCH", "PUT"}
+    assert all("secret-bot-token" not in record.getMessage() for record in caplog.records)
+
+
+def test_applied_files_are_recorded_so_reinstall_preserves_them(root: Path, tmp_path: Path) -> None:
+    request = enqueue_request(plan_registry(root, TRAVEL), tmp_path / "spool", approval=APPROVAL)
+
+    _run(root, request)
+
+    managed = (root / ".registry-managed").read_text(encoding="utf-8").split()
+    assert {"config/profiles.yml", "policy/profiles.yml", "profiles/travel/SOUL.md"} <= set(managed)
+    assert managed == sorted(set(managed))
+
+
+def test_install_script_preserves_registry_managed_files() -> None:
+    script = (Path(__file__).parents[1] / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+
+    assert ".registry-managed" in script
+    assert "hermes-secretary-registry-applier.path" in script
+
+
+# --- approval verification at the privileged boundary -------------------------------
+
+
+def _approved_request(root: Path, tmp_path: Path):
+    from runtime.approval_token import ApprovalService
+    from runtime.control_plane import ControlPlane
+
+    gateway_approval = ApprovalService(secret=b"s" * 32, db_path=tmp_path / "gateway.db")
+    plane = ControlPlane(
+        ops=None,
+        audit_db=tmp_path / "audit.db",
+        approval_service=gateway_approval,
+        registry_root=root,
+        registry_spool=tmp_path / "spool",
+    )
+    preview = plane.preview("registry", TRAVEL)
+    token = gateway_approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
+    plane.apply("registry", preview["plan_id"], approval_id=token)
+    [request] = list((tmp_path / "spool").glob("req_*.json"))
+    return request
+
+
+def _applier_approval(tmp_path: Path, secret: bytes = b"s" * 32):
+    from runtime.approval_token import ApprovalService
+
+    return ApprovalService(secret=secret, db_path=tmp_path / "applier.db")
+
+
+def test_verify_request_accepts_an_approved_plan_once(root: Path, tmp_path: Path) -> None:
+    from runtime.registry_applier import RequestRejected, verify_request
+
+    request = _approved_request(root, tmp_path)
+    payload = json.loads(request.read_text(encoding="utf-8"))
+    approval = _applier_approval(tmp_path)
+
+    verify_request(payload, root=root, approval=approval)
+    with pytest.raises(RequestRejected):
+        verify_request(payload, root=root, approval=approval)
+
+
+@pytest.mark.parametrize("tamper", ["files", "candidate", "token", "secret"])
+def test_verify_request_rejects_unapproved_or_altered_requests(root: Path, tmp_path: Path, tamper: str) -> None:
+    from runtime.registry_applier import RequestRejected, verify_request
+
+    request = _approved_request(root, tmp_path)
+    payload = json.loads(request.read_text(encoding="utf-8"))
+    secret = b"s" * 32
+    if tamper == "files":
+        payload["files"]["config/toolsets.yml"] += "\n# injected\n"
+    elif tamper == "candidate":
+        payload["candidate"]["allowed_capabilities"] = ["host.admin"]
+    elif tamper == "token":
+        payload["approval_token"] = payload["approval_token"][:-4] + "AAAA"
+    else:
+        secret = b"x" * 32
+
+    with pytest.raises(RequestRejected):
+        verify_request(payload, root=root, approval=_applier_approval(tmp_path, secret))
+
+
+def test_apply_request_rejects_a_request_that_fails_verification(root: Path, tmp_path: Path) -> None:
+    from runtime.registry_applier import RequestRejected
+
+    request = enqueue_request(plan_registry(root, TRAVEL), tmp_path / "spool", approval=APPROVAL)
+    before = (root / "config/profiles.yml").read_text(encoding="utf-8")
+    hooks = _Hooks()
+
+    def deny(payload):
+        raise RequestRejected("not approved")
+
+    result = apply_request(
+        request, root=root, discord=_Discord(), regenerate=hooks.regenerate, restart=hooks.restart, verify=deny
+    )
+
+    assert result["status"] == "rejected"
+    assert (root / "config/profiles.yml").read_text(encoding="utf-8") == before
+    assert hooks.restarted == 0

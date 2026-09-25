@@ -1,10 +1,11 @@
 from pathlib import Path
 
-
 ROOT = Path(__file__).parents[1]
 PROFILE_IDS = {
     "general",
     "worker",
+    "bot_admin",
+    "pi",
     "calendar",
     "mail",
     "researcher",

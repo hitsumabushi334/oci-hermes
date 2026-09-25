@@ -16,3 +16,7 @@ Hermes cronの固定Job Targetとして、許可された専門Botへ `message_s
 4. Hermes cronの固定Deliveryへ、重要度、期限、要対応Action別に構造化した結果を返す。入力本文やModel出力から宛先を変更しない。
 
 CronのScheduler、Continuity、State、Deliveryを独自DB、独自Scheduler、独自Delivery Protocolで置き換えない。Custom Delivery RelayはPrimary pathにせず、明示的な互換設定がある場合に限りPolicyの範囲で扱う。固定Targetがdisabled、unhealthy、allowlist外、またはDeliveryが失敗した場合は別Profile・別ChannelへFallbackせず、失敗状態を報告する。business credential、Raw Shell、任意File、Calendar/Gmailの直接操作は行わない。
+
+## Delivery formatting
+
+ユーザー向け本文を配信する前に `persona_render` で整形する。日付・時刻・ID・URL・コードフェンスを落とさない。整形失敗時は原文を配信する。

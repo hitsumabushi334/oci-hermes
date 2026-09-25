@@ -144,6 +144,25 @@ placeholder であり、vendor credential ではありません。health だけ�
 低 quota authenticated canary も成功するまで deploy-ready としません。
 OpenCodex の readiness と Cursor Direct の readiness は独立して判定します。
 
+Persona は OpenCodex 経由の `opencodex-gemini-flash@1`（upstream `gemini-3.8-flash`）を使います。OpenCodex 側でこの model が提供されていることを、Persona を有効にする前に確認してください。
+
+## Bot Admin による登録簿とチャンネルの変更
+
+Bot Admin の `apply_registry` と `apply_discord_channel` は、承認済みの変更依頼を `/var/lib/hermes-secretary/control-plane/registry-requests/` に置くだけです。`hermes-secretary-registry-applier.path` が依頼を検知し、root で動く `hermes-secretary-registry-applier.service` が次を行います。
+
+1. preview 時からファイルが変わっていないことを確かめる（変わっていれば `stale` で中止）。
+2. Discord のチャンネルを作成またはアーカイブする（失敗したらファイルは書かない）。
+3. `/opt/hermes-secretary` の設定を書き換え、`validate_artifacts` を通す（失敗したら元に戻す）。
+4. Hermes の設定を再生成し、`hermes-secretary-minimal.service` を再起動する。
+
+結果は依頼と同じ場所の `*.result.json` に残ります。Discord Bot には「チャンネルの管理」権限が必要です。
+
+applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録され、`install.sh` を再実行しても上書きされません。リポジトリの内容で戻したいときは `REGISTRY_RESET=1` を付けて `install.sh` を実行します。
+
+## Router 層（Jev）
+
+General チャンネルの振り分けには TypeSafe AI の API key が必要です。`gateway.env` に `TYPESAFE_API_KEY` を設定します。未設定、API の失敗、`config/router.yml` の `timeout_seconds` 超過のいずれでも、投稿は General が通常どおり処理します。振り分けた応答は `hermes send` で元のチャンネルとスレッドへ投稿します。
+
 ## Cursor Direct（使用 Profile がある場合のみ）
 
 `cursor/provider-plugin/cursor/` を

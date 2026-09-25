@@ -1,10 +1,9 @@
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import yaml
-
 
 ROOT = Path(__file__).parents[1]
 VALIDATOR = ROOT / "scripts" / "validate_artifacts.py"

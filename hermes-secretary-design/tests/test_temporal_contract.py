@@ -6,6 +6,8 @@ ROOT = Path(__file__).parents[1]
 PROFILE_IDS = {
     "general",
     "worker",
+    "bot_admin",
+    "pi",
     "calendar",
     "mail",
     "researcher",
@@ -17,7 +19,8 @@ PROFILE_IDS = {
     "ops",
 }
 MOA_PROFILE = "discussion_moa"
-TEMPORAL_PROFILE_IDS = PROFILE_IDS - {MOA_PROFILE}
+EMPTY_TEMPORAL_PROFILES = {"discussion_moa"}
+TEMPORAL_PROFILE_IDS = PROFILE_IDS - EMPTY_TEMPORAL_PROFILES
 TIME_TOOL = "secretary_current_datetime"
 
 
@@ -29,7 +32,8 @@ def test_profiles_declare_temporal_tool_policy() -> None:
     assert set(profiles) == PROFILE_IDS
     for profile_id in TEMPORAL_PROFILE_IDS:
         assert profiles[profile_id]["temporal_tools"] == [TIME_TOOL]
-    assert profiles[MOA_PROFILE]["temporal_tools"] == []
+    for profile_id in EMPTY_TEMPORAL_PROFILES:
+        assert profiles[profile_id]["temporal_tools"] == []
 
 
 def test_temporal_tool_policy_matches_toolsets() -> None:

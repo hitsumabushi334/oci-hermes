@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calendar_resolve_reference",
+  "title": "Resolve a calendar reference",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["relation", "operation_type"],
+  "properties": {
+    "relation": {"type": "string", "enum": ["recent", "latest", "last"], "default": "recent"},
+    "operation_type": {"type": "string", "enum": ["create", "update", "delete", "read", "list"]},
+    "reference_id": {"type": ["string", "null"], "minLength": 1}
+  }
+}

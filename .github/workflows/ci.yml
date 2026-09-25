@@ -10,8 +10,11 @@ defaults:
     working-directory: hermes-secretary-design
 
 jobs:
-  contracts:
+  linux-python:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hermes-secretary-design
     steps:
       - uses: actions/checkout@v4
 
@@ -25,15 +28,70 @@ jobs:
         run: uv sync --group dev
 
       - name: pytest
-        run: uv run pytest -p no:cacheprovider -q
+        run: uv run pytest -p no:cacheprovider -q -m "not windows and not node and not live"
+
+  windows-python:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: hermes-secretary-design
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Install test dependencies
+        run: uv sync --group dev
+
+      - name: pytest
+        run: uv run pytest -p no:cacheprovider -q -m "not node and not live"
+
+  node:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hermes-secretary-design/cursor/provider-plugin/cursor/runtime
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: hermes-secretary-design/cursor/provider-plugin/cursor/runtime/package-lock.json
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: npm test
+        run: npm test
+
+  deployment-static:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hermes-secretary-design
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Install validator dependencies
+        run: uv sync --group dev
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+        working-directory: .
 
       - name: validate artifacts
         run: uv run python scripts/validate_artifacts.py .
 
-      - name: shellcheck (optional)
-        run: |
-          if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck deployment/oci/smoke-test.sh deployment/oci/install.sh
-          else
-            echo "shellcheck not installed; skipping"
-          fi
+      - name: shellcheck
+        run: shellcheck deployment/oci/install.sh deployment/oci/smoke-test.sh

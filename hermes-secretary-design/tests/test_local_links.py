@@ -1,8 +1,7 @@
-from pathlib import Path
 import re
+from pathlib import Path
 
 import yaml
-
 
 ROOT = Path(__file__).parents[1]
 SKIP_DIR_NAMES = frozenset({".git", ".venv", ".pytest_cache", "__pycache__", "node_modules"})

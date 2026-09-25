@@ -37,8 +37,8 @@ Missing dispatch ids, missing home override, or profile id ``default`` is deny.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
 PROFILE_ID_RE = __import__("re").compile(r"^[a-z][a-z0-9_]{0,47}$")
 

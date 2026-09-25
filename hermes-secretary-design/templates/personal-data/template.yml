@@ -1,0 +1,5 @@
+id: personal-data
+kind: profile-template
+role: specialist
+classification_ceiling: CONFIDENTIAL
+retention: minimal

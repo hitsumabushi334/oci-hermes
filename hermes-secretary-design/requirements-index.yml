@@ -117,6 +117,21 @@ requirements:
     design_refs: [architecture/architecture.md, architecture/threat-model.md]
     verification_refs: [testing/acceptance.md#multiplex-routing, testing/acceptance.md#runtime-capability-inventory]
     status: designed
+  - id: FR-020
+    title: Jev Router layer for General channel
+    design_refs: [architecture/architecture.md, config/router.yml, policy/callers.yml]
+    verification_refs: [tests/test_router_layer.py, tests/test_secretary_router_plugin.py, tests/test_router_persona_policy.py]
+    status: designed
+  - id: FR-021
+    title: Persona response rendering
+    design_refs: [architecture/architecture.md, services/persona/SOUL.md, services/persona/system-prompt.md]
+    verification_refs: [tests/test_secretary_persona.py, tests/test_router_persona_policy.py]
+    status: designed
+  - id: FR-022
+    title: Bot Admin registry and Discord channel lifecycle
+    design_refs: [architecture/architecture.md, profiles/bot_admin/system-prompt.md, deployment/oci/hermes-secretary-registry-applier.service]
+    verification_refs: [tests/test_registry_planner.py, tests/test_registry_applier.py, tests/test_control_plane_registry.py]
+    status: designed
   - id: SEC-12.1
     title: Logical Profile isolation
     design_refs: [architecture/threat-model.md, architecture/architecture.md]

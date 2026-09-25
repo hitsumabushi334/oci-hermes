@@ -1,0 +1,6 @@
+id: coding-worker
+kind: profile-template
+role: developer
+classification_ceiling: INTERNAL
+workspace: isolated
+production_deploy: false

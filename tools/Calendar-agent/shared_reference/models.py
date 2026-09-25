@@ -26,10 +26,13 @@ class EventReference:
     recurring_parent_id: str | None = None
     has_future_occurrences: bool = False
     is_all_day: bool = False
+    last_accessed_at: datetime | None = None
 
     def __post_init__(self) -> None:
         _require_aware(self.start_at, "start_at")
         _require_aware(self.end_at, "end_at")
+        if self.last_accessed_at is not None:
+            _require_aware(self.last_accessed_at, "last_accessed_at")
         if self.end_at < self.start_at:
             raise ValueError("end_at must not precede start_at")
         if (
@@ -56,5 +59,9 @@ class OperationRecord:
     operation_id: str
     operation_type: str
     status: str
+    reference_id: str | None = None
+    external_event_id: str | None = None
     result_json: str | None = None
     error_code: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None

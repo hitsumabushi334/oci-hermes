@@ -67,6 +67,7 @@ def test_toolset_exposes_only_composite_calendar_names() -> None:
     assert TOOL_NAMES == (
         "calendar_list_events",
         "calendar_get_event",
+        "calendar_resolve_reference",
         "calendar_create_event",
         "calendar_update_event",
         "calendar_delete_event",

@@ -1,0 +1,12 @@
+name: secretary_artifacts
+version: 1.0.0
+description: "Artifact identity registration and resolution bounded to the configured root."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "0.21.2"
+  hermes_release: "2026.9.11"
+  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+provides_tools:
+  - artifact_register
+  - artifact_resolve

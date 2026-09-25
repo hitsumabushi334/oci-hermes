@@ -58,6 +58,7 @@ def test_calendar_plugin_registers_and_delegates_to_existing_toolset(monkeypatch
     assert set(context.entries) == {
         "calendar_list_events",
         "calendar_get_event",
+        "calendar_resolve_reference",
         "calendar_create_event",
         "calendar_update_event",
         "calendar_delete_event",

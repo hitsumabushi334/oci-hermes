@@ -43,7 +43,7 @@ def test_standard_deploy_registry_emits_api_mode_for_all_profiles(tmp_path: Path
     write_configs(tmp_path, settings)
 
     profile_ids = list_profile_ids()
-    assert len(profile_ids) == 11
+    assert len(profile_ids) == 13
     for profile_id in profile_ids:
         expected = resolve_model_block(profile_id)
         assert expected["provider"] == "opencodex"

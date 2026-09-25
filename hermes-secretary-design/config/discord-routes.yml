@@ -1,0 +1,7 @@
+schema_version: "3.0.0"
+
+# Discord routes managed by Bot Admin (registry / discord_channel operations).
+# Routes from DISCORD_*_CHANNEL_ID in gateway.env remain the defaults; an entry
+# here with the same name overrides it.  chat_id "${created:<route>}" is filled
+# in by the privileged registry applier after it creates the channel.
+routes: []

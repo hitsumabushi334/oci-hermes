@@ -1,7 +1,10 @@
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
+import runtime.preflight as preflight
 
 ROOT = Path(__file__).parents[1]
 
@@ -32,3 +35,124 @@ def test_runtime_dependency_set_is_exactly_pinned() -> None:
     assert "cursor_api_proxy" not in lock
     assert "cursor_agent_cli" not in lock
     assert "cursor_adapter" not in lock
+
+
+def test_preflight_accepts_pinned_hermes_binary_and_source_commit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binary = tmp_path / "hermes"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(
+        preflight.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args[0],
+            0,
+            stdout="Hermes Agent v0.21.2 (2026.9.11)\n",
+            stderr="",
+        ),
+    )
+
+    assert (
+        preflight.validate_hermes_version(
+            {
+                "HERMES_BIN": str(binary),
+                "HERMES_SOURCE_COMMIT": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+            }
+        )
+        is None
+    )
+
+
+def test_preflight_rejects_hermes_binary_version_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binary = tmp_path / "hermes"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(
+        preflight.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args[0],
+            0,
+            stdout="Hermes Agent v0.21.3 (2026.9.11)\n",
+            stderr="",
+        ),
+    )
+
+    with pytest.raises(preflight.PreflightError, match="version mismatch"):
+        preflight.validate_hermes_version(
+            {
+                "HERMES_BIN": str(binary),
+                "HERMES_SOURCE_COMMIT": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+            }
+        )
+
+
+def test_preflight_rejects_hermes_source_commit_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binary = tmp_path / "hermes"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(
+        preflight.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args[0],
+            0,
+            stdout="Hermes Agent v0.21.2 (2026.9.11)\n",
+            stderr="",
+        ),
+    )
+
+    with pytest.raises(preflight.PreflightError, match="commit mismatch"):
+        preflight.validate_hermes_version(
+            {
+                "HERMES_BIN": str(binary),
+                "HERMES_SOURCE_COMMIT": "deadbeef",
+            }
+        )
+
+
+def test_preflight_allows_missing_binary_only_with_explicit_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = {
+        "HERMES_BIN": "/missing/hermes",
+        "HERMES_PREFLIGHT_ALLOW_MISSING": "1",
+    }
+
+    assert preflight.validate_hermes_version(env) is None
+
+
+def test_preflight_reads_hermes_commit_from_source_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binary = tmp_path / "hermes"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    source = tmp_path / "hermes-source"
+    source.mkdir()
+    expected_commit = "939e45c91d751fadd94dcd1b873ac3cb44846213"
+
+    def fake_run(args, **kwargs):
+        if args[0] == "git":
+            return subprocess.CompletedProcess(args, 0, stdout=expected_commit + "\n", stderr="")
+        return subprocess.CompletedProcess(
+            args,
+            0,
+            stdout="Hermes Agent v0.21.2 (2026.9.11)\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+
+    assert preflight.validate_hermes_version(
+        {
+            "HERMES_BIN": str(binary),
+            "HERMES_SRC": str(source),
+        }
+    ) is None

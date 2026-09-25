@@ -57,6 +57,7 @@ def test_grok_probe_has_no_empty_response_escape_hatch(monkeypatch) -> None:
         )
 
 
+@pytest.mark.windows
 def test_installer_rolls_back_plugin_legacy_artifacts_and_env(tmp_path: Path) -> None:
     hermes_home = tmp_path / "hermes"
     plugin_target = hermes_home / "plugins" / "model-providers" / "cursor"
@@ -157,6 +158,7 @@ def test_installer_rolls_back_plugin_legacy_artifacts_and_env(tmp_path: Path) ->
     assert (hermes_home / ".env").read_text(encoding="utf-8") == env_before
 
 
+@pytest.mark.windows
 def test_installer_never_stops_a_near_match_legacy_process(tmp_path: Path) -> None:
     hermes_home = tmp_path / "hermes"
     hermes_home.mkdir()

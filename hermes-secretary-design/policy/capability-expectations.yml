@@ -1,7 +1,4 @@
-schema_version: "3.0.0"
-
-# Boolean inventory used by validation and bootstrap rendering. This is not
-# Hermes' live tool loader; config/toolsets.yml is the renderer overlay.
+schema_version: 3.0.0
 profiles:
   general:
     expected_tools:
@@ -9,6 +6,7 @@ profiles:
       web: true
       code_execution: true
       specialist_message: true
+      control_plane: false
       calendar: false
       gmail: false
       browser: false
@@ -19,7 +17,6 @@ profiles:
       docker_socket: false
       moa: false
       kanban: false
-
   worker:
     expected_tools:
       kanban: true
@@ -35,7 +32,6 @@ profiles:
       host_root: false
       docker_socket: false
       moa: false
-
   calendar:
     expected_tools:
       calendar: true
@@ -46,7 +42,6 @@ profiles:
       web: false
       ops: false
       business_credentials: true
-
   mail:
     expected_tools:
       gmail: true
@@ -57,7 +52,6 @@ profiles:
       web: false
       ops: false
       business_credentials: true
-
   researcher:
     expected_tools:
       web: true
@@ -68,7 +62,6 @@ profiles:
       terminal: false
       business_credentials: false
       host_root: false
-
   discussion:
     expected_tools:
       conversation: true
@@ -84,7 +77,6 @@ profiles:
       ops: false
       business_credentials: false
       host_root: false
-
   discussion_moa:
     expected_tools:
       moa: true
@@ -100,7 +92,6 @@ profiles:
       shared_reference: false
       specialist_message: false
       recursive_moa: false
-
   analysis:
     expected_tools:
       code_execution: true
@@ -114,7 +105,6 @@ profiles:
       ops: false
       business_credentials: false
       host_root: false
-
   librarian:
     expected_tools:
       librarian: true
@@ -128,7 +118,6 @@ profiles:
       ops: false
       business_credentials: false
       host_root: false
-
   briefing:
     expected_tools:
       time: true
@@ -141,7 +130,6 @@ profiles:
       ops: false
       business_credentials: false
       host_root: false
-
   ops:
     expected_tools:
       ops: true
@@ -153,3 +141,35 @@ profiles:
       terminal: false
       business_credentials: false
       host_root: false
+  bot_admin:
+    expected_tools:
+      control_plane: true
+      calendar: false
+      gmail: false
+      terminal: false
+      source_write: false
+      browser: false
+      web: false
+      code_execution: false
+      ops: false
+      business_credentials: false
+      production_secrets: false
+      host_root: false
+      docker_socket: false
+      discord_admin: false
+  pi:
+    expected_tools:
+      code_execution: true
+      discord_admin: false
+      gmail: false
+      calendar: false
+      ops: false
+      production_secrets: false
+      terminal: false
+      source_write: false
+      browser: false
+      web: false
+      control_plane: false
+      business_credentials: false
+      host_root: false
+      docker_socket: false

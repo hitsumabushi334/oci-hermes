@@ -10,6 +10,7 @@ import yaml
 
 from runtime.config import (
     RuntimeSettings,
+    load_toolsets_doc,
     normalize_model_provider,
     parse_custom_providers,
     render_gateway_config,
@@ -149,13 +150,12 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
     profiles = render_profile_configs(settings)
 
     assert gateway["gateway"]["multiplex_profiles"] is True
-    assert gateway["plugins"]["enabled"] == [
+    assert {
         "secretary_time",
         "secretary_calendar",
         "secretary_bridge",
-    ]
+    } <= set(gateway["plugins"]["enabled"])
     profile_routes = gateway["profile_routes"]
-    assert len(profile_routes) == 2
     assert {route["name"]: route["profile"] for route in profile_routes} == {
         "general-channel": "general",
         "calendar-channel": "calendar",
@@ -178,6 +178,8 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "librarian",
         "briefing",
         "ops",
+        "bot_admin",
+        "pi",
     } <= set(profiles)
     assert gateway["model"] == {
         "default": "gpt-5.6-sol",
@@ -193,7 +195,6 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "todo",
         "secretary_time",
         "secretary_bridge",
-        "secretary_control_plane",
         "secretary_reference_read",
         "web",
         "code_execution",
@@ -210,6 +211,7 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "web",
         "secretary_research_browser",
         "secretary_attachment_read",
+        "secretary_reference_read",
     ]
     assert {
         "terminal",
@@ -246,6 +248,64 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
     assert "custom_providers" not in gateway
     assert json.dumps(gateway, ensure_ascii=False).find("api-key") == -1
 
+
+def test_runtime_config_only_enables_catalog_plugins(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Plugins not listed in toolsets.yml are not auto-enabled."""
+    plugin_dir = tmp_path / "plugins" / "secretary_test"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "plugin.yaml").write_text(
+        "name: secretary_test\nversion: 1.0.0\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+        api_key="api-key",
+    )
+
+    gateway = render_gateway_config(settings)
+
+    assert "secretary_test" not in gateway["plugins"]["enabled"]
+
+
+def test_runtime_config_enables_catalog_plugin_from_deployed_hermes_home(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A deployed plugin that is also in toolsets.yml gets enabled."""
+    plugin_dir = tmp_path / "plugins" / "secretary_test"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "plugin.yaml").write_text(
+        "name: secretary_test\nversion: 1.0.0\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+
+    catalog_toolsets = load_toolsets_doc()
+    catalog_toolsets["toolset_catalog"]["secretary_test"] = {
+        "kind": "hermes_plugin",
+        "plugin": "secretary_test",
+    }
+    monkeypatch.setattr(
+        "runtime.config.load_toolsets_doc", lambda _dir=None: catalog_toolsets
+    )
+
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+        api_key="api-key",
+    )
+
+    gateway = render_gateway_config(settings)
+
+    assert "secretary_test" in gateway["plugins"]["enabled"]
 
 
 def test_free_response_channels_default_from_channel_ids() -> None:
@@ -417,6 +477,7 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
         "web",
         "secretary_research_browser",
         "secretary_attachment_read",
+        "secretary_reference_read",
     ]
 
 

@@ -1,12 +1,10 @@
-schema_version: "3.0.0"
-
+schema_version: 3.0.0
 specialist_message:
   delivery: hermes_cli_bot_chat
-  session_title: "Bot Chat"
+  session_title: Bot Chat
   target_source: policy_profiles
   timeout_seconds_env: HERMES_SPECIALIST_TIMEOUT_SECONDS
   default_timeout_seconds: 180
-
 data_policy:
   default_unstructured_input: CONFIDENTIAL
   cursor:
@@ -19,81 +17,176 @@ data_policy:
     INTERNAL: certified_alias_only
     CONFIDENTIAL: certified_alias_only
     RESTRICTED: deny
-
 profile_permissions:
   general:
-    conversation: {approval_required: false}
-    specialist.message: {approval_required: false, policy_guard: target_allowlist}
-    control_plane.preview: {approval_required: false}
-    control_plane.apply: {approval_required: policy_dependent}
-    control_plane.delete: {approval_required: true}
-    shared_reference.resolve: {approval_required: false}
-    web.search: {approval_required: false}
-    code.execute: {approval_required: false}
-
+    conversation:
+      approval_required: false
+    specialist.message:
+      approval_required: false
+      policy_guard: target_allowlist
+    shared_reference.resolve:
+      approval_required: false
+    web.search:
+      approval_required: false
+    code.execute:
+      approval_required: false
+  bot_admin:
+    conversation:
+      approval_required: false
+    control_plane.preview:
+      approval_required: false
+    control_plane.apply:
+      approval_required: true
+    control_plane.delete:
+      approval_required: true
+    control_plane.profile_lifecycle:
+      approval_required: true
+    control_plane.discord_admin:
+      approval_required: true
+    control_plane.toolset_config:
+      approval_required: true
+    control_plane.skill_config:
+      approval_required: true
+    control_plane.mcp_config:
+      approval_required: true
+    control_plane.cron_config:
+      approval_required: true
+    control_plane.capability_audit:
+      approval_required: false
+    control_plane.tool_install_request:
+      approval_required: true
+    control_plane.pi_delegate:
+      approval_required: true
+    session_search:
+      approval_required: false
+    secretary_current_datetime:
+      approval_required: false
+  pi:
+    conversation:
+      approval_required: false
+    repo_write:
+      approval_required: false
+      workspace_guard: isolated_worktree
+    test_runner:
+      approval_required: false
+      workspace_guard: isolated_worktree
+    lint:
+      approval_required: false
+      workspace_guard: isolated_worktree
+    session_search:
+      approval_required: false
+    secretary_current_datetime:
+      approval_required: false
   worker:
-    conversation: {approval_required: false}
-    kanban.read: {approval_required: false}
-    kanban.write: {approval_required: false}
-    kanban.dispatch: {approval_required: false, policy_guard: target_allowlist}
-    specialist.message: {approval_required: false, policy_guard: target_allowlist}
-    shared_reference.resolve: {approval_required: false}
-
+    conversation:
+      approval_required: false
+    kanban.read:
+      approval_required: false
+    kanban.write:
+      approval_required: false
+    kanban.dispatch:
+      approval_required: false
+      policy_guard: target_allowlist
+    specialist.message:
+      approval_required: false
+      policy_guard: target_allowlist
+    shared_reference.resolve:
+      approval_required: false
   calendar:
-    schedule.read: {approval_required: false}
-    schedule.create: {approval_required: false, preview_required: true}
-    schedule.update: {approval_required: false, preview_required: true}
-    schedule.delete: {approval_required: true, preview_required: true}
-    shared_reference.calendar_write: {approval_required: false}
-
+    schedule.read:
+      approval_required: false
+    schedule.create:
+      approval_required: false
+      preview_required: true
+    schedule.update:
+      approval_required: false
+      preview_required: true
+    schedule.delete:
+      approval_required: true
+      preview_required: true
+    shared_reference.calendar_write:
+      approval_required: false
   mail:
-    mail.read: {approval_required: false}
-    mail.draft: {approval_required: false}
-    mail.send: {approval_required: true, preview_required: true}
-    mail.delete: {effect: deny}
-    shared_reference.mail_write: {approval_required: false}
-
+    mail.read:
+      approval_required: false
+    mail.draft:
+      approval_required: false
+    mail.send:
+      approval_required: true
+      preview_required: true
+    mail.delete:
+      effect: deny
+    shared_reference.mail_write:
+      approval_required: false
   researcher:
-    research.web: {approval_required: false}
-    research.browser: {approval_required: false}
-    research.document: {approval_required: false}
-    external.write: {effect: deny}
-
+    research.web:
+      approval_required: false
+    research.browser:
+      approval_required: false
+    research.document:
+      approval_required: false
+    external.write:
+      effect: deny
   discussion:
-    discussion.reason: {approval_required: false}
-    discussion.collect_evidence: {approval_required: false}
-    discussion.activate_moa: {approval_required: false, policy_guard: discussion_activation}
-    shared_reference.discussion_write: {approval_required: false}
-    specialist.message: {approval_required: false, policy_guard: target_allowlist}
-
+    discussion.reason:
+      approval_required: false
+    discussion.collect_evidence:
+      approval_required: false
+    discussion.activate_moa:
+      approval_required: false
+      policy_guard: discussion_activation
+    shared_reference.discussion_write:
+      approval_required: false
+    specialist.message:
+      approval_required: false
+      policy_guard: target_allowlist
   discussion_moa:
-    discussion.moa: {approval_required: false, policy_guard: moa_only}
-    external.tool: {effect: deny}
-    specialist.message: {effect: deny}
-
+    discussion.moa:
+      approval_required: false
+      policy_guard: moa_only
+    external.tool:
+      effect: deny
+    specialist.message:
+      effect: deny
   analysis:
-    analysis.execute: {approval_required: false, workspace_guard: analysis_workspace}
-    artifact.write: {approval_required: false, workspace_guard: analysis_workspace}
-    host.access: {effect: deny}
-
+    analysis.execute:
+      approval_required: false
+      workspace_guard: analysis_workspace
+    artifact.write:
+      approval_required: false
+      workspace_guard: analysis_workspace
+    host.access:
+      effect: deny
   librarian:
-    knowledge.read: {approval_required: false}
-    knowledge.write: {approval_required: false}
-    git.sync: {approval_required: false}
-    git.force_or_rewrite: {effect: deny}
-
+    knowledge.read:
+      approval_required: false
+    knowledge.write:
+      approval_required: false
+    git.sync:
+      approval_required: false
+    git.force_or_rewrite:
+      effect: deny
   briefing:
-    briefing.compose: {approval_required: false}
-    specialist.message: {approval_required: false, policy_guard: target_allowlist}
-    delivery.fixed: {approval_required: false, destination_source: cron_context}
-    delivery.arbitrary: {effect: deny}
-
+    briefing.compose:
+      approval_required: false
+    specialist.message:
+      approval_required: false
+      policy_guard: target_allowlist
+    delivery.fixed:
+      approval_required: false
+      destination_source: cron_context
+    delivery.arbitrary:
+      effect: deny
   ops:
-    operations.observe: {approval_required: false}
-    operations.runbook: {approval_required: false}
-    operations.restart_request: {approval_required: true, executor: external_supervisor}
-    host.admin: {effect: deny}
-
+    operations.observe:
+      approval_required: false
+    operations.runbook:
+      approval_required: false
+    operations.restart_request:
+      approval_required: true
+      executor: external_supervisor
+    host.admin:
+      effect: deny
 tool_install_policy:
   bundled_skill_create_or_update: auto
   general_authored_skill: auto
@@ -110,3 +203,25 @@ tool_install_policy:
   change_oci_iam: deny
   arbitrary_shell: deny
   grant_host_root: deny
+
+# TypeSafe Jev router egress (added for secretary_router).
+providers:
+  typesafe:
+    allowed_profiles: "*"
+    egress_allowlist:
+      - api.typesafe.ai
+    secrets:
+      - TYPESAFE_API_KEY
+
+egress_allowlist:
+  - api.typesafe.ai
+
+network_policies:
+  typesafe_api:
+    host_patterns:
+      - api.typesafe.ai
+
+secrets:
+  TYPESAFE_API_KEY_env:
+    description: "TypeSafe System One / Jev API key"
+    required_by: [typesafe, router]

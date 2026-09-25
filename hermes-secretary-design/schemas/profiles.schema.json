@@ -64,7 +64,9 @@
         "orchestrator",
         "specialist",
         "moa",
-        "gateway"
+        "gateway",
+        "admin",
+        "developer"
       ]
     },
     "hermesPin": {

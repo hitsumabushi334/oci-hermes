@@ -22,6 +22,9 @@
 | FR-014 Cross-Bot Resource Identity | architecture、EXT-12 | typed shared-reference contract | identity、TTL、provenance | designed |
 | FR-015 Audit | threat model、EXT-16 | append-only audit schema/store | redaction、metadata、drift | designed |
 | FR-016 Provider integration | README、architecture | Cursor/OpenCodex provider plugin、model aliases | provider contract/canary | designed |
+| FR-020 Jev Router layer | architecture、`config/router.yml` | `router_layer/`、`secretary_router` plugin、`router` caller policy | 確率 0.6 未満・失敗・タイムアウト時の General fallback、送信先 policy | designed |
+| FR-021 Persona response rendering | architecture、`services/persona/` | `secretary_persona` plugin、`opencodex-gemini-flash@1` | gateway ターンのみ書き換え、事実保持、fail-open、定時配信の `persona_render` | designed |
+| FR-022 Bot Admin registry / Discord channel | architecture（Bot Admin による登録簿の変更） | `runtime/registry.py`、`runtime/registry_applier.py`、`registry` / `discord_channel` 操作、`config/discord-routes.yml` | 事前検証、stale 検出、Discord 失敗時は未書き込み、検証失敗で rollback、再インストール時の保護 | designed |
 
 ## Non-functional requirements
 

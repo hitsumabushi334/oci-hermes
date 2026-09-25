@@ -9,17 +9,24 @@
 ```mermaid
 flowchart LR
     U["User\nDiscord / Desktop"] --> G["Hermes Multiplex Gateway\nroute + profile isolation"]
-    G --> GE["General Bot\nHermes Profile"]
-    G --> SP["Specialist Bots\nCalendar / Mail / Researcher / ..."]
+    G -->|General channel| RL["Router layer\npre_gateway_dispatch + Jev"]
+    RL -->|"skip: confidence >= 0.6\nofficial CLI → Bot Chat"| SP["Specialist Bots\nCalendar / Mail / Researcher / ..."]
+    RL -->|"skip: durable"| W["Worker Bot\nHermes Profile"]
+    RL -->|"fallback / ops / bot_admin"| GE["General Bot\n不明 / 複数領域"]
+    SP -.->|"CLI result (skip path)"| RJ["Router job\nPersona → hermes send"]
+    RJ -->|same General channel / thread| U
+    G -->|static profile routes| SP
+    SP -->|gateway output| PN["Persona\ntransform_llm_output / persona_render"]
+    GE -->|gateway output| PN
     GE -->|persistent specialist| MS["message_specialist\noci-hermes policy bridge"]
     MS -->|official CLI → Bot Chat| SP
     GE -->|short fresh-context| DT["delegate_task\nHermes native"]
-    GE -->|long / deps / restart / review| W["Worker Bot\nHermes Profile"]
+    GE -->|long / deps / restart / review| W
     W --> K["Hermes Kanban\n~/.hermes/kanban.db"]
-    D["Discord General session\nauxiliary path"] --> MS
+    Cron["Hermes Cron"] --> B["Briefing"]
+    B -->|persona_render| PN
     P["Policy / Governance / Approval\noci-hermes"] -. validates .-> G
     P -. capability inventory .-> SP
-    P -. routing / approval .-> W
 ```
 
 ### 通信クラス
@@ -56,6 +63,9 @@ general, worker, calendar, mail, researcher,
 analysis, librarian, ops, discussion, discussion_moa, briefing
 ```
 
+Router 層と Persona は Hermes の Profile ではない。`router` は `policy/callers.yml` に登録した Hermes の Bot ではない呼び出し元で、対象 Profile の `allowed_initiators` に書かれる。Persona は `config/models.yml` の `service_models.persona` にあるモデル設定と、`services/persona/` の SOUL.md とスキルで構成する。どちらも `~/.hermes/profiles/` には生成しない。
+
+- General チャンネルの投稿は、先に Router 層が振り分ける（次節）。General は担当が不明な依頼と、複数領域にまたがる依頼を扱う。
 - 軽い質問と policy で許可された一般作業は General が処理する。
 - 一つの persistent specialist への依頼は Calendar/Mail の Bot Chat continuity を壊さない `message_specialist` に送る。
 - 短く独立した並列作業は `delegate_task` に送る。
@@ -63,6 +73,25 @@ analysis, librarian, ops, discussion, discussion_moa, briefing
 - `discussion_moa` は `discussion` からの native MoA 境界だけを受け、外部 tool、業務 credential、再帰 delegation、shared-reference write、Discord binding を持たない。
 
 Route は Hermes Multiplex Gateway の標準 specificity（thread、channel、guild、default）を使う。route が missing、disabled、unhealthy、hash drift の場合は General へ暗黙 fallback せず fail-closed とする。
+
+## Router 層（Jev）
+
+Hermes 0.21.2 の `pre_gateway_dispatch` は skip、rewrite、allow だけを返せる。Profile はフックより前に静的 route で決まるため、Hermes の機構では別 Profile へ振り替えられない（Hermes issue #72942 の route action が入れば置き換える）。Router 層はこの制約の中で、判定、呼び出し、投稿の3つだけを行う。session と memory は Hermes が持つ。
+
+1. `secretary_router` プラグインが General への投稿を受け、`router_layer` が TypeSafe AI の Jev（`jev-latest`）で `config/router.yml` の候補から担当を選ぶ。同じスレッドの直近の投稿本文を、プロセス内だけで `history_messages` 件まで判定に渡す。
+2. 最上位確率が 0.6 未満、Jev が general を選んだ、分類の失敗、タイムアウト（3 秒以下）、同時実行枠の不足、不正な確率値のいずれかなら、フックは何もしない。投稿は General が通常どおり処理する。
+3. 判定が確実なら、`router` が対象へ CONFIDENTIAL で送れることを policy で確かめてから skip する。送れない対象では skip しない。`ops` と `bot_admin` は上限が INTERNAL のため候補に含めず、General 経由で扱う。
+4. skip した投稿は、上限付きの待ち行列からフック外のワーカーが処理する。公式 CLI で対象の Bot Chat へ送り、結果を Persona で整形し、`hermes send` で同じチャンネルとスレッドへ投稿する。失敗しても General へは差し戻さない。重複実行を避けるため、失敗は事実だけの通知として投稿する。投稿の失敗は1回だけ再試行する。
+5. ログには理由コード、対象、status、所要時間だけを出し、本文と例外メッセージは出さない。
+
+## Persona
+
+`service_models.persona` のモデル（`opencodex-gemini-flash@1`、OpenCodex の Responses API）が、`services/persona/` の SOUL.md と `japanese-tech-writing` スキルに従ってユーザー向けの応答を整形する。
+
+- `transform_llm_output` フックは `platform == "gateway"` のターンだけを書き換える。Bot 間の `cli`、`subagent`、`cron`、`api_server` のターンは書き換えない。
+- Router 層の skip 経路と Briefing の定時配信は、同じ整形処理を明示的に呼ぶ（`persona_render`）。
+- 書き換え後の文は、日付、時刻、インラインコード、URL、コードフェンス、数値の多重集合、否定・失敗を表す語が原文と一致し、原文にない成功・承認を表す語が増えていない場合だけ採用する。どれかが崩れたら原文を送る。
+- `RESTRICTED` の区分表示を含む本文はモデルへ送らない。モデルの失敗、空の出力、設定の不備でも原文を送る。
 
 ## Persistent specialist bridge
 
@@ -102,6 +131,30 @@ validate schema
 ```
 
 Policy は role、classification ceiling、capabilities、caller/target、Discord binding 名、approval を定義する。Discord IDs、token、OAuth secret は environment/secret store の placeholder とし、LLM context に渡さない。
+
+### Bot Admin による登録簿の変更
+
+Bot Admin は `registry`（エージェントのポリシー登録・削除、Router 候補の追加・削除）と `discord_channel`（チャンネルの作成・紐付け・紐付け解除）を、preview → 承認 → apply で扱う。Gateway は `hermes` ユーザーで動き、`/opt/hermes-secretary` を書けない。この境界を保つため、書き込みは root の別プロセスが行う。
+
+```mermaid
+flowchart LR
+    BA["Bot Admin\npreview_registry / preview_discord_channel"] --> CP["Control Plane\nruntime/registry.py で差分を作り\n一時コピーで validate_artifacts"]
+    CP -->|承認済み apply| SP[("spool\n/var/lib/hermes-secretary/control-plane/registry-requests")]
+    SP -->|".path unit"| AP["hermes-secretary-registry-applier\n(root, oneshot)"]
+    AP -->|create / archive| DC["Discord REST API"]
+    AP -->|atomic write| PF[("/opt/hermes-secretary\nconfig / policy / profiles")]
+    AP -->|validate → 失敗なら rollback| PF
+    AP --> RC["runtime.config --output"] --> RS["systemctl restart gateway"]
+```
+
+- preview の時点で、変更後のファイル一式を一時コピーに書いて `validate_artifacts` を通す。通らない差分は承認に進まない。
+- applier は preview 時のファイルのハッシュと現在の内容を照合し、違えば `stale` として何も書かない。
+- Discord の操作を先に行い、失敗したらファイルは書かない。チャンネルの作成で得た ID は `config/discord-routes.yml` の `${created:<route>}` を置き換える。
+- 書き込み後にもう一度 `validate_artifacts` を通し、失敗したら元の内容に戻す。
+- 紐付け解除は既定でチャンネルを消さず、`archive-` を付けて改名し、`@everyone` の送信を禁止する。
+- applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録する。`install.sh` はこれらを上書きしない（`REGISTRY_RESET=1` のときだけ上書きする）。
+- Discord のルートは `gateway.env` の `DISCORD_*_CHANNEL_ID` を既定とし、`config/discord-routes.yml` の同名の項目が上書きする。
+- Hermes 0.21.2 の `discord_admin` にはチャンネルの作成・削除がないため、チャンネル操作は oci-hermes の型付きラッパーから Discord REST API を直接呼ぶ。Bot には「チャンネルの管理」権限が必要になる。
 
 ## 正本と保存境界
 

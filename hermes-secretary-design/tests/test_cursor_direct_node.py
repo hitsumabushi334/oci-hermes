@@ -5,10 +5,13 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[1]
 RUNTIME = ROOT / "cursor" / "provider-plugin" / "cursor" / "runtime"
 
 
+@pytest.mark.node
 def test_bundled_cursor_direct_runtime() -> None:
     test_files = sorted((RUNTIME / "test").glob("*.test.mjs"))
     assert test_files

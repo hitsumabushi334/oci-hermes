@@ -1,0 +1,65 @@
+"""Profile-local domain reference identity and operation helpers."""
+
+from .base import (
+    Candidate,
+    DomainReference,
+    Reference,
+    ReferenceCandidate,
+    ReferenceRecord,
+    ReferenceResolution,
+    Resolution,
+    utc_now,
+)
+from .operation import Operation, OperationRecord, get_operation, list_operations, record_operation
+from .resolution import (
+    get_reference,
+    list_candidates,
+    purge_expired,
+    resolve_recent_reference,
+    resolve_reference,
+    touch_reference,
+)
+from .sqlite import (
+    ProfileSQLiteStore,
+    SQLiteReferenceStore,
+    SQLiteStore,
+    connect_profile_db,
+    ensure_store,
+    get_profile_db_path,
+    open_profile_database,
+    open_profile_db,
+    profile_database_path,
+    profile_db_path,
+)
+
+__all__ = [
+    "Candidate",
+    "DomainReference",
+    "Operation",
+    "OperationRecord",
+    "Reference",
+    "ReferenceCandidate",
+    "ReferenceRecord",
+    "ReferenceResolution",
+    "Resolution",
+    "SQLiteReferenceStore",
+    "SQLiteStore",
+    "ProfileSQLiteStore",
+    "connect_profile_db",
+    "ensure_store",
+    "get_operation",
+    "get_profile_db_path",
+    "get_reference",
+    "list_candidates",
+    "list_operations",
+    "open_profile_database",
+    "open_profile_db",
+    "profile_database_path",
+    "profile_db_path",
+    "purge_expired",
+    "record_operation",
+    "resolve_recent_reference",
+    "resolve_reference",
+    "touch_reference",
+    "utc_now",
+]

@@ -76,16 +76,22 @@ def test_profile_capabilities_respect_domain_boundaries() -> None:
     researcher = _capabilities(document, "researcher")
     discussion_moa = _capabilities(document, "discussion_moa")
     general = _capabilities(document, "general")
+    bot_admin = _capabilities(document, "bot_admin")
+    pi = _capabilities(document, "pi")
 
     assert {"secretary_calendar", "secretary_time"} <= calendar
     assert not calendar & {"gmail", "secretary_mail", "terminal", "browser", "web", "ops", "secretary_ops"}
-    assert "secretary_time" in mail
+    assert {"gmail", "secretary_time"} <= mail
     assert not mail & {"secretary_calendar", "calendar"}
     assert not researcher & {"secretary_calendar", "calendar", "gmail", "secretary_mail"}
     assert discussion_moa <= {"moa", "mixture_of_agents"}
     assert "secretary_calendar" not in general
     assert "secretary_mail" not in general
-
+    assert not general & {"business_credentials", "control_plane"}
+    assert "control_plane" in bot_admin
+    assert not bot_admin & {"calendar", "gmail", "secretary_calendar", "secretary_mail"}
+    assert "code_execution" in pi
+    assert not pi & {"discord_admin", "gmail", "calendar", "ops", "production_secrets"}
 
 def test_worker_is_inventory_entry_when_declared() -> None:
     document = _load_inventory()

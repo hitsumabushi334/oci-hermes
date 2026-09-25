@@ -5,6 +5,8 @@ description = "Hermes Secretary implementation design and contract tests"
 requires-python = ">=3.13"
 dependencies = [
     "basedpyright>=1.39.9",
+    "typesafe-sdk>=0.1.0",
+    "google-auth[requests]>=2.37",
     "jsonschema>=4.23.0",
     "ruff>=0.16.0",
     "tzdata>=2024.1",
@@ -23,3 +25,8 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests", "../tools/Calendar-agent/tests"]
 pythonpath = ["."]
+markers = [
+  "windows: tests that require Windows or PowerShell",
+  "node: tests that require the Node runtime",
+  "live: tests that require live external services",
+]

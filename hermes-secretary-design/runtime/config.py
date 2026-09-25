@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
+DISCORD_ROUTES_PATH = CONFIG_DIR / "discord-routes.yml"
 ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
 LEGACY_PROVIDER_MAP = {
     "openai-api": "opencodex",
@@ -25,6 +26,10 @@ class RuntimeSettings:
     discord_guild_id: str
     general_channel_id: str
     calendar_channel_id: str
+    mail_channel_id: str = ""
+    discussion_channel_id: str = ""
+    worker_channel_id: str = ""
+    bot_admin_channel_id: str = ""
     api_key: str = ""
     model: str = ""
     timezone: str = "Asia/Tokyo"
@@ -46,6 +51,10 @@ class RuntimeSettings:
             discord_guild_id=os.environ["DISCORD_GUILD_ID"],
             general_channel_id=general_channel_id,
             calendar_channel_id=calendar_channel_id,
+            mail_channel_id=os.getenv("DISCORD_MAIL_CHANNEL_ID", ""),
+            discussion_channel_id=os.getenv("DISCORD_DISCUSSION_CHANNEL_ID", ""),
+            worker_channel_id=os.getenv("DISCORD_WORKER_CHANNEL_ID", ""),
+            bot_admin_channel_id=os.getenv("DISCORD_BOT_ADMIN_CHANNEL_ID", ""),
             api_key=os.getenv("HERMES_API_KEY", ""),
             # These four values are retained solely for an explicit legacy override.
             model=os.getenv("HERMES_MODEL", ""),
@@ -75,10 +84,102 @@ def _parse_free_response_channels(raw: str | None) -> tuple[str, ...] | None:
     return parts or None
 
 
+def _configured_channel_id(value: str) -> str | None:
+    """Return a channel ID if it is set and not a placeholder."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or value.startswith("<") and value.endswith(">"):
+        return None
+    return value
+
+
+def _discord_profile_routes(settings: RuntimeSettings) -> list[dict[str, Any]]:
+    """Build Discord channel-to-profile routes from configured IDs."""
+    routes = [
+        {
+            "name": "general-channel",
+            "platform": "discord",
+            "guild_id": settings.discord_guild_id,
+            "chat_id": settings.general_channel_id,
+            "profile": "general",
+            "enabled": True,
+        },
+        {
+            "name": "calendar-channel",
+            "platform": "discord",
+            "guild_id": settings.discord_guild_id,
+            "chat_id": settings.calendar_channel_id,
+            "profile": "calendar",
+            "enabled": True,
+        },
+    ]
+    optional = [
+        ("mail-channel", settings.mail_channel_id, "mail"),
+        ("discussion-channel", settings.discussion_channel_id, "discussion"),
+        ("worker-channel", settings.worker_channel_id, "worker"),
+        ("bot-admin-channel", settings.bot_admin_channel_id, "bot_admin"),
+    ]
+    for name, chat_id, profile in optional:
+        cid = _configured_channel_id(chat_id)
+        if cid is not None:
+            routes.append(
+                {
+                    "name": name,
+                    "platform": "discord",
+                    "guild_id": settings.discord_guild_id,
+                    "chat_id": cid,
+                    "profile": profile,
+                    "enabled": True,
+                }
+            )
+    return _merge_registry_routes(routes, settings)
+
+
+def _merge_registry_routes(
+    routes: list[dict[str, Any]], settings: RuntimeSettings
+) -> list[dict[str, Any]]:
+    """Overlay Bot Admin managed routes (config/discord-routes.yml) by name."""
+    path = Path(DISCORD_ROUTES_PATH)
+    if not path.is_file():
+        return routes
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    merged = {route["name"]: route for route in routes}
+    for entry in document.get("routes") or []:
+        name = str(entry.get("name", ""))
+        chat_id = _configured_channel_id(str(entry.get("chat_id", "")))
+        if not name:
+            continue
+        # A pending "${created:...}" id or a disabled entry removes the route.
+        if entry.get("enabled", True) is False or chat_id is None or not chat_id.isdigit():
+            merged.pop(name, None)
+            continue
+        merged[name] = {
+            "name": name,
+            "platform": "discord",
+            "guild_id": settings.discord_guild_id,
+            "chat_id": chat_id,
+            "profile": str(entry["profile"]),
+            "enabled": True,
+        }
+    return list(merged.values())
+
+
 def _free_response_channels(settings: RuntimeSettings) -> list[str]:
     if settings.free_response_channel_ids is not None:
         return list(settings.free_response_channel_ids)
-    return [settings.general_channel_id, settings.calendar_channel_id]
+    return [
+        cid
+        for cid in [
+            settings.general_channel_id,
+            settings.calendar_channel_id,
+            settings.mail_channel_id,
+            settings.discussion_channel_id,
+            settings.worker_channel_id,
+            settings.bot_admin_channel_id,
+        ]
+        if _configured_channel_id(cid) is not None
+    ]
 
 
 def _config_path(filename: str, config_dir: str | Path | None = None) -> Path:
@@ -114,6 +215,32 @@ def load_models_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
 def load_toolsets_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
     """Load the toolset catalog and profile toolset policies."""
     return _load_yaml_document("toolsets.yml", config_dir)
+
+
+_CORE_PLUGIN_NAMES = ("secretary_time", "secretary_calendar", "secretary_bridge")
+
+
+def _enabled_plugin_names(
+    toolsets_doc: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Return only catalog-declared plugins plus the core runtime bundle."""
+    document = toolsets_doc if toolsets_doc is not None else load_toolsets_doc()
+    catalog = _mapping(document.get("toolset_catalog", {}), "toolsets.yml toolset_catalog")
+    enabled = list(_CORE_PLUGIN_NAMES)
+    seen = set(enabled)
+    for entry in catalog.values():
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("kind") != "hermes_plugin":
+            continue
+        raw_plugin_name = entry.get("plugin")
+        if not isinstance(raw_plugin_name, str):
+            continue
+        plugin_name = raw_plugin_name.strip()
+        if plugin_name and plugin_name not in seen:
+            enabled.append(plugin_name)
+            seen.add(plugin_name)
+    return enabled
 
 
 def _mapping(value: object, context: str) -> Mapping[str, Any]:
@@ -165,17 +292,8 @@ def normalize_model_provider(raw: str, *, allow_legacy: bool = False) -> str:
     raise ValueError(f"unknown model provider: {raw!r}")
 
 
-def resolve_model_block(
-    profile_id: str,
-    models_doc: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Resolve a profile alias through its provider registry entry."""
-    document = load_models_doc() if models_doc is None else models_doc
-    policy = effective_model_policy(profile_id, document)
-    alias = str(policy.get("default_alias", "")).strip()
-    if not alias:
-        raise ValueError(f"profile {profile_id!r} has no default_alias")
-
+def _resolve_alias_block(alias: str, document: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve one model alias through its provider registry entry."""
     aliases = _mapping(document.get("model_aliases"), "models.yml model_aliases")
     alias_entry = _mapping(aliases.get(alias), f"models.yml model_aliases.{alias}")
     upstream_model = str(alias_entry.get("upstream_model", "")).strip()
@@ -203,6 +321,33 @@ def resolve_model_block(
         "base_url": base_url,
         "api_mode": api_mode,
     }
+
+
+def resolve_model_block(
+    profile_id: str,
+    models_doc: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve a profile alias through its provider registry entry."""
+    document = load_models_doc() if models_doc is None else models_doc
+    policy = effective_model_policy(profile_id, document)
+    alias = str(policy.get("default_alias", "")).strip()
+    if not alias:
+        raise ValueError(f"profile {profile_id!r} has no default_alias")
+    return _resolve_alias_block(alias, document)
+
+
+def resolve_service_model_block(
+    service_id: str,
+    models_doc: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve a non-profile service model (``service_models``) alias."""
+    document = load_models_doc() if models_doc is None else models_doc
+    services = _mapping(document.get("service_models", {}), "models.yml service_models")
+    service = _mapping(services.get(service_id), f"models.yml service_models.{service_id}")
+    alias = str(service.get("default_alias", "")).strip()
+    if not alias:
+        raise ValueError(f"service {service_id!r} has no default_alias")
+    return _resolve_alias_block(alias, document)
 
 
 def list_profile_ids(profiles_doc: Mapping[str, Any] | None = None) -> list[str]:
@@ -296,11 +441,13 @@ def parse_custom_providers(raw: str) -> list[dict[str, Any]]:
 
 def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     """Render non-secret Hermes settings for one default multiplex gateway."""
+    enabled_plugins = _enabled_plugin_names()
+    profile_routes = _discord_profile_routes(settings)
     config: dict[str, Any] = {
         "model": _model_block(settings, "general"),
-        "toolsets": ["hermes-cli", "secretary_time", "secretary_bridge"],
+        "toolsets": ["hermes-cli", *enabled_plugins],
         "plugins": {
-            "enabled": ["secretary_time", "secretary_calendar", "secretary_bridge"],
+            "enabled": enabled_plugins,
         },
         "platforms": {
             "api_server": {
@@ -311,49 +458,12 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         },
         "gateway": {
             "multiplex_profiles": True,
-            "profile_routes": [
-                {
-                    "name": "general-channel",
-                    "platform": "discord",
-                    "guild_id": settings.discord_guild_id,
-                    "chat_id": settings.general_channel_id,
-                    "profile": "general",
-                    "enabled": True,
-                },
-                {
-                    "name": "calendar-channel",
-                    "platform": "discord",
-                    "guild_id": settings.discord_guild_id,
-                    "chat_id": settings.calendar_channel_id,
-                    "profile": "calendar",
-                    "enabled": True,
-                },
-            ],
+            "profile_routes": list(profile_routes),
         },
-        "profile_routes": [
-            {
-                "name": "general-channel",
-                "platform": "discord",
-                "guild_id": settings.discord_guild_id,
-                "chat_id": settings.general_channel_id,
-                "profile": "general",
-                "enabled": True,
-            },
-            {
-                "name": "calendar-channel",
-                "platform": "discord",
-                "guild_id": settings.discord_guild_id,
-                "chat_id": settings.calendar_channel_id,
-                "profile": "calendar",
-                "enabled": True,
-            },
-        ],
+        "profile_routes": list(profile_routes),
         "discord": {
             "require_mention": True,
-            "allowed_channels": [
-                settings.general_channel_id,
-                settings.calendar_channel_id,
-            ],
+            "allowed_channels": [route["chat_id"] for route in profile_routes],
             "free_response_channels": _free_response_channels(settings),
             "auto_thread": True,
             "history_backfill": True,
@@ -403,6 +513,8 @@ def _render_toolset_name(
         return "secretary_time"
     catalog_entry = catalog.get(toolset_id)
     if isinstance(catalog_entry, Mapping):
+        if str(catalog_entry.get("kind", "")).strip() == "hermes_connector":
+            return None
         plugin = str(catalog_entry.get("plugin", "")).strip()
         if plugin == "secretary_time":
             return "secretary_time"
@@ -437,7 +549,7 @@ def _profile_toolsets(
         if not toolset_id:
             raise ValueError(f"toolsets.yml profile_toolsets.{profile_id}.allow has an empty id")
         toolset_name = _render_toolset_name(toolset_id, catalog)
-        if toolset_name not in rendered:
+        if toolset_name and toolset_name not in rendered:
             rendered.append(toolset_name)
     return rendered, [str(value) for value in disabled]
 

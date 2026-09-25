@@ -15,6 +15,8 @@ import yaml
 EXPECTED_PROFILES = {
     "general",
     "worker",
+    "bot_admin",
+    "pi",
     "calendar",
     "mail",
     "researcher",
@@ -25,7 +27,9 @@ EXPECTED_PROFILES = {
     "briefing",
     "ops",
 }
-EXPECTED_ROLES = frozenset({"orchestrator", "specialist", "moa", "gateway"})
+CALLER_IDS: set[str] = set()
+CALLER_KINDS = frozenset({"routing_layer"})
+EXPECTED_ROLES = frozenset({"orchestrator", "specialist", "moa", "gateway", "admin", "developer"})
 EXPECTED_HERMES_PIN = {
     "version": "0.21.2",
     "release": "2026.9.11",
@@ -174,11 +178,13 @@ def validate_profiles(
     profiles_value = profiles_doc.get("profiles", {})
     profiles = profiles_value if isinstance(profiles_value, dict) else {}
     profile_ids = set(profiles)
-    if profile_ids != EXPECTED_PROFILES:
+    # Bot Admin may register additional profiles; the shipped set is required.
+    missing_profiles = EXPECTED_PROFILES - profile_ids
+    if missing_profiles:
         add_error(
             errors,
             "config/profiles.yml",
-            f"profile set must be {sorted(EXPECTED_PROFILES)}, got {sorted(profile_ids)}",
+            f"required profiles are missing: {sorted(missing_profiles)}",
         )
 
     binding_names: set[str] = set()
@@ -225,7 +231,8 @@ def validate_profiles(
         for field in ("allowed_capabilities", "allowed_initiators", "allowed_targets"):
             values = _validate_string_list(profile.get(field), f"profiles.{profile_id}.{field}", errors)
             if field != "allowed_capabilities":
-                unknown = set(values) - profile_ids
+                known = profile_ids | (CALLER_IDS if field == "allowed_initiators" else set())
+                unknown = set(values) - known
                 if unknown:
                     add_error(
                         errors,
@@ -273,6 +280,7 @@ def validate_profiles(
         "librarian",
         "ops",
         "briefing",
+        "bot_admin",
     ]:
         add_error(
             errors,
@@ -281,7 +289,7 @@ def validate_profiles(
         )
     calendar_value = profiles.get("calendar", {})
     calendar = calendar_value if isinstance(calendar_value, dict) else {}
-    if calendar.get("allowed_initiators") != ["general", "worker", "briefing"]:
+    if calendar.get("allowed_initiators") != ["general", "worker", "briefing", "router"]:
         add_error(
             errors,
             "profiles.calendar.allowed_initiators",
@@ -306,6 +314,7 @@ def validate_profiles(
                 f"profiles.discussion_moa.{field}",
                 f"must equal {expected!r}",
             )
+
     return profile_ids
 
 
@@ -324,12 +333,9 @@ def validate_policy_profiles(
     profiles_value = policy_doc.get("profiles", {})
     profiles = profiles_value if isinstance(profiles_value, dict) else {}
     profile_ids = set(profiles)
-    if profile_ids != EXPECTED_PROFILES:
-        add_error(
-            errors,
-            path,
-            f"profile set must be {sorted(EXPECTED_PROFILES)}, got {sorted(profile_ids)}",
-        )
+    missing_profiles = EXPECTED_PROFILES - profile_ids
+    if missing_profiles:
+        add_error(errors, path, f"required profiles are missing: {sorted(missing_profiles)}")
     if profile_ids != config_profile_ids:
         add_error(errors, path, "policy profile set must match config/profiles.yml")
 
@@ -352,7 +358,8 @@ def validate_policy_profiles(
                 profile.get(field), f"{path}.profiles.{profile_id}.{field}", errors
             )
             if field != "allowed_capabilities":
-                unknown = set(values) - profile_ids
+                known = profile_ids | (CALLER_IDS if field == "allowed_initiators" else set())
+                unknown = set(values) - known
                 if unknown:
                     add_error(
                         errors,
@@ -382,6 +389,7 @@ def validate_policy_profiles(
         "librarian",
         "ops",
         "briefing",
+        "bot_admin",
     ]
     if general_targets != expected_general_targets:
         add_error(
@@ -392,7 +400,7 @@ def validate_policy_profiles(
     calendar_value = profiles.get("calendar", {})
     calendar = calendar_value if isinstance(calendar_value, dict) else {}
     calendar_initiators = calendar.get("allowed_initiators")
-    if calendar_initiators != ["general", "worker", "briefing"]:
+    if calendar_initiators != ["general", "worker", "briefing", "router"]:
         add_error(
             errors,
             f"{path}.profiles.calendar.allowed_initiators",
@@ -1055,15 +1063,128 @@ def validate_deployment_bridge(root: Path, errors: list[str]) -> None:
     text = path.read_text(encoding="utf-8")
     if "secretary_bridge" not in text:
         add_error(errors, relative, "must install secretary_bridge")
-    if 'cp -a "${DESIGN_ROOT}/policy/." "${PREFIX}/policy/"' not in text:
+    # The design package (including config/ and policy/) is synced into PREFIX
+    # as a whole, preserving files the registry applier manages.
+    design_sync = 'tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}"'
+    policy_installed = 'cp -a "${DESIGN_ROOT}/policy/." "${PREFIX}/policy/"' in text or design_sync in text
+    config_installed = 'cp -a "${DESIGN_ROOT}/config/." "${PREFIX}/config/"' in text or design_sync in text
+    if not policy_installed:
         add_error(errors, relative, "must install canonical policy/ to PREFIX/policy")
-    if 'cp -a "${DESIGN_ROOT}/config/." "${PREFIX}/config/"' not in text:
+    if not config_installed:
         add_error(errors, relative, "must still install config/ bootstrap overlay")
+    if design_sync in text and ".registry-managed" not in text:
+        add_error(errors, relative, "design sync must preserve .registry-managed files")
     for line in text.splitlines():
         stripped = line.strip()
         if "secretary_invoke" in stripped and not stripped.startswith("rm -rf"):
             add_error(errors, relative, "must not copy secretary_invoke")
             break
+
+
+def load_caller_ids(root: Path, errors: list[str]) -> set[str]:
+    """Return non-Hermes policy callers declared in policy/callers.yml."""
+    path = root / "policy" / "callers.yml"
+    if not path.is_file():
+        return set()
+    document = load_yaml(path)
+    callers = document.get("callers") if isinstance(document, dict) else None
+    if not isinstance(callers, dict):
+        add_error(errors, "policy/callers.yml.callers", "must be a mapping")
+        return set()
+    return {str(caller_id) for caller_id in callers}
+
+
+def validate_callers(
+    root: Path, profiles_doc: dict[str, Any], profile_ids: set[str], errors: list[str]
+) -> None:
+    path = root / "policy" / "callers.yml"
+    if not path.is_file():
+        return
+    document = load_yaml(path)
+    if document.get("schema_version") != "3.0.0":
+        add_error(errors, "policy/callers.yml.schema_version", "must equal 3.0.0")
+    callers = document.get("callers") or {}
+    profiles_value = profiles_doc.get("profiles", {})
+    profiles = profiles_value if isinstance(profiles_value, dict) else {}
+    for caller_id, caller in callers.items():
+        caller_path = f"policy/callers.yml.callers.{caller_id}"
+        if caller_id in profile_ids:
+            add_error(errors, caller_path, "must not also be a Hermes profile")
+        if not isinstance(caller, dict):
+            add_error(errors, caller_path, "must be a mapping")
+            continue
+        if caller.get("kind") not in CALLER_KINDS:
+            add_error(errors, f"{caller_path}.kind", f"must be one of {sorted(CALLER_KINDS)}")
+        if caller.get("classification_ceiling") not in {"PUBLIC", "INTERNAL", "CONFIDENTIAL"}:
+            add_error(errors, f"{caller_path}.classification_ceiling", "must be PUBLIC, INTERNAL or CONFIDENTIAL")
+        targets = set(_validate_string_list(caller.get("allowed_targets"), f"{caller_path}.allowed_targets", errors))
+        unknown = targets - profile_ids
+        if unknown:
+            add_error(errors, f"{caller_path}.allowed_targets", f"unknown profile references: {sorted(unknown)}")
+        for profile_id, profile in profiles.items():
+            initiators = profile.get("allowed_initiators") or [] if isinstance(profile, dict) else []
+            if (caller_id in initiators) != (profile_id in targets):
+                add_error(
+                    errors,
+                    f"profiles.{profile_id}.allowed_initiators",
+                    f"must list {caller_id} exactly when it is a {caller_id} target",
+                )
+
+
+def validate_service_models(models_doc: dict[str, Any], errors: list[str]) -> None:
+    services = models_doc.get("service_models", {})
+    if not isinstance(services, dict):
+        add_error(errors, "config/models.yml.service_models", "must be a mapping")
+        return
+    aliases = models_doc.get("model_aliases") or {}
+    providers = models_doc.get("providers") or {}
+    for service_id, service in services.items():
+        path = f"config/models.yml.service_models.{service_id}"
+        alias = service.get("default_alias") if isinstance(service, dict) else None
+        entry = aliases.get(alias) if isinstance(alias, str) else None
+        if not isinstance(entry, dict):
+            add_error(errors, f"{path}.default_alias", "must name a registered model alias")
+            continue
+        provider = providers.get(entry.get("provider_id"))
+        if not isinstance(provider, dict) or provider.get("enabled") is False:
+            add_error(errors, f"{path}.default_alias", "must resolve to an enabled provider")
+        if "RESTRICTED" in (entry.get("allowed_classifications") or []):
+            add_error(errors, f"{path}.default_alias", "must not allow RESTRICTED text")
+
+
+def validate_discord_routes(root: Path, profile_ids: set[str], errors: list[str]) -> None:
+    """Validate Bot Admin managed routes in config/discord-routes.yml."""
+    path = root / "config" / "discord-routes.yml"
+    if not path.is_file():
+        return
+    document = load_yaml(path)
+    if not isinstance(document, dict) or document.get("schema_version") != "3.0.0":
+        add_error(errors, "config/discord-routes.yml.schema_version", "must equal 3.0.0")
+        return
+    routes = document.get("routes", [])
+    if not isinstance(routes, list):
+        add_error(errors, "config/discord-routes.yml.routes", "must be a list")
+        return
+    names: set[str] = set()
+    for index, route in enumerate(routes):
+        route_path = f"config/discord-routes.yml.routes[{index}]"
+        if not isinstance(route, dict):
+            add_error(errors, route_path, "must be a mapping")
+            continue
+        name = route.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", name):
+            add_error(errors, f"{route_path}.name", "must be a lowercase route name")
+        elif name in names:
+            add_error(errors, f"{route_path}.name", "must be unique")
+        else:
+            names.add(name)
+        if route.get("profile") not in profile_ids:
+            add_error(errors, f"{route_path}.profile", "must be a registered profile")
+        chat_id = str(route.get("chat_id", ""))
+        if not re.fullmatch(r"[0-9]{1,30}", chat_id) and chat_id != f"${{created:{name}}}":
+            add_error(errors, f"{route_path}.chat_id", "must be a Discord id or a pending ${created:<name>} marker")
+        if not isinstance(route.get("enabled", True), bool):
+            add_error(errors, f"{route_path}.enabled", "must be a boolean")
 
 
 def validate_package(root: Path) -> list[str]:
@@ -1099,8 +1220,13 @@ def validate_package(root: Path) -> list[str]:
         errors,
     )
     validate_schemas(root, errors)
+    CALLER_IDS.clear()
+    CALLER_IDS.update(load_caller_ids(root, errors))
     profile_ids = validate_profiles(root, profiles_doc, errors)
+    validate_callers(root, profiles_doc, profile_ids, errors)
+    validate_discord_routes(root, profile_ids, errors)
     validate_models(models_doc, profile_ids, errors)
+    validate_service_models(models_doc, errors)
     validate_toolsets(toolsets_doc, profiles_doc, profile_ids, errors)
     validate_policy_files(root, profiles_doc, permissions_doc, errors)
     validate_openapi(root, errors)

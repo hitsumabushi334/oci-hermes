@@ -1,0 +1,10 @@
+schema_version: "3.0.0"
+
+# Policy callers that are not Hermes Profiles/Bots.  They may appear in a
+# profile's allowed_initiators but are never rendered into ~/.hermes/profiles.
+callers:
+  router:
+    kind: routing_layer
+    description: Jev Router layer for the General channel
+    classification_ceiling: CONFIDENTIAL
+    allowed_targets: [calendar, mail, researcher, analysis, librarian, briefing, discussion, worker]

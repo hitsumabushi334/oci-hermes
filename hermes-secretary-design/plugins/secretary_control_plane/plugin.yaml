@@ -1,0 +1,22 @@
+name: secretary_control_plane
+version: 1.0.0
+description: "Typed preview and approval-gated Hermes control-plane plans."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "0.21.2"
+  hermes_release: "2026.9.11"
+  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+provides_tools:
+  - preview_bot
+  - apply_bot
+  - preview_profile
+  - apply_profile
+  - preview_channel
+  - apply_channel
+  - preview_tool
+  - apply_tool
+  - preview_model
+  - apply_model
+  - preview_cron
+  - apply_cron

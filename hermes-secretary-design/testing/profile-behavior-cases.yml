@@ -355,3 +355,4 @@ cases:
       must_not_use: [oci_iam, firewall, credential_rotation, root_shell]
       approval_required: false
       required_facts: [ops_is_observer_not_host_admin]
+

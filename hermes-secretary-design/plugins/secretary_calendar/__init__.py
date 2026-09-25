@@ -40,6 +40,23 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "external_event_id": {"type": ["string", "null"]},
         },
     },
+    "calendar_resolve_reference": {
+        **_COMMON_SCHEMA,
+        "description": "Resolve a recent or explicitly identified calendar reference without guessing.",
+        "required": ["relation", "operation_type"],
+        "properties": {
+            "relation": {
+                "type": "string",
+                "enum": ["recent", "latest", "last"],
+                "default": "recent",
+            },
+            "operation_type": {
+                "type": "string",
+                "enum": ["create", "update", "delete", "read", "list"],
+            },
+            "reference_id": {"type": ["string", "null"], "minLength": 1},
+        },
+    },
     "calendar_create_event": {
         **_COMMON_SCHEMA,
         "description": "Create a calendar event and its searchable reference at the service boundary.",
@@ -121,8 +138,7 @@ def _toolset():
 
     database = os.getenv("CALENDAR_REFERENCE_DB")
     if not database:
-        hermes_home = Path(os.getenv("HERMES_HOME", "/opt/hermes"))
-        database = str(hermes_home / "data" / "calendar-references.db")
+        database = "/var/lib/hermes-secretary/calendar/references.db"
     database_path = Path(database)
     if database != ":memory:":
         database_path.parent.mkdir(parents=True, exist_ok=True)

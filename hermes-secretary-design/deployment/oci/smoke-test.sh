@@ -19,10 +19,52 @@ set -a
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
 set +a
+if [[ -z "${PI_REPO_ROOT:-}" ]]; then
+  echo "PI_REPO_ROOT must be set to the provisioned Pi checkout." >&2
+  exit 1
+fi
+if ! command -v git >/dev/null 2>&1; then
+  echo "git is required to verify PI_REPO_ROOT." >&2
+  exit 1
+fi
+if ! id hermes >/dev/null 2>&1; then
+  echo "hermes user is required to verify PI_REPO_ROOT." >&2
+  exit 1
+fi
+if ! command -v runuser >/dev/null 2>&1; then
+  echo "runuser is required to verify PI_REPO_ROOT as hermes." >&2
+  exit 1
+fi
+pi_git_dir="$(runuser --user hermes -- git -C "${PI_REPO_ROOT}" rev-parse --git-dir 2>/dev/null || true)"
+if [[ -z "${pi_git_dir}" ]]; then
+  echo "PI_REPO_ROOT is not a Git checkout accessible by hermes: ${PI_REPO_ROOT}" >&2
+  exit 1
+fi
+pi_commit="$(runuser --user hermes -- git -C "${PI_REPO_ROOT}" rev-parse HEAD 2>/dev/null || true)"
+if [[ -z "${pi_commit}" ]]; then
+  echo "PI_REPO_ROOT has no readable HEAD commit for hermes: ${PI_REPO_ROOT}" >&2
+  exit 1
+fi
+if ! runuser --user hermes -- test -w "${PI_REPO_ROOT}"; then
+  echo "PI_REPO_ROOT is not writable by hermes: ${PI_REPO_ROOT}" >&2
+  exit 1
+fi
+
 export HERMES_HOME
 export PYTHONPATH="${PREFIX}:${PREFIX}/lib${PYTHONPATH:+:${PYTHONPATH}}"
+cd "${PREFIX}"
+
+if [[ -n "${HERMES_BIN:-}" ]]; then
+  hermes_version="$("${HERMES_BIN}" --version 2>/dev/null || true)"
+  if [[ "${hermes_version}" != *"0.21.2"* ]]; then
+    echo "Hermes version mismatch: expected 0.21.2, got ${hermes_version}" >&2
+    exit 1
+  fi
+fi
 
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
+"${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
+
 
 # Resolve expected model blocks from the registry and verify every generated profile.
 # HERMES_MODEL_PROVIDER is legacy-only; when unset, each profile must match its

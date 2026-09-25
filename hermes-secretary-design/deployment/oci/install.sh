@@ -13,28 +13,22 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DESIGN_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 REPO_ROOT="$(cd -- "${DESIGN_ROOT}/.." && pwd)"
 PREFIX="${PREFIX:-/opt/hermes-secretary}"
-HERMES_HOME="${HERMES_HOME:-/var/lib/hermes}"
 ENV_FILE="${ENV_FILE:-/etc/hermes-secretary/gateway.env}"
-HERMES_BIN="${HERMES_BIN:-/opt/hermes/venv/bin/hermes}"
-PYTHON_BIN="${PYTHON_BIN:-/opt/hermes/venv/bin/python}"
-OPENCODEX_PREFIX="/opt/opencodex"
-OPENCODEX_HOME="/var/lib/opencodex"
-OPENCODEX_BIN="${OPENCODEX_PREFIX}/bin/ocx"
 
-
-if [[ ! -x "${HERMES_BIN}" ]]; then
-  echo "Hermes executable not found at ${HERMES_BIN}; install Hermes before running this script." >&2
-  exit 1
-fi
-if [[ ! -x "${PYTHON_BIN}" ]]; then
-  PYTHON_BIN="$(command -v python3 || true)"
-fi
-if [[ -z "${PYTHON_BIN}" || ! -x "${PYTHON_BIN}" ]]; then
-  echo "Python 3 is required." >&2
-  exit 1
-fi
 if [[ ! -f "${ENV_FILE}" ]]; then
   echo "Create ${ENV_FILE} from gateway.env.example before installation." >&2
+  exit 1
+fi
+if [[ -L "${ENV_FILE}" ]]; then
+  echo "${ENV_FILE} must not be a symlink." >&2
+  exit 1
+fi
+if [[ "$(stat -c '%F' "${ENV_FILE}")" != "regular file" ]]; then
+  echo "${ENV_FILE} must be a regular file." >&2
+  exit 1
+fi
+if [[ "$(stat -c '%u' "${ENV_FILE}")" != "0" ]]; then
+  echo "${ENV_FILE} must be owned by root." >&2
   exit 1
 fi
 if [[ "$(stat -c '%a' "${ENV_FILE}")" != "600" ]]; then
@@ -42,30 +36,226 @@ if [[ "$(stat -c '%a' "${ENV_FILE}")" != "600" ]]; then
   exit 1
 fi
 
+# The operator file is trusted only after its ownership and mode have been
+# checked. Keep these roots explicit: systemd EnvironmentFile does not expand
+# HERMES_HOME.
+set -a
+# shellcheck disable=SC1090
+source "${ENV_FILE}"
+set +a
+HERMES_HOME="${HERMES_HOME:-/var/lib/hermes}"
+HERMES_BIN="${HERMES_BIN:-/opt/hermes/venv/bin/hermes}"
+PYTHON_BIN="${PYTHON_BIN:-/opt/hermes/venv/bin/python}"
+PI_REPO_ROOT="${PI_REPO_ROOT:-/var/lib/hermes-secretary/pi/repo}"
+PI_WORKTREE_ROOT="${PI_WORKTREE_ROOT:-/var/lib/hermes-secretary/pi/worktrees}"
+ARTIFACT_ROOT="${ARTIFACT_ROOT:-/var/lib/hermes-secretary/artifacts}"
+OBSIDIAN_VAULT="${OBSIDIAN_VAULT:-/var/lib/hermes-secretary/obsidian-vault}"
+export HERMES_HOME HERMES_BIN PYTHON_BIN
+export PI_REPO_ROOT PI_WORKTREE_ROOT ARTIFACT_ROOT OBSIDIAN_VAULT
+
+if [[ ! -x "${PYTHON_BIN}" ]]; then
+  PYTHON_BIN="$(command -v python3 || true)"
+fi
+if [[ -z "${PYTHON_BIN}" || ! -x "${PYTHON_BIN}" ]]; then
+  echo "Python 3 is required." >&2
+  exit 1
+fi
+export PYTHON_BIN
+
+# Update only non-secret runtime roots while preserving comments and all
+# operator-managed credentials.  Python is used here because the fallback
+# system interpreter is guaranteed to provide the standard library only.
+persist_env_value() {
+  local key="$1"
+  local value="$2"
+  "${PYTHON_BIN}" - "${ENV_FILE}" "${key}" "${value}" <<'PY'
+import os
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+key = sys.argv[2]
+value = sys.argv[3]
+if not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+    raise SystemExit(f"invalid environment key: {key}")
+if "\n" in value or "\r" in value:
+    raise SystemExit(f"invalid newline in {key}")
+
+text = path.read_text(encoding="utf-8")
+lines = text.splitlines(keepends=True)
+replacement = f"{key}={value}\n"
+assignment = re.compile(rf"^{re.escape(key)}=")
+replaced = False
+for index, line in enumerate(lines):
+    if assignment.match(line):
+        lines[index] = replacement
+        replaced = True
+if not replaced:
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    lines.append(replacement)
+path.write_text("".join(lines), encoding="utf-8")
+os.chmod(path, 0o600)
+PY
+  chown root:root "${ENV_FILE}"
+  chmod 0600 "${ENV_FILE}"
+}
+
+persist_env_value PI_REPO_ROOT "${PI_REPO_ROOT}"
+persist_env_value PI_WORKTREE_ROOT "${PI_WORKTREE_ROOT}"
+persist_env_value ARTIFACT_ROOT "${ARTIFACT_ROOT}"
+persist_env_value OBSIDIAN_VAULT "${OBSIDIAN_VAULT}"
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "git is required to install the Pi checkout." >&2
+  exit 1
+fi
+if ! git -C "${REPO_ROOT}" rev-parse --git-dir >/dev/null 2>&1; then
+  echo "REPO_ROOT is not a git checkout: ${REPO_ROOT}" >&2
+  exit 1
+fi
+
+VERSIONS_LOCK_FILE="${DESIGN_ROOT}/versions.lock.yml"
+if [[ ! -f "${VERSIONS_LOCK_FILE}" ]]; then
+  echo "missing Hermes version lock: ${VERSIONS_LOCK_FILE}" >&2
+  exit 1
+fi
+read_lock_value() {
+  local section="$1"
+  local field="$2"
+  local value
+  value="$(awk -v section="${section}" -v field="${field}" '
+    $0 ~ ("^" section ":") { inside = 1; next }
+    inside && $0 ~ /^[^[:space:]]/ { inside = 0 }
+    inside && $0 ~ ("^  " field ":") {
+      sub(/^[^:]*:[[:space:]]*/, "", $0)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+      gsub(/"/, "", $0)
+      print $0
+      exit
+    }
+  ' "${VERSIONS_LOCK_FILE}")"
+  if [[ -z "${value}" ]]; then
+    echo "versions.lock.yml is missing ${section}.${field}" >&2
+    exit 1
+  fi
+  printf '%s' "${value}"
+}
+LOCK_HERMES_VERSION="$(read_lock_value hermes version)"
+LOCK_HERMES_RELEASE="$(read_lock_value hermes release)"
+LOCK_HERMES_COMMIT="$(read_lock_value hermes commit | tr '[:upper:]' '[:lower:]')"
+
+if [[ ! -x "${HERMES_BIN}" ]]; then
+  echo "Hermes executable not found at ${HERMES_BIN}; install Hermes before running this script." >&2
+  exit 1
+fi
+if ! HERMES_VERSION_OUTPUT="$("${HERMES_BIN}" --version 2>&1)"; then
+  echo "Hermes executable failed its --version check: ${HERMES_BIN}" >&2
+  exit 1
+fi
+if [[ "${HERMES_VERSION_OUTPUT}" != *"${LOCK_HERMES_VERSION}"* ]]; then
+  echo "Hermes version mismatch: expected ${LOCK_HERMES_VERSION}; got ${HERMES_VERSION_OUTPUT}" >&2
+  exit 1
+fi
+if [[ "${HERMES_VERSION_OUTPUT}" != *"${LOCK_HERMES_RELEASE}"* ]]; then
+  echo "Hermes release mismatch: expected ${LOCK_HERMES_RELEASE}; got ${HERMES_VERSION_OUTPUT}" >&2
+  exit 1
+fi
+
+if [[ -n "${HERMES_SOURCE_COMMIT:-}" ]]; then
+  HERMES_ACTUAL_COMMIT="$(printf '%s' "${HERMES_SOURCE_COMMIT}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+elif [[ -n "${HERMES_SRC:-}" ]]; then
+  HERMES_ACTUAL_COMMIT="$(git -C "${HERMES_SRC}" rev-parse HEAD 2>/dev/null || true)"
+  HERMES_ACTUAL_COMMIT="$(printf '%s' "${HERMES_ACTUAL_COMMIT}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+else
+  echo "HERMES_SOURCE_COMMIT or HERMES_SRC is required to verify Hermes commit." >&2
+  exit 1
+fi
+if [[ "${HERMES_ACTUAL_COMMIT}" != "${LOCK_HERMES_COMMIT}" ]]; then
+  echo "Hermes source commit mismatch: expected ${LOCK_HERMES_COMMIT}; got ${HERMES_ACTUAL_COMMIT}" >&2
+  exit 1
+fi
+
 if ! id hermes >/dev/null 2>&1; then
   useradd --system --home-dir "${HERMES_HOME}" --create-home --shell /usr/sbin/nologin hermes
 fi
 
-install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}"
-install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/data"
-install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles"
-install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/plugins"
-install -d -o root -g root -m 0755 "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/policy" "${PREFIX}/lib"
+install -d -o hermes -g hermes -m 0750 \
+  "${HERMES_HOME}" "${HERMES_HOME}/data" "${HERMES_HOME}/profiles" \
+  "${HERMES_HOME}/plugins"
+CANONICAL_CONTROL_PLANE_HOME="/var/lib/hermes-secretary/control-plane"
+CONTROL_PLANE_HERMES_HOME="${CONTROL_PLANE_HERMES_HOME:-${CANONICAL_CONTROL_PLANE_HOME}}"
+if [[ "${CONTROL_PLANE_HERMES_HOME}" != "${CANONICAL_CONTROL_PLANE_HOME}" ]]; then
+  echo "CONTROL_PLANE_HERMES_HOME must be ${CANONICAL_CONTROL_PLANE_HOME}" >&2
+  exit 1
+fi
+install -d -o hermes -g hermes -m 0750 "${CONTROL_PLANE_HERMES_HOME}"
+persist_env_value CONTROL_PLANE_HERMES_HOME "${CONTROL_PLANE_HERMES_HOME}"
+for data_dir in calendar mail shared artifacts obsidian-vault pi; do
+  install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/data/${data_dir}"
+  install -d -o hermes -g hermes -m 0750 "/var/lib/hermes-secretary/${data_dir}"
+done
+install -d -o hermes -g hermes -m 0750 \
+  "${HERMES_HOME}/data/pi/repo" "${HERMES_HOME}/data/pi/worktrees" \
+  "/var/lib/hermes-secretary/pi" "${PI_WORKTREE_ROOT}" \
+  "$(dirname -- "${PI_REPO_ROOT}")" "${ARTIFACT_ROOT}" "${OBSIDIAN_VAULT}"
+install -d -o root -g root -m 0755 \
+  "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/policy" "${PREFIX}/lib"
+install -o root -g root -m 0644 "${VERSIONS_LOCK_FILE}" "${PREFIX}/versions.lock.yml"
 install -d -o root -g root -m 0755 /etc/hermes-secretary
 install -d -o root -g hermes -m 0750 /etc/hermes-secrets
-
-cp -a "${DESIGN_ROOT}/runtime/." "${PREFIX}/runtime/"
-install -d -o root -g root -m 0755 "${PREFIX}/config"
-cp -a "${DESIGN_ROOT}/config/." "${PREFIX}/config/"
-install -d -o root -g root -m 0755 "${PREFIX}/policy"
-cp -a "${DESIGN_ROOT}/policy/." "${PREFIX}/policy/"
+# Install the design package (runtime, config, policy, validator, schemas,
+# prompts) so the registry applier can validate Bot Admin changes in place.
+# Files the applier has written are listed in .registry-managed and are kept
+# unless REGISTRY_RESET=1.
+REGISTRY_MANIFEST="${PREFIX}/.registry-managed"
+design_excludes=(
+  --exclude=./.venv --exclude=node_modules --exclude=./tests --exclude=.git
+  --exclude=__pycache__ --exclude=.ruff_cache --exclude=./.codex-tmp --exclude=./.serena
+)
+if [[ -f "${REGISTRY_MANIFEST}" && "${REGISTRY_RESET:-0}" != "1" ]]; then
+  echo "Preserving Bot Admin registry changes listed in ${REGISTRY_MANIFEST}"
+  while IFS= read -r managed_path; do
+    [[ -n "${managed_path}" ]] && design_excludes+=("--exclude=./${managed_path}")
+  done < "${REGISTRY_MANIFEST}"
+elif [[ "${REGISTRY_RESET:-0}" == "1" ]]; then
+  rm -f "${REGISTRY_MANIFEST}"
+fi
+tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}" --no-same-owner -xf -
+chown -R root:root "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/policy"
+install -d -o hermes -g hermes -m 0750 \
+  "${CONTROL_PLANE_HERMES_HOME}/registry-requests"
+# Root-only store of approvals consumed by the registry applier.
+install -d -o root -g root -m 0700 /var/lib/hermes-secretary/registry-applier
 for package_name in calendar_adapter calendar_tool shared_reference jobs; do
   cp -a "${REPO_ROOT}/tools/Calendar-agent/${package_name}" "${PREFIX}/lib/"
 done
+for package_name in mail_tool mail_adapter; do
+  cp -a "${REPO_ROOT}/tools/Mail-agent/${package_name}" "${PREFIX}/lib/"
+done
+
+if [[ ! -e "${PI_REPO_ROOT}" ]]; then
+  git clone --depth 1 --single-branch "file://${REPO_ROOT}" "${PI_REPO_ROOT}"
+elif [[ ! -d "${PI_REPO_ROOT}/.git" ]]; then
+  echo "Pi repository path exists but is not a git checkout: ${PI_REPO_ROOT}" >&2
+  exit 1
+fi
+chown -R hermes:hermes "${PI_REPO_ROOT}"
+if ! runuser --user hermes -- git -C "${PI_REPO_ROOT}" rev-parse --git-dir >/dev/null; then
+  echo "Pi repository validation failed: ${PI_REPO_ROOT}" >&2
+  exit 1
+fi
+
 rm -rf "${HERMES_HOME}/plugins/secretary_invoke"
 for plugin_name in secretary_time secretary_calendar secretary_bridge; do
-  cp -a "${DESIGN_ROOT}/plugins/${plugin_name}" "${HERMES_HOME}/plugins/"
+  if [[ ! -d "${DESIGN_ROOT}/plugins/${plugin_name}" ]]; then
+    echo "missing bundled Hermes plugin: ${plugin_name}" >&2
+    exit 1
+  fi
 done
+# Copy every bundled plugin; runtime.config bounds discovery to toolset_catalog.
+cp -a "${DESIGN_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
 
 CURSOR_PLUGIN_SRC="${DESIGN_ROOT}/cursor/provider-plugin/cursor"
 if [[ ! -d "${CURSOR_PLUGIN_SRC}" ]]; then
@@ -182,6 +372,10 @@ source "${ENV_FILE}"
 set +a
 export HERMES_HOME
 export PYTHONPATH="${PREFIX}:${PREFIX}/lib${PYTHONPATH:+:${PYTHONPATH}}"
+cd "${PREFIX}"
+OPENCODEX_PREFIX="${OPENCODEX_PREFIX:-/opt/opencodex}"
+OPENCODEX_HOME="${OPENCODEX_HOME:-/var/lib/opencodex}"
+OPENCODEX_BIN="${OPENCODEX_BIN:-${OPENCODEX_PREFIX}/bin/ocx}"
 # Resolve the same registry-backed provider set used by preflight.  Explicit
 # legacy provider overrides participate in conditional readiness gates too.
 USED_PROVIDER_LIST="$("${PYTHON_BIN}" - <<'PY'
@@ -418,7 +612,11 @@ install -o root -g root -m 0644 \
 install -o root -g root -m 0644 \
   "${SCRIPT_DIR}/hermes-secretary-calendar-retention.timer" \
   /etc/systemd/system/hermes-secretary-calendar-retention.timer
+for registry_unit in hermes-secretary-registry-applier.service hermes-secretary-registry-applier.path; do
+  install -o root -g root -m 0644 "${SCRIPT_DIR}/${registry_unit}" "/etc/systemd/system/${registry_unit}"
+done
 systemctl daemon-reload
+systemctl enable --now hermes-secretary-registry-applier.path
 if [[ "${OPENCODEX_USED}" == "1" ]]; then
   systemctl enable opencodex.service
 fi

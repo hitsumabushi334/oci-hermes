@@ -1,8 +1,15 @@
 from pathlib import Path
 
+import yaml
 
 ROOT = Path(__file__).parents[1]
 SYSTEMD = ROOT / "deployment" / "systemd"
+
+HERMES_COMPATIBILITY = {
+    "hermes_version": "0.21.2",
+    "hermes_release": "2026.9.11",
+    "hermes_commit": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+}
 
 
 def test_all_primary_units_apply_baseline_hardening() -> None:
@@ -81,9 +88,87 @@ def test_oci_units_put_package_root_on_pythonpath() -> None:
     ):
         text = (ROOT / "deployment" / "oci" / name).read_text(encoding="utf-8")
         assert expected in text
+def test_oci_units_allow_pi_worktree_writes_and_installed_reads() -> None:
+    minimal = (ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service").read_text(
+        encoding="utf-8"
+    )
+    retention = (
+        ROOT / "deployment" / "oci" / "hermes-secretary-calendar-retention.service"
+    ).read_text(encoding="utf-8")
+
+    assert "ReadWritePaths=/var/lib/hermes-secretary/pi" in minimal
+    for text in (minimal, retention):
+        assert any(
+            line.startswith("ReadOnlyPaths=") and "/opt/hermes-secretary" in line
+            for line in text.splitlines()
+        )
+
+def test_oci_gateway_env_uses_canonical_runtime_defaults() -> None:
+    env = (ROOT / "deployment" / "oci" / "gateway.env.example").read_text(
+        encoding="utf-8"
+    )
+    expected = {
+        "PI_REPO_ROOT": "/var/lib/hermes-secretary/pi/repo",
+        "PI_WORKTREE_ROOT": "/var/lib/hermes-secretary/pi/worktrees",
+        "MAIL_REFERENCE_DB": "/var/lib/hermes-secretary/mail/references.db",
+        "SHARED_REFERENCE_DB": "/var/lib/hermes-secretary/shared/references.db",
+        "ARTIFACT_ROOT": "/var/lib/hermes-secretary/artifacts",
+        "OBSIDIAN_VAULT": "/var/lib/hermes-secretary/obsidian-vault",
+    }
+    for name, value in expected.items():
+        assert f"{name}={value}" in env
+
+
+def test_oci_minimal_unit_allows_canonical_artifact_and_vault_writes() -> None:
+    minimal = (ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        "ReadWritePaths=/var/lib/hermes-secretary/artifacts "
+        "/var/lib/hermes-secretary/obsidian-vault"
+    ) in minimal
+def test_smoke_test_accepts_pi_repository_from_oci_hermes_checkout() -> None:
+    smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    assert "PI_EXPECTED_COMMIT" not in smoke
+    assert 'runuser --user hermes -- git -C "${PI_REPO_ROOT}" rev-parse HEAD' in smoke
+    assert 'runuser --user hermes -- test -w "${PI_REPO_ROOT}"' in smoke
+    assert 'runuser --user hermes -- git -C "${PI_REPO_ROOT}" rev-parse --git-dir' in install
 
 
 def test_install_script_deploys_canonical_policy_directory() -> None:
     text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
-    assert 'cp -a "${DESIGN_ROOT}/policy/." "${PREFIX}/policy/"' in text
+    # policy/ ships inside the design package sync, which keeps files the
+    # Bot Admin registry applier has written (.registry-managed).
+    assert 'tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}"' in text
+    assert ".registry-managed" in text
     assert '"${PREFIX}/policy"' in text
+
+
+def test_install_script_copies_mail_agent_as_top_level_packages() -> None:
+    text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+
+    assert 'for package_name in mail_tool mail_adapter; do' in text
+    assert (
+        '"${REPO_ROOT}/tools/Mail-agent/${package_name}" "${PREFIX}/lib/"'
+        in text
+    )
+    assert 'export PYTHONPATH="${PREFIX}:${PREFIX}/lib' in text
+    assert 'cp -a "${REPO_ROOT}/tools/Mail-agent" "${PREFIX}/lib/"' not in text
+
+
+def test_deployed_plugin_manifests_pin_hermes_compatibility() -> None:
+    manifests = sorted((ROOT / "plugins").glob("*/plugin.yaml"))
+    assert manifests
+
+    for manifest_path in manifests:
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        assert manifest["compatibility"] == HERMES_COMPATIBILITY, manifest_path
+
+
+def test_oci_scripts_run_runtime_checks_from_installed_prefix() -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
+
+    assert 'cd "${PREFIX}"' in install
+    assert 'cd "${PREFIX}"' in smoke

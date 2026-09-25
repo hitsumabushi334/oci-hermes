@@ -1,0 +1,5 @@
+id: domain-resource
+kind: resource-template
+classification_ceiling: CONFIDENTIAL
+owner_scope: trusted_context
+operations: [read, list, create, update, delete]

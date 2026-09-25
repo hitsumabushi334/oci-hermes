@@ -1,0 +1,5 @@
+id: generic-specialist
+kind: profile-template
+role: specialist
+classification_ceiling: CONFIDENTIAL
+requires_approval_for: [external_write]

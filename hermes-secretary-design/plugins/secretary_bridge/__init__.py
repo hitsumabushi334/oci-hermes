@@ -3,11 +3,12 @@ from __future__ import annotations
 """Expose policy-checked Hermes Bot Chat delivery as a Hermes tool."""
 
 from collections.abc import Mapping
-from typing import Any, Callable
+from typing import Any
+
+from tools.registry import tool_error, tool_result
 
 from runtime.caller import CallerResolutionError, CallerResolver, resolve_caller_profile
 from runtime.router import RouterError, SpecialistMessenger
-from tools.registry import tool_error, tool_result
 
 MESSAGE_SPECIALIST_SCHEMA = {
     "name": "message_specialist",

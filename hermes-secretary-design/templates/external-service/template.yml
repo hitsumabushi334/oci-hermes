@@ -1,0 +1,5 @@
+id: external-service
+kind: profile-template
+role: specialist
+classification_ceiling: CONFIDENTIAL
+requires_approval_for: [send, update, delete, credential_change]

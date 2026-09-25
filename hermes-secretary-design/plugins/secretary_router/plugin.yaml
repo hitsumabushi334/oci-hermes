@@ -1,0 +1,10 @@
+name: secretary_router
+version: 1.0.0
+description: "Route general-gateway messages to policy-approved specialists via Jev, then return persona-rendered replies."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "0.21.2"
+  hermes_release: "2026.9.11"
+  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+provides_tools: []

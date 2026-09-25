@@ -10,6 +10,7 @@ from .service import CalendarService
 TOOL_NAMES = (
     "calendar_list_events",
     "calendar_get_event",
+    "calendar_resolve_reference",
     "calendar_create_event",
     "calendar_update_event",
     "calendar_delete_event",
@@ -58,6 +59,24 @@ class CalendarToolset:
                 external_event_id=str(arguments["external_event_id"])
                 if arguments.get("external_event_id")
                 else None,
+            )
+        elif name == "calendar_resolve_reference":
+            result = self.service.resolve_reference(
+                owner_user_id=str(arguments["owner_user_id"]),
+                relation=str(arguments.get("relation", "recent")),
+                operation_type=str(arguments["operation_type"])
+                if arguments.get("operation_type") is not None
+                else None,
+                reference_id=str(arguments["reference_id"])
+                if arguments.get("reference_id")
+                else None,
+                query=str(arguments["query"])
+                if arguments.get("query") is not None
+                else None,
+                calendar_id=str(arguments["calendar_id"])
+                if arguments.get("calendar_id") is not None
+                else None,
+                page_size=int(arguments.get("page_size", 5)),
             )
         elif name == "calendar_create_event":
             draft = EventDraft(

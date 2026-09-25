@@ -1,0 +1,14 @@
+name: secretary_shared_reference
+version: 1.0.0
+description: "Hermes bridge for typed, bounded cross-profile identity references."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "0.21.2"
+  hermes_release: "2026.9.11"
+  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+provides_tools:
+  - shared_reference_create
+  - shared_reference_resolve
+  - shared_reference_revoke
+  - shared_reference_list_recent

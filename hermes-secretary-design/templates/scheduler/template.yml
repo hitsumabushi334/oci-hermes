@@ -1,0 +1,6 @@
+id: scheduler
+kind: profile-template
+role: specialist
+classification_ceiling: CONFIDENTIAL
+schedule_source: hermes-cron
+requires_approval_for: [schedule_change]

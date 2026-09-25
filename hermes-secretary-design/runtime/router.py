@@ -54,6 +54,22 @@ def _load_profiles_document(path: str | Path | None = None) -> dict[str, Any]:
     return dict(loaded)
 
 
+def _load_callers_document(profiles_path: str | Path | None = None) -> dict[str, Any]:
+    """Load non-Hermes policy callers stored next to the profile policy."""
+    try:
+        path = _profiles_path(profiles_path).with_name("callers.yml")
+    except RouterError:
+        return {}
+    if not path.is_file():
+        return {}
+    try:
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise RouterError(f"caller policy could not be loaded: {path}") from exc
+    callers = loaded.get("callers") if isinstance(loaded, Mapping) else None
+    return dict(callers) if isinstance(callers, Mapping) else {}
+
+
 def _as_profile_mapping(document: Mapping[str, Any]) -> Mapping[str, Any]:
     profiles = document.get("profiles")
     if not isinstance(profiles, Mapping):
@@ -113,6 +129,7 @@ class SpecialistMessenger:
         hermes_home: str | None = None,
         profiles_document: Mapping[str, Any] | None = None,
         profiles_path: str | Path | None = None,
+        callers_document: Mapping[str, Any] | None = None,
     ) -> None:
         if timeout <= 0:
             raise ValueError("timeout must be positive")
@@ -127,6 +144,14 @@ class SpecialistMessenger:
             if profiles_document is not None
             else _load_profiles_document(profiles_path)
         )
+        # Non-Hermes callers (e.g. the Jev router layer).  An explicit profile
+        # document without callers keeps the historical profiles-only policy.
+        if callers_document is not None:
+            self.callers_document = dict(callers_document)
+        elif profiles_document is not None:
+            self.callers_document = {}
+        else:
+            self.callers_document = _load_callers_document(profiles_path)
         self._runner = runner or self._run_cli
 
     @classmethod
@@ -255,6 +280,19 @@ class SpecialistMessenger:
             classification=message_class,
         )
 
+    def check(
+        self,
+        target: str,
+        *,
+        classification: Any = _OMITTED,
+        caller_profile_id: str | None = None,
+    ) -> None:
+        """Raise RouterError when ``send`` would be denied by policy."""
+        message_class = _normalize_classification(
+            classification, field="message", omitted=classification is _OMITTED
+        )
+        self._validate_target_and_caller(target, caller_profile_id, message_class=message_class)
+
     def _validate_target_and_caller(
         self,
         target: str,
@@ -275,6 +313,8 @@ class SpecialistMessenger:
         if caller == "discussion_moa":
             raise RouterError("discussion_moa cannot be a message_specialist caller")
         caller_profile = profiles.get(caller)
+        if not isinstance(caller_profile, Mapping):
+            caller_profile = self.callers_document.get(caller)
         if not isinstance(caller_profile, Mapping):
             raise RouterError(f"caller profile is not allowed: {caller}")
 

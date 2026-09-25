@@ -1,0 +1,5 @@
+id: readonly-researcher
+kind: profile-template
+role: researcher
+classification_ceiling: CONFIDENTIAL
+write_access: false

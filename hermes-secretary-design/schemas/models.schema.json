@@ -57,6 +57,23 @@
       "additionalProperties": {
         "$ref": "#/$defs/moaPolicy"
       }
+    },
+    "service_models": {
+      "type": "object",
+      "description": "Model policies for oci-hermes services that are not Hermes Profiles/Bots.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "default_alias"
+        ],
+        "properties": {
+          "default_alias": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+@[1-9][0-9]*$"
+          }
+        }
+      }
     }
   },
   "$defs": {

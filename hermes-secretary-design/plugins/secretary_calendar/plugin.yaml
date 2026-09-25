@@ -1,11 +1,16 @@
 name: secretary_calendar
 version: 1.0.0
-description: "Hermes bridge for the existing CalendarService and its five composite tools."
+description: "Hermes bridge for the existing CalendarService and its six composite tools."
 author: Hermes Secretary
 kind: standalone
+compatibility:
+  hermes_version: "0.21.2"
+  hermes_release: "2026.9.11"
+  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
 provides_tools:
   - calendar_list_events
   - calendar_get_event
   - calendar_create_event
+  - calendar_resolve_reference
   - calendar_update_event
   - calendar_delete_event

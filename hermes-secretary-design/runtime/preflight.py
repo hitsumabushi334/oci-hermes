@@ -3,9 +3,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
-from copy import deepcopy
+import subprocess
 from collections.abc import Mapping
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,160 @@ class PreflightError(ValueError):
 
 _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 _ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
+_VERSIONS_LOCK_PATH = _CONFIG_DIR.parent / "versions.lock.yml"
+_HERMES_VERSION_TIMEOUT_SECONDS = 10
+
+
+def _lock_hermes_pin() -> tuple[str, str, str]:
+    document = _load_yaml_document(_VERSIONS_LOCK_PATH, "versions.lock.yml")
+    hermes = document.get("hermes")
+    if not isinstance(hermes, Mapping):
+        raise PreflightError("versions.lock.yml must define a hermes mapping")
+
+    values: list[str] = []
+    for field in ("version", "release", "commit"):
+        value = str(hermes.get(field, "")).strip()
+        if not value:
+            raise PreflightError(f"versions.lock.yml hermes.{field} is required")
+        values.append(value)
+    return values[0], values[1], values[2].lower()
+
+
+def _pin_token_matches(output: str, expected: str, *, allow_v_prefix: bool = False) -> bool:
+    prefix = "v?" if allow_v_prefix else ""
+    pattern = rf"(?<![0-9A-Za-z_.-]){prefix}{re.escape(expected)}(?![0-9A-Za-z_.-])"
+    return re.search(pattern, output, flags=re.IGNORECASE) is not None
+
+
+def _validate_hermes_binary(
+    binary: str,
+    *,
+    expected_version: str,
+    expected_release: str,
+) -> str:
+    resolved_binary = binary
+    binary_path = Path(binary).expanduser()
+    if not binary_path.is_file():
+        resolved_binary = shutil.which(binary) or ""
+    if not resolved_binary:
+        raise PreflightError(
+            f"HERMES_BIN does not exist or is not executable: {binary}"
+        )
+
+    try:
+        completed = subprocess.run(
+            [resolved_binary, "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=_HERMES_VERSION_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PreflightError(f"could not execute HERMES_BIN for version check: {exc}") from exc
+    if completed.returncode != 0:
+        output = (completed.stdout or "") + (completed.stderr or "")
+        raise PreflightError(
+            f"HERMES_BIN --version failed with exit code {completed.returncode}: "
+            f"{output.strip()}"
+        )
+
+    output = f"{completed.stdout or ''}\n{completed.stderr or ''}"
+    version_match = re.search(
+        r"\bHermes(?:\s+Agent)?\s+v?([0-9]+(?:\.[0-9]+)+)\b",
+        output,
+        flags=re.IGNORECASE,
+    )
+    if version_match and version_match.group(1) != expected_version:
+        raise PreflightError(
+            f"Hermes version mismatch: expected {expected_version}, "
+            f"got {version_match.group(1)}"
+        )
+    if not _pin_token_matches(output, expected_version, allow_v_prefix=True):
+        raise PreflightError(
+            f"Hermes version mismatch: expected {expected_version}; "
+            "HERMES_BIN --version did not report the pinned version"
+        )
+
+    release_match = re.search(
+        r"\brelease(?:\s+date)?\s*[:=]?\s*v?([0-9]{4}\.[0-9]+\.[0-9]+)\b",
+        output,
+        flags=re.IGNORECASE,
+    )
+    if release_match and release_match.group(1) != expected_release.removeprefix("v"):
+        raise PreflightError(
+            f"Hermes release mismatch: expected {expected_release}, "
+            f"got {release_match.group(1)}"
+        )
+    if not _pin_token_matches(output, expected_release.removeprefix("v"), allow_v_prefix=True):
+        raise PreflightError(
+            f"Hermes release mismatch: expected {expected_release}; "
+            "HERMES_BIN --version did not report the pinned release"
+        )
+    return resolved_binary
+
+
+def _read_hermes_source_commit(env: Mapping[str, str]) -> str:
+    configured_commit = str(env.get("HERMES_SOURCE_COMMIT", "")).strip()
+    if configured_commit:
+        return configured_commit
+
+    source = str(env.get("HERMES_SRC", "")).strip()
+    if not source:
+        raise PreflightError(
+            "HERMES_SOURCE_COMMIT or HERMES_SRC is required to verify Hermes commit"
+        )
+    source_path = Path(source).expanduser()
+    if not source_path.is_dir():
+        raise PreflightError(f"HERMES_SRC does not exist: {source}")
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(source_path), "rev-parse", "HEAD"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=_HERMES_VERSION_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PreflightError(f"could not read Hermes source commit: {exc}") from exc
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        raise PreflightError(f"could not read Hermes source commit: {detail}")
+    commit = (completed.stdout or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
+        raise PreflightError("git -C HERMES_SRC returned an invalid Hermes commit")
+    return commit
+
+
+def validate_hermes_version(env: Mapping[str, str] | None = None) -> None:
+    """Verify the configured Hermes binary and source match versions.lock.yml."""
+    values = env if env is not None else os.environ
+    binary = str(values.get("HERMES_BIN", "")).strip()
+    if not binary:
+        return
+
+    expected_version, expected_release, expected_commit = _lock_hermes_pin()
+    binary_path = Path(binary).expanduser()
+    binary_available = binary_path.is_file() or shutil.which(binary) is not None
+    try:
+        _validate_hermes_binary(
+            binary,
+            expected_version=expected_version,
+            expected_release=expected_release,
+        )
+    except PreflightError:
+        if (
+            not binary_available
+            and str(values.get("HERMES_PREFLIGHT_ALLOW_MISSING", "")).strip() == "1"
+        ):
+            return
+        raise
+
+    actual_commit = _read_hermes_source_commit(values)
+    if actual_commit.lower() != expected_commit:
+        raise PreflightError(
+            f"Hermes commit mismatch: expected {expected_commit}, got {actual_commit}"
+        )
+
 _LEGACY_PROVIDER_MAP = {
     "openai-api": "opencodex",
     "openai-codex": "opencodex",
@@ -441,6 +597,7 @@ def validate_environment(
     require_api_server_key: bool = False,
 ) -> dict[str, str | int | bool]:
     values = env if env is not None else os.environ
+    validate_hermes_version(values)
     for name in (
         "DISCORD_BOT_TOKEN",
         "DISCORD_GUILD_ID",
