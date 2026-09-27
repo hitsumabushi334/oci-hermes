@@ -1,11 +1,17 @@
 model: jev-latest
 api_key_env: TYPESAFE_API_KEY
-threshold: 0.6
+initial_threshold: 0.6
+switch_threshold: 0.8
+domain_change_threshold: 0.8
+domain_change_target_threshold: 0.6
 timeout_seconds: 3.0
 history_messages: 4
+handoff_max_messages: 6
+handoff_max_chars: 6000
 entry_profile: general
 caller_profile: router
 instructions: 担当を一つ選ぶ
+domain_change_instructions: 直前の担当は「{current}」（{description}）。最新の依頼は、この担当の能力範囲を明確に離れ、別の担当の能力を必要とするか
 candidates:
   general: 担当が不明、または複数の担当にまたがる依頼
   calendar: 予定・空き確認・カレンダー登録や変更

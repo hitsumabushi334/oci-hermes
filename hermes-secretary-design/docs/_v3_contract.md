@@ -43,6 +43,15 @@ There is no official non-Bot-Chat toolset named `message_agent`. Do not POST `/p
 - `HERMES_PROFILE`, `HERMES_ACTIVE_PROFILE`, and `HERMES_BOT_NAME` are **not** authorization sources.
 - Env for transport only: `HERMES_HOME`, `HERMES_BIN` (default `hermes`), timeout seconds
 - **Never** write `state.db`. Never spawn agent loop.
+- `conversation_hint` goes only into the new user turn (the `--query-file` payload), as `[conversation_hint]…[/conversation_hint]` followed by `Current user request:` and the message. Never into the system prompt, tools, argv, or earlier Bot Chat history (prefix-cache stability). Hint markers inside the hint are defused.
+
+### General Router (sticky routing)
+
+- `plugins/secretary_router` + `router_layer`: `pre_gateway_dispatch` runs **before** Hermes authorization at v2026.9.11 (`gateway/run_inbound.py`). The router first calls Hermes' own `_is_user_authorized_for_source`; unauthorized, bot-authored, or paused (`agent.estop`) turns get no state, no Jev call, and no dispatch.
+- Routing state per (platform, chat_id, thread_id): `current_target` (None | general | specialist). Thresholds in `config/router.yml`: `initial_threshold` 0.6 (legacy `threshold`), `switch_threshold` 0.8, `domain_change_threshold` 0.8 with `domain_change_target_threshold` 0.6 (noul question in the same System One request). Classifier failure keeps the current target; with none, General.
+- General is never a `message_specialist` target: General turns return to the normal gateway flow (a specialist → General switch uses `rewrite` to carry the handoff).
+- Handoff only on a target change, deterministic and bounded (`handoff_max_messages` 6, `handoff_max_chars` 6000), with `USER:` / `ASSISTANT via <profile>:` provenance. No LLM summarizer.
+- Routing state and the handoff buffer are process-local and lost on restart. No conversation DB, no state.db writes, no Shared Reference Registry use.
 
 Default allow from env is NOT calendar,researcher-only; load policy file.
 

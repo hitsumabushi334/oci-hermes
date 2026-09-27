@@ -47,6 +47,14 @@ def _install_registry_helpers(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "tools.registry", registry)
 
 
+class _AuthorizedGateway:
+    def _is_user_authorized_for_source(self, source) -> bool:
+        return True
+
+
+GATEWAY = _AuthorizedGateway()
+
+
 class _Context:
     def __init__(self) -> None:
         self.tools: dict[str, dict] = {}
@@ -64,11 +72,17 @@ def _event(text: str, *, chat_id: str = "general-1", thread_id: str | None = "th
     return SimpleNamespace(text=text, source=source)
 
 
+def _distribution(target: str, probability: float) -> dict[str, float]:
+    """One Jev choice distribution: the rest of the mass goes to the other side."""
+    other = "calendar" if target == "general" else "general"
+    return {target: probability, other: round(1 - probability, 6)}
+
+
 def _decision(target: str, probability: float = 0.9) -> RoutingDecision:
     return RoutingDecision(
         target=target,
         probability=probability,
-        probabilities={target: probability},
+        probabilities=_distribution(target, probability),
         fallback=False,
         reason="confident",
     )
@@ -96,14 +110,14 @@ def test_registered_router_dispatches_without_test_injection() -> None:
     plugin = _load_plugin("secretary_router")
     ran: list = []
     plugin.configure(
-        decider=lambda message, history=None: _decision("calendar"),
+        decider=lambda message, history=None, current_target=None: _decision("calendar"),
         job_runner=ran.append,
     )
     context = _Context()
     plugin.register(context)
     [hook] = context.hooks["pre_gateway_dispatch"]
 
-    assert hook(event=_event("明日の予定"), gateway=None, session_store=None) == {"action": "skip"}
+    assert hook(event=_event("明日の予定"), gateway=GATEWAY, session_store=None) == {"action": "skip"}
     assert _wait_for(lambda: len(ran) == 1)
     assert ran[0].target == "calendar"
 
@@ -124,12 +138,12 @@ def test_policy_denied_target_is_not_skipped() -> None:
     """Break caught: a target that rejects the router's classification swallows the message."""
     plugin = _load_plugin("secretary_router")
     jobs: list = []
-    plugin.configure(decider=lambda message, history=None: _decision("pi"), dispatcher=jobs.append)
+    plugin.configure(decider=lambda message, history=None, current_target=None: _decision("pi"), dispatcher=jobs.append)
     context = _Context()
     plugin.register(context)
     [hook] = context.hooks["pre_gateway_dispatch"]
 
-    assert hook(event=_event("リポジトリを直して"), gateway=None, session_store=None) is None
+    assert hook(event=_event("リポジトリを直して"), gateway=GATEWAY, session_store=None) is None
     assert jobs == []
 
 
@@ -145,7 +159,7 @@ def test_recent_thread_messages_are_passed_as_history() -> None:
     plugin = _load_plugin("secretary_router")
     seen: list = []
 
-    def decider(message, history=None):
+    def decider(message, history=None, current_target=None):
         seen.append((message, list(history or [])))
         return _decision("general", 0.3)
 
@@ -154,9 +168,9 @@ def test_recent_thread_messages_are_passed_as_history() -> None:
     plugin.register(context)
     [hook] = context.hooks["pre_gateway_dispatch"]
 
-    hook(event=_event("会議を登録して"), gateway=None, session_store=None)
-    hook(event=_event("それを明日にずらして"), gateway=None, session_store=None)
-    hook(event=_event("別スレッド", thread_id="other"), gateway=None, session_store=None)
+    hook(event=_event("会議を登録して"), gateway=GATEWAY, session_store=None)
+    hook(event=_event("それを明日にずらして"), gateway=GATEWAY, session_store=None)
+    hook(event=_event("別スレッド", thread_id="other"), gateway=GATEWAY, session_store=None)
 
     assert seen[1] == ("それを明日にずらして", ["会議を登録して"])
     assert seen[2] == ("別スレッド", [])
@@ -309,7 +323,7 @@ def test_zero_history_setting_sends_no_history() -> None:
 
     def classify(*, state, candidates, instructions):
         seen.append(state)
-        return {"calendar": 0.9}
+        return {"calendar": 0.9, "general": 0.1}
 
     decide("今日", client=SimpleNamespace(classify=classify), config=_config(history_messages=0), history=["昨日"])
 

@@ -1,18 +1,26 @@
 from __future__ import annotations
 
-"""Route general-gateway messages to policy-approved specialists via Jev."""
+"""Route general-gateway messages to policy-approved specialists via Jev.
 
+Routing is sticky per Discord thread: the thread keeps its current agent until
+Jev gives strong evidence for another one, and only a switch carries a bounded
+handoff of the thread's recent turns.  Hermes sessions and Bot Chats stay the
+canonical conversation state; the per-thread state here is process-local
+routing metadata plus a small transport buffer, and is lost on restart.
+"""
+
+import hashlib
 import logging
 import queue
 import subprocess
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from typing import Any
 
 from router_layer import RoutingDecision, load_router_config
-from runtime.router import RouterError, SpecialistMessenger
+from runtime.router import RouterError, SpecialistMessenger, format_conversation_hint
 
 logger = logging.getLogger("oci_hermes.router")
 
@@ -20,12 +28,48 @@ ROUTED_CLASSIFICATION = "CONFIDENTIAL"
 DISCORD_CHUNK_CHARS = 1900
 DISPATCH_WORKERS = 2
 DISPATCH_MAX_PENDING = 8
+MAX_TRACKED_THREADS = 512
 
 _DECIDER: Callable[..., RoutingDecision] | None = None
 _DISPATCHER: Callable[[Any], None] | None = None
 _JOB_RUNNER: Callable[[Any], None] | None = None
-_HISTORY: dict[tuple[str, str, str], deque[str]] = {}
-_HISTORY_LOCK = threading.Lock()
+_STATE_LOCK = threading.Lock()
+
+
+class TurnEntry:
+    """One handoff line; an assistant entry is reserved at dispatch and filled on reply.
+
+    Text is stored clipped to the handoff budget, so the buffer stays bounded.
+    """
+
+    __slots__ = ("max_chars", "profile", "role", "text")
+
+    def __init__(self, role: str, profile: str | None, text: str | None, *, max_chars: int) -> None:
+        self.role = role
+        self.profile = profile
+        self.max_chars = max_chars
+        self.text: str | None = None
+        if text is not None:
+            self.record(text)
+
+    def record(self, text: str) -> None:
+        self.text = text[: self.max_chars]
+
+
+class ThreadState:
+    """Routing state of one (platform, chat_id, thread_id) conversation lane."""
+
+    def __init__(self, *, history_messages: int, handoff_messages: int) -> None:
+        self.current_target: str | None = None
+        self.turn = 0
+        self.last_switch_turn: int | None = None
+        # Recent user messages for the Jev state only.
+        self.history: deque[str] = deque(maxlen=history_messages)
+        # Room for reserved replies that have not arrived yet.
+        self.transcript: deque[TurnEntry] = deque(maxlen=2 * max(handoff_messages, 1))
+
+
+_THREADS: OrderedDict[tuple[str, str, str], ThreadState] = OrderedDict()
 
 
 class RouteJob:
@@ -44,6 +88,8 @@ class RouteJob:
         chat_id: str,
         thread_id: str | None,
         decision: RoutingDecision,
+        conversation_hint: str | None = None,
+        reply_slot: TurnEntry | None = None,
     ) -> None:
         self.target = target
         self.message = message
@@ -51,6 +97,8 @@ class RouteJob:
         self.chat_id = chat_id
         self.thread_id = thread_id
         self.decision = decision
+        self.conversation_hint = conversation_hint
+        self.reply_slot = reply_slot
 
 
 class BoundedDispatcher:
@@ -96,21 +144,25 @@ def configure(
     decider: Callable[..., RoutingDecision] | None = None,
     dispatcher: Callable[[RouteJob], None] | None = None,
     job_runner: Callable[[RouteJob], None] | None = None,
+    reset_state: bool = True,
 ) -> None:
     global _DECIDER, _DISPATCHER, _JOB_RUNNER
     _DECIDER = decider
     _DISPATCHER = dispatcher
     _JOB_RUNNER = job_runner
-    with _HISTORY_LOCK:
-        _HISTORY.clear()
+    if reset_state:
+        with _STATE_LOCK:
+            _THREADS.clear()
 
 
-def _default_decider(message: str, history=None) -> RoutingDecision:
+def _default_decider(message: str, history=None, current_target=None) -> RoutingDecision:
     from router_layer import TypeSafeJevClient, decide
 
     config = load_router_config()
     client = TypeSafeJevClient.from_environment(config)
-    return decide(message, client=client, config=config, history=history)
+    return decide(
+        message, client=client, config=config, history=history, current_target=current_target
+    )
 
 
 def default_messenger() -> SpecialistMessenger:
@@ -198,6 +250,7 @@ def run_job(
             target=job.target,
             message=job.message,
             classification=ROUTED_CLASSIFICATION,
+            conversation_hint=job.conversation_hint,
         )
     except Exception as exc:
         result = {"success": False, "status": f"error:{type(exc).__name__}", "output": ""}
@@ -205,6 +258,7 @@ def run_job(
     status = str(result.get("status") or ("completed" if result.get("success") else "failed"))
     if result.get("success"):
         output = str(result.get("output") or "")
+        _fill_reply(job, output)
         text = renderer.render(output) if renderer is not None else output
     else:
         text = f"{job.target} への依頼は完了しませんでした（status={status}）。"
@@ -219,24 +273,118 @@ def run_job(
     )
 
 
-def _history_key(source: Any) -> tuple[str, str, str]:
+def _history_key(source: Any, *, per_user: bool = False) -> tuple[str, str, str]:
+    lane = str(getattr(source, "thread_id", "") or "")
+    user_id = str(getattr(source, "user_id", "") or "")
+    if per_user and user_id:
+        lane = f"{lane}|user:{user_id}"
     return (
         str(getattr(source, "platform", "") or ""),
         str(getattr(source, "chat_id", "") or ""),
-        str(getattr(source, "thread_id", "") or ""),
+        lane,
     )
 
 
-def _recent_history(key: tuple[str, str, str]) -> list[str]:
-    with _HISTORY_LOCK:
-        return list(_HISTORY.get(key, ()))
+def _per_user(gateway: Any, source: Any) -> bool:
+    """Mirror Hermes' session isolation (``gateway/session.py`` build_session_key).
+
+    By default a thread is shared by its participants while a channel root is
+    one session per participant, so one user's sticky agent never captures
+    another user's messages at the channel root.
+    """
+    if getattr(source, "chat_type", None) == "dm":
+        return False
+    config = getattr(gateway, "config", None)
+    if getattr(source, "thread_id", None):
+        return bool(getattr(config, "thread_sessions_per_user", False))
+    return bool(getattr(config, "group_sessions_per_user", True))
 
 
-def _remember(key: tuple[str, str, str], message: str, limit: int) -> None:
-    if limit <= 0:
+def _thread_state(key: tuple[str, str, str], config: Any) -> ThreadState:
+    """Caller holds ``_STATE_LOCK``.  Least recently used threads are forgotten."""
+    state = _THREADS.get(key)
+    if state is None:
+        state = ThreadState(
+            history_messages=config.history_messages,
+            handoff_messages=config.handoff_max_messages,
+        )
+        _THREADS[key] = state
+    _THREADS.move_to_end(key)
+    while len(_THREADS) > MAX_TRACKED_THREADS:
+        _THREADS.popitem(last=False)
+    return state
+
+
+def _fill_reply(job: RouteJob, text: str) -> None:
+    if job.reply_slot is None or not text.strip():
         return
-    with _HISTORY_LOCK:
-        _HISTORY.setdefault(key, deque(maxlen=limit)).append(message)
+    with _STATE_LOCK:
+        job.reply_slot.record(text)
+
+
+def _origin_label(source: Any) -> str:
+    platform = getattr(source, "platform", "")
+    platform = str(getattr(platform, "value", platform) or "")
+    raw = ":".join(_history_key(source))
+    opaque = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    return f"Origin: {platform.title()} General thread {opaque}"
+
+
+def _build_handoff(state: ThreadState, source: Any, config: Any) -> str | None:
+    """Deterministic, bounded handoff: newest turns first, oldest dropped at the limits.
+
+    Caller holds ``_STATE_LOCK``.  Reserved replies that have not arrived are
+    skipped, so the lines stay in thread order.
+    """
+    budget = config.handoff_max_chars
+    blocks: list[str] = []
+    for entry in reversed(state.transcript):
+        if len(blocks) >= config.handoff_max_messages or budget <= 0:
+            break
+        if not entry.text:
+            continue
+        header = "USER:" if entry.role == "user" else f"ASSISTANT via {entry.profile}:"
+        text = entry.text.strip()
+        room = budget - len(header) - 2
+        if len(text) > room:
+            if blocks or room <= 1:
+                break
+            text = text[: room - 1] + "…"
+        block = f"{header}\n{text}"
+        blocks.append(block)
+        budget -= len(block) + 1
+    if not blocks:
+        return None
+    return "\n".join([_origin_label(source), *reversed(blocks)])
+
+
+def _authorized(gateway: Any, source: Any) -> bool:
+    """Hermes runs ``pre_gateway_dispatch`` before its own authorization.
+
+    The router acts only for senders Hermes itself would admit, using Hermes'
+    own check; anything else is left to the normal (denying) gateway path.
+    Bot-authored messages are left to Hermes' bot loop guard, and a global
+    ``hermes pause`` blocks routed turns as it blocks General's.
+    """
+    if getattr(source, "is_bot", False):
+        return False
+    check = getattr(gateway, "_is_user_authorized_for_source", None)
+    if not callable(check):
+        return False
+    try:
+        if check(source) is not True:
+            return False
+    except Exception as exc:
+        logger.warning("router_auth_check_failed error=%s", type(exc).__name__)
+        return False
+    try:
+        from agent.estop import paused_reply
+    except ImportError:
+        return True
+    try:
+        return paused_reply() is None
+    except Exception:
+        return False
 
 
 def _dispatcher() -> Callable[[RouteJob], None]:
@@ -246,8 +394,35 @@ def _dispatcher() -> Callable[[RouteJob], None]:
     return _DISPATCHER
 
 
+def _stay_with_general(
+    key: tuple[str, str, str],
+    source: Any,
+    message: str,
+    decision: RoutingDecision,
+    current: str | None,
+    config: Any,
+) -> dict[str, str] | None:
+    """General handles the turn through the normal gateway flow, never as a job."""
+    with _STATE_LOCK:
+        state = _thread_state(key, config)
+        leaving_specialist = current not in (None, config.entry_profile)
+        hint = _build_handoff(state, source, config) if leaving_specialist else None
+        state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
+        # A classifier failure is not a routing decision: an unrouted thread stays unrouted.
+        if not (decision.fallback and decision.reason != "below_threshold"):
+            state.turn += 1
+            if state.current_target != config.entry_profile:
+                state.last_switch_turn = state.turn
+            state.current_target = config.entry_profile
+    logger.info("router_general reason=%s handoff=%s", decision.reason, hint is not None)
+    if hint is None:
+        return None
+    # Routed turns never entered General's session; carry them in this user turn.
+    return {"action": "rewrite", "text": format_conversation_hint(hint, message)}
+
+
 def _pre_gateway_dispatch(*, event, gateway, session_store) -> dict[str, str] | None:
-    del gateway, session_store
+    del session_store
     try:
         source = getattr(event, "source", None)
         if getattr(source, "profile", None) != "general":
@@ -257,26 +432,67 @@ def _pre_gateway_dispatch(*, event, gateway, session_store) -> dict[str, str] | 
             return None
         if message.lstrip().startswith("/"):
             return None
+        # Before any state, Jev call or dispatch: this hook runs ahead of Hermes auth.
+        if not _authorized(gateway, source):
+            return None
 
         config = load_router_config()
-        key = _history_key(source)
-        history = _recent_history(key)
-        _remember(key, message, config.history_messages)
+        key = _history_key(source, per_user=_per_user(gateway, source))
+        with _STATE_LOCK:
+            state = _thread_state(key, config)
+            history = list(state.history)
+            current = state.current_target
+            state.history.append(message)
 
-        decision = (_DECIDER or _default_decider)(message, history=history)
-        if decision.target == config.entry_profile or decision.fallback:
-            return None
-        # Refuse to skip a message the target would reject; General keeps it.
-        default_messenger().check(decision.target, classification=ROUTED_CLASSIFICATION)
+        decision = (_DECIDER or _default_decider)(
+            message, history=history, current_target=current
+        )
+        target = decision.target
+        if target == config.entry_profile:
+            return _stay_with_general(key, source, message, decision, current, config)
+
+        try:
+            # Refuse to skip a message the target would reject; General keeps it.
+            default_messenger().check(target, classification=ROUTED_CLASSIFICATION)
+        except RouterError:
+            with _STATE_LOCK:
+                state = _thread_state(key, config)
+                state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
+                if target == current:
+                    # The sticky agent was removed or forbidden: start the thread over.
+                    state.current_target = None
+            raise
+
+        switched = target != current
+        with _STATE_LOCK:
+            state = _thread_state(key, config)
+            hint = _build_handoff(state, source, config) if switched else None
+            state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
+            slot = TurnEntry("assistant", target, None, max_chars=config.handoff_max_chars)
+            state.transcript.append(slot)
         _dispatcher()(
             RouteJob(
-                target=decision.target,
+                target=target,
                 message=message,
                 platform=getattr(source, "platform", ""),
                 chat_id=getattr(source, "chat_id", ""),
                 thread_id=getattr(source, "thread_id", None),
                 decision=decision,
+                conversation_hint=hint,
+                reply_slot=slot,
             )
+        )
+        with _STATE_LOCK:
+            state.turn += 1
+            if switched:
+                state.last_switch_turn = state.turn
+            state.current_target = target
+        logger.info(
+            "router_dispatch target=%s reason=%s switched=%s handoff=%s",
+            target,
+            decision.reason,
+            switched,
+            hint is not None,
         )
         return {"action": "skip"}
     except RouterError as exc:

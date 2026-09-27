@@ -142,7 +142,7 @@ def test_unknown_labels_are_ignored_and_empty_result_falls_back() -> None:
 
 
 def test_recent_history_is_included_in_classifier_state() -> None:
-    jev = _FakeJev({"calendar": 0.9})
+    jev = _FakeJev({"calendar": 0.9, "general": 0.1})
 
     decide("それを明日にずらして", client=jev, config=_config(), history=["会議を登録して", "登録しました"])
 

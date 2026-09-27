@@ -42,7 +42,7 @@ Hermes が Profile/Bot、session、memory、Bot Chat、`delegate_task`、Worker/
 5. `state.db` は Hermes が所有する。oci-hermes plugin、bridge、sidecar、policy renderer は state DB を write しない。
 6. Shared Reference は Cross-Bot Resource Identity だけを持ち、conversation、memory、Mail本文、Calendar全量をコピーしない。
 7. Cron、Kanban、delegation、Gateway、Bot Chat の実装を oci-hermes で二重化しない。Version set と runtime capability inventory を昇格前に検証する。
-8. General チャンネルの投稿は、Router 層（`router_layer/`、`config/router.yml`）が TypeSafe AI の Jev で担当を判定する。最上位確率が 0.6 以上で担当が1つなら、`policy/callers.yml` に登録した `router` 呼び出し元として担当の Bot Chat へ送る。それ以外、および判定の失敗とタイムアウトでは General が処理する。`ops` と `bot_admin` は機密区分の上限が INTERNAL なので Router の候補に含めず、General 経由で扱う。
+8. General チャンネルの投稿は、Router 層（`router_layer/`、`config/router.yml`）が TypeSafe AI の Jev で担当を判定する。担当は Discord スレッドごとに固定する。最初の判定は最上位確率 0.6 以上で担当を決め、以後は別の担当が 0.8 以上か、明確な領域の変化（noul 0.8 以上かつ候補 0.6 以上）のときだけ切り替える。専門 Profile へは `policy/callers.yml` に登録した `router` 呼び出し元として担当の Bot Chat へ送り、切り替えたターンだけ直近の会話を上限付きで引き継ぐ。General が担当のとき、および担当なしで判定が失敗したときは General が処理する。Hermes は Router のフックを認可より前に呼ぶため、Router は Hermes 自身の認可判定を通った投稿だけを扱う。詳細は `architecture/architecture.md` の Router 層を参照。`ops` と `bot_admin` は機密区分の上限が INTERNAL なので Router の候補に含めず、General 経由で扱う。
 9. ユーザー向けの最終応答は Persona（Gemini 3.8 Flash と `japanese-tech-writing`）が整形する。Bot 間の応答は書き換えない。日付、時刻、ID、URL が失われる書き換えは破棄し、原文を送る。
 
 ## Apply 順序

@@ -1,16 +1,16 @@
-# Graph Report - oci-hermes  (2026-09-13)
+# Graph Report - oci-hermes  (2026-09-26)
 
 ## Corpus Check
-- 168 files · ~101,741 words
+- 241 files · ~146,480 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 2866 nodes · 4021 edges · 229 communities (198 shown, 31 thin omitted)
-- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 94 edges (avg confidence: 0.73)
+- 3893 nodes · 6497 edges · 288 communities (242 shown, 46 thin omitted)
+- Extraction: 97% EXTRACTED · 3% INFERRED · 0% AMBIGUOUS · INFERRED: 199 edges (avg confidence: 0.64)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `864dafbc`
+- Built from commit: `5edc2fbf`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -21,7 +21,7 @@
 - properties
 - PendingRunLedger
 - Profile Policies Cluster 5
-- models.schema.json
+- properties
 - Validation Tests Cluster 7
 - Profile Policies Cluster 8
 - Schema Contracts Cluster 9
@@ -40,10 +40,10 @@
 - oci-hermes v3.0 cross-slice contract (LOCKED)
 - v2.3 から v3.0 への移行
 - CursorBridgeServer
-- Schema Contracts Cluster 25
+- properties
 - API Contracts Cluster 26
 - Profile Policies Cluster 27
-- enum
+- actor
 - Schema Contracts Cluster 29
 - required
 - Cursor Runtime Cluster 31
@@ -63,16 +63,16 @@
 - Hermes Secretary Design Architecture Architecture
 - required
 - Profile Policies Cluster 47
-- config.py
+- render_profile_configs
 - reference_model_aliases
 - permissions.schema.json
-- allowed_initiators
+- plan_registry
 - allowed_capabilities
 - properties
 - null
 - enum
 - Hermes Secretary Design Architecture Threat Model
-- profile_permissions
+- properties
 - $defs
 - hermesPin
 - _is_allowed_legacy_mention
@@ -83,7 +83,7 @@
 - profile_defaults
 - required
 - shared-reference.schema.json
-- recipient_labels
+- properties
 - Validation Tests Cluster 69
 - API Contracts Cluster 70
 - Validation Tests Cluster 71
@@ -92,7 +92,7 @@
 - Profile Policies Cluster 74
 - Profile Policies Cluster 75
 - enum
-- CalendarToolset
+- SQLiteReferenceStore
 - Hermes 0.21.2 Capability Audit
 - required
 - required
@@ -102,25 +102,25 @@
 - Profile Policies Cluster 84
 - Validation Tests Cluster 85
 - Schema Contracts Cluster 86
-- Schema Contracts Cluster 87
+- runtime/config.py
 - Profile Policies Cluster 88
-- metadata
+- decide
 - display_label
 - test_live_acceptance_requires_hermes_e2e
 - properties
-- Schema Contracts Cluster 93
+- enum
 - Profile Policies Cluster 94
 - Schema Contracts Cluster 95
 - registered_at
-- source_message_id
+- MailRepository
 - worker/SOUL.md
-- Profile Policies Cluster 99
+- SharedReferenceService
 - profiles.schema.json
 - Schema Contracts Cluster 101
 - required
 - test_package_structure.py
-- Validation Tests Cluster 104
-- Validation Tests Cluster 105
+- test_validator_rejects_same_specificity_route_collision
+- test_validator_rejects_secret_material_in_configuration
 - Profile Policies Cluster 106
 - Profile Policies Cluster 107
 - Profile Policies Cluster 108
@@ -140,28 +140,32 @@
 - Cursor Runtime Cluster 122
 - Schema Contracts Cluster 123
 - properties
-- Validation Tests Cluster 126
-- Validation Tests Cluster 127
-- properties
+- test_cursor_direct_acceptance.py
+- test_local_links.py
+- ExternalMailResource
 - Implementation Details
 - Implementation Details Cluster 130
 - Profile Policies Cluster 131
 - Profile Policies Cluster 132
 - Profile Policies Cluster 133
 - Profile Policies Cluster 134
-- enum
+- PersonaRenderer
+- test_router_persona_hardening.py
 - $defs
 - mailDetail
-- Validation Tests Cluster 139
+- test_architecture_conformance.py
 - Validation Tests Cluster 140
 - test_profile_behavior_cases.py
 - test_runtime_contracts.py
-- Validation Tests Cluster 143
+- test_traceability.py
 - Validation Tests Cluster 144
 - Implementation Details Cluster 145
 - Implementation Details Cluster 146
 - Schema Contracts Cluster 147
-- actor
+- RuntimeSettings
+- secretary_router/__init__.py
+- argv_for
+- test_official_ops.py
 - Schema Contracts Cluster 152
 - _datetime
 - Validation Tests Cluster 155
@@ -171,20 +175,26 @@
 - Schema Contracts Cluster 159
 - Schema Contracts Cluster 160
 - Profile Policies Cluster 161
+- HermesGmailProvider
 - Schema Contracts Cluster 163
 - Schema Contracts Cluster 164
 - Schema Contracts Cluster 165
 - Schema Contracts Cluster 166
 - Schema Contracts Cluster 167
 - Schema Contracts Cluster 168
-- Schema Contracts Cluster 170
+- test_secretary_router_plugin.py
+- RouterError
 - Schema Contracts Cluster 171
+- ControlPlane
+- SpecialistMessenger
 - reference_id
-- Schema Contracts Cluster 177
+- test_secretary_pi.py
+- ApprovalValidationError
+- facts_preserved
 - Cursor Runtime Cluster 178
-- Validation Tests Cluster 179
-- Validation Tests Cluster 180
-- Validation Tests Cluster 181
+- test_cursor_direct_node.py
+- test_validator_accepts_the_shipped_design_package
+- preflight.py
 - Cursor Runtime Cluster 182
 - Implementation Details Cluster 183
 - Implementation Details Cluster 185
@@ -192,14 +202,14 @@
 - Architecture Docs
 - ExternalCalendarEvent
 - google.py
-- calendar_update_event.json
+- null
 - ReferenceRepository
 - properties
 - calendar_list_events.json
 - CalendarService
 - calendar_delete_event.json
 - calendar_get_event.json
-- profilePolicy
+- additionalProperties
 - required
 - Global Constraints
 - opencodex/__init__.py
@@ -208,9 +218,11 @@
 - Calendar Agent tools
 - jobs/__init__.py
 - jobs/README.md
+- secretary_artifacts/__init__.py
 - CurrentDateTimeService
 - OCI minimal deployment
 - test_hermes_plugins.py
+- providers
 - allowedModelProvidersExact
 - validate_artifacts.py
 - bootstrap.sh
@@ -220,32 +232,79 @@
 - general/SOUL.md
 - temporal-contract.md
 - runtime/__init__.py
+- test_shared_reference_service.py
+- MailService
+- ApprovalService
 - Path
 - opencodex/README.md
+- pin_hermes_home
+- secretary_librarian/__init__.py
+- secretary_ops/__init__.py
+- models.schema.json
+- test_control_plane_registry.py
+- test_gmail_connector_wiring.py
+- TypeSafeJevClient
+- 日本語技術文書の文章規範
+- test_router_persona_policy.py
+- render_or_original
+- Context
+- hermes_names.py
+- calendar_update_event.json
+- mail_tool/toolset.py
+- Context
+- specialist_message
+- test_factory_contracts.py
+- Context
+- properties
+- _handle
+- Bot Admin Profile Operating Contract
+- Pi Developer Profile Operating Contract
+- Persona Rendering Contract
+- _load_catalog
+- createPendingRun
+- .__init__
+- Pi Developer
+- external_resource_id
+- owner_user_id
+- source_session_id
+- bot_admin/SOUL.md
+- persona/SOUL.md
+- coding-worker/SOUL.md
+- domain-resource/SOUL.md
+- external-service/SOUL.md
+- generic-specialist/SOUL.md
+- personal-data/SOUL.md
+- readonly-researcher/SOUL.md
+- scheduler/SOUL.md
+- Mail-agent/__init__.py
+- CalendarService
+- Row
+- Runner
+- ToolResult
 
 ## God Nodes (most connected - your core abstractions)
-1. `_datetime()` - 37 edges
-2. `ReferenceRepository` - 32 edges
-3. `validate_environment()` - 31 edges
-4. `SpecialistMessenger` - 25 edges
-5. `CalendarService` - 24 edges
-6. `RuntimeSettings` - 23 edges
-7. `enum` - 23 edges
-8. `_base_preflight_env()` - 22 edges
-9. `ExternalCalendarEvent` - 21 edges
-10. `render_profile_configs()` - 20 edges
+1. `_datetime()` - 62 edges
+2. `ReferenceRepository` - 37 edges
+3. `ControlPlane` - 34 edges
+4. `SpecialistMessenger` - 34 edges
+5. `ExternalMailResource` - 34 edges
+6. `RuntimeSettings` - 33 edges
+7. `validate_environment()` - 32 edges
+8. `plan_registry()` - 32 edges
+9. `SQLiteReferenceStore` - 30 edges
+10. `ApprovalService` - 29 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `type` --extends--> `boolean`  [EXTRACTED]
-  hermes-secretary-design/schemas/audit-event.schema.json → tools/Calendar-agent/schemas/calendar_update_event.json
+- `_toolset()` --calls--> `CalendarService`  [INFERRED]
+  hermes-secretary-design/plugins/secretary_calendar/__init__.py → tools/Calendar-agent/calendar_tool/service.py
 - `_toolset()` --calls--> `CalendarToolset`  [INFERRED]
   hermes-secretary-design/plugins/secretary_calendar/__init__.py → tools/Calendar-agent/calendar_tool/toolset.py
-- `_system_clock()` --references--> `_datetime()`  [EXTRACTED]
-  hermes-secretary-design/plugins/secretary_time/service.py → tools/Calendar-agent/calendar_tool/toolset.py
-- `_toolset()` --calls--> `GoogleCalendarProvider`  [INFERRED]
-  hermes-secretary-design/plugins/secretary_calendar/__init__.py → tools/Calendar-agent/calendar_adapter/google.py
-- `Independent Agent Router` --semantically_similar_to--> `Hermes Multiplex Gateway`  [INFERRED] [semantically similar]
-  hermes-secretary-design/要件定義書/hermes_secretary_requirements_v2_1.md → hermes-secretary-design/architecture/architecture.md
+- `_toolset()` --calls--> `ReferenceRepository`  [INFERRED]
+  hermes-secretary-design/plugins/secretary_calendar/__init__.py → tools/Calendar-agent/shared_reference/repository.py
+- `_toolset()` --calls--> `FakeMailProvider`  [INFERRED]
+  hermes-secretary-design/plugins/secretary_mail/__init__.py → tools/Mail-agent/mail_adapter/fake.py
+- `_toolset()` --calls--> `HermesGmailProvider`  [INFERRED]
+  hermes-secretary-design/plugins/secretary_mail/__init__.py → tools/Mail-agent/mail_adapter/gmail.py
 
 ## Import Cycles
 - 2-file cycle: `tools/Calendar-agent/calendar_tool/models.py -> tools/Calendar-agent/calendar_tool/toolset.py -> tools/Calendar-agent/calendar_tool/models.py`
@@ -264,7 +323,7 @@
 - **Discussion Evidence Pipeline** — hermes_secretary_design_profiles_discussion_system_prompt_discussion_contract, hermes_secretary_design_profiles_researcher_system_prompt_researcher_contract, hermes_secretary_design_profiles_analysis_system_prompt_analysis_contract, hermes_secretary_design_profiles_librarian_system_prompt_librarian_contract, hermes_secretary_design_profiles_discussion_moa_system_prompt_discussion_moa_contract [EXTRACTED 1.00]
 - **Briefing Collection and Delivery Pipeline** — hermes_secretary_design_profiles_briefing_system_prompt_briefing_contract, hermes_secretary_design_profiles_briefing_system_prompt_cron_job, hermes_secretary_design_profiles_briefing_system_prompt_shared_reference, hermes_secretary_design_profiles_briefing_system_prompt_delivery_relay [EXTRACTED 1.00]
 
-## Communities (229 total, 31 thin omitted)
+## Communities (288 total, 46 thin omitted)
 
 ### Community 0 - "Security Controls"
 Cohesion: 0.00
@@ -275,24 +334,24 @@ Cohesion: 0.11
 Nodes (33): AgentRunRequestSchema, ClientHeartbeatSchema, ConversationActionSchema, ConversationStateStructureSchema, KvClientMessageSchema, ModelDetailsSchema, RequestContextResultSchema, RequestContextSchema (+25 more)
 
 ### Community 2 - "properties"
-Cohesion: 0.10
-Nodes (21): const, minimum, type, const, allow_arbitrary_url, default_timeout_seconds, delivery, session_title (+13 more)
+Cohesion: 0.14
+Nodes (14): const, minimum, type, const, allow_arbitrary_url, default_timeout_seconds, delivery, session_title (+6 more)
 
 ### Community 3 - "properties"
 Cohesion: 0.13
 Nodes (15): type, format, type, type, calendar_id, end_at_snapshot, event_id, start_at_snapshot (+7 more)
 
 ### Community 4 - "PendingRunLedger"
-Cohesion: 0.14
-Nodes (8): canonicalize(), DETACHED_KINDS, fingerprintHistory(), PendingRunError, PendingRunLedger, TERMINAL_STATES, createPendingRun(), fakeCursorStream()
+Cohesion: 0.18
+Nodes (6): canonicalize(), DETACHED_KINDS, fingerprintHistory(), PendingRunError, PendingRunLedger, TERMINAL_STATES
 
 ### Community 5 - "Profile Policies Cluster 5"
 Cohesion: 0.10
 Nodes (24): items, type, items, type, items, type, items, type (+16 more)
 
-### Community 6 - "models.schema.json"
-Cohesion: 0.05
-Nodes (46): additionalProperties, $ref, $ref, modelProviderId, $id, cursor, opencodex, schema_version (+38 more)
+### Community 6 - "properties"
+Cohesion: 0.12
+Nodes (19): $ref, additionalProperties, type, additionalProperties, minProperties, propertyNames, type, $ref (+11 more)
 
 ### Community 7 - "Validation Tests Cluster 7"
 Cohesion: 0.11
@@ -315,7 +374,7 @@ Cohesion: 0.17
 Nodes (11): Agent-facing operations, Boundary with MCP, Calendar Agent Tools Design, Goal, Mutation workflow, Non-goals, Retention, Scope and placement (+3 more)
 
 ### Community 12 - "CursorRunSession"
-Cohesion: 0.26
+Cohesion: 0.24
 Nodes (5): CursorRunSession, deferred(), errorWithCode(), messageText(), rootPromptEntry()
 
 ### Community 13 - "Validation Tests Cluster 13"
@@ -343,16 +402,16 @@ Cohesion: 0.20
 Nodes (16): _bundle_build_id(), _bundle_path(), CursorDirectProfile, _direct_runtime_autostart_requested(), _direct_runtime_health_status(), _direct_runtime_is_healthy(), _dotenv_value(), _hydrate_runtime_env() (+8 more)
 
 ### Community 19 - "model-catalog.mjs"
-Cohesion: 0.16
+Cohesion: 0.15
 Nodes (9): GetUsableModelsRequestSchema, GetUsableModelsResponseSchema, buildCatalog(), CursorModelCatalog, CursorModelError, modelBindingSha256(), slugify(), waitFor() (+1 more)
 
 ### Community 20 - "type"
-Cohesion: 0.19
-Nodes (13): type, pattern, type, minimum, type, null, string, config_hash (+5 more)
+Cohesion: 0.16
+Nodes (15): type, pattern, type, type, null, string, additionalProperties, description (+7 more)
 
 ### Community 21 - "resolve_caller_profile"
-Cohesion: 0.13
-Nodes (24): _denied(), _handle_message_specialist(), Any, CallerResolver, Test hook: inject a Hermes-dispatch caller resolver., register(), set_caller_resolver(), CallerResolutionError (+16 more)
+Cohesion: 0.06
+Nodes (69): _denied(), _handle_message_specialist(), Any, CallerResolver, Test hook: inject a Hermes-dispatch caller resolver., register(), set_caller_resolver(), _apply() (+61 more)
 
 ### Community 22 - "oci-hermes v3.0 cross-slice contract (LOCKED)"
 Cohesion: 0.12
@@ -363,12 +422,12 @@ Cohesion: 0.15
 Nodes (12): Changed, Data migration, Policy and capabilities, Removed, Replaced by Hermes, Retained, Rollback, Routing (+4 more)
 
 ### Community 24 - "CursorBridgeServer"
-Cohesion: 0.23
+Cohesion: 0.26
 Nodes (3): continuationFrom(), CursorBridgeServer, localKeyMatches()
 
-### Community 25 - "Schema Contracts Cluster 25"
-Cohesion: 0.12
-Nodes (16): pattern, type, const, format, type, properties, action, event_id (+8 more)
+### Community 25 - "properties"
+Cohesion: 0.11
+Nodes (18): minimum, pattern, type, const, format, type, properties, action (+10 more)
 
 ### Community 26 - "API Contracts Cluster 26"
 Cohesion: 0.21
@@ -378,9 +437,9 @@ Nodes (15): Hermes Secretary Design Api Control Plane Openapi, applyConfigPlan, 
 Cohesion: 0.13
 Nodes (15): $ref, $ref, $ref, $ref, const, properties, agreements, decisive_criteria (+7 more)
 
-### Community 28 - "enum"
-Cohesion: 0.22
-Nodes (9): properties, minLength, type, id, type, enum, profile, system (+1 more)
+### Community 28 - "actor"
+Cohesion: 0.13
+Nodes (15): additionalProperties, properties, required, type, minLength, type, id, type (+7 more)
 
 ### Community 29 - "Schema Contracts Cluster 29"
 Cohesion: 0.13
@@ -399,8 +458,8 @@ Cohesion: 0.14
 Nodes (14): aggregator_alias, evidence_bundle_hash, model_policy, reference_model_aliases, run_id, required, agreements, confidence (+6 more)
 
 ### Community 34 - "properties"
-Cohesion: 0.13
-Nodes (15): minItems, type, uniqueItems, type, type, modelAlias, additionalProperties, properties (+7 more)
+Cohesion: 0.09
+Nodes (23): minItems, type, uniqueItems, items, type, uniqueItems, type, type (+15 more)
 
 ### Community 35 - "properties"
 Cohesion: 0.22
@@ -423,20 +482,20 @@ Cohesion: 0.18
 Nodes (13): Fail-closed Route Guard, Profile Route, Hermes Secretary Design Extensions Extensions, Attachment Relay, Config Validator / Renderer, Hermes Standard Cron Engine, Discussion Activation Policy, EXT-04 Fail-closed Route Guard (+5 more)
 
 ### Community 40 - "$defs"
-Cohesion: 0.11
-Nodes (19): pattern, type, enum, additionalProperties, type, $defs, aliasName, classification (+11 more)
+Cohesion: 0.12
+Nodes (16): pattern, type, enum, additionalProperties, type, $defs, aliasName, classification (+8 more)
 
 ### Community 41 - "properties"
-Cohesion: 0.12
-Nodes (20): $ref, type, enum, oneOf, properties, properties, default_alias, fallback_audit_required (+12 more)
+Cohesion: 0.09
+Nodes (25): pattern, $ref, type, profilePolicy, type, enum, oneOf, additionalProperties (+17 more)
 
 ### Community 42 - "Profile Policies Cluster 42"
 Cohesion: 0.15
 Nodes (13): oneOf, type, type, properties, type, type, approval_required, destination_source (+5 more)
 
 ### Community 43 - "data_policy"
-Cohesion: 0.15
-Nodes (13): $ref, additionalProperties, properties, required, type, $ref, cursor, cursor (+5 more)
+Cohesion: 0.17
+Nodes (12): $ref, additionalProperties, properties, required, type, $ref, cursor, cursor (+4 more)
 
 ### Community 44 - "Validation Tests Cluster 44"
 Cohesion: 0.42
@@ -454,9 +513,9 @@ Nodes (47): additionalProperties, $id, event_id, event_version, occurred_at, req
 Cohesion: 0.17
 Nodes (12): classification, evidence_bundle_hash, model_policy, required, assumptions, candidate_options, constraints, evidence_items (+4 more)
 
-### Community 48 - "config.py"
-Cohesion: 0.08
-Nodes (63): apply_legacy_model_override(), _config_path(), _deep_merge(), effective_model_policy(), _free_response_channels(), _legacy_override_requested(), list_profile_ids(), load_models_doc() (+55 more)
+### Community 48 - "render_profile_configs"
+Cohesion: 0.22
+Nodes (22): effective_model_policy(), Return defaults deeply merged with the selected profile override., Resolve a profile alias through its provider registry entry., Render one Hermes config for every profile declared by profiles.yml., render_profile_configs(), resolve_model_block(), _models_doc(), _patch_registry() (+14 more)
 
 ### Community 49 - "reference_model_aliases"
 Cohesion: 0.15
@@ -466,33 +525,33 @@ Nodes (13): items, items, minItems, type, uniqueItems, $ref, dynamic_model_class
 Cohesion: 0.18
 Nodes (10): additionalProperties, $id, schema_version, required, $schema, title, type, data_policy (+2 more)
 
-### Community 51 - "allowed_initiators"
-Cohesion: 0.17
-Nodes (12): items, type, uniqueItems, items, type, uniqueItems, items, type (+4 more)
+### Community 51 - "plan_registry"
+Cohesion: 0.06
+Nodes (84): apply_request(), _atomic_write(), DiscordChannelClient, DiscordChannels, enqueue_request(), main(), process_spool(), Any (+76 more)
 
 ### Community 52 - "allowed_capabilities"
 Cohesion: 0.20
 Nodes (11): items, minItems, type, uniqueItems, pattern, type, allowed_capabilities, temporal_tools (+3 more)
 
 ### Community 53 - "properties"
-Cohesion: 0.14
-Nodes (14): $ref, maxLength, minLength, type, $ref, properties, classification_ceiling, display_name (+6 more)
+Cohesion: 0.08
+Nodes (26): items, type, uniqueItems, items, type, uniqueItems, $ref, items (+18 more)
 
 ### Community 54 - "null"
-Cohesion: 0.18
-Nodes (15): type, type, null, string, properties, decision_record_id, draft_id, source_thread_id (+7 more)
+Cohesion: 0.25
+Nodes (11): type, type, null, string, decision_record_id, source_thread_id, thread_id, working_artifact_id (+3 more)
 
 ### Community 55 - "enum"
-Cohesion: 0.18
-Nodes (11): enum, state, enum, ACTIVE, ARCHIVED, DECIDED, DELETED, OPEN (+3 more)
+Cohesion: 0.17
+Nodes (12): enum, decision_state, state, enum, ACTIVE, ARCHIVED, DECIDED, DELETED (+4 more)
 
 ### Community 56 - "Hermes Secretary Design Architecture Threat Model"
 Cohesion: 0.14
 Nodes (17): Hermes Secretary Design Architecture Threat Model, Data Classification, Evidence Bundle, Loopback Network Boundary, SSRF and Path-Injection Defense, Tool Registry / Route Guard, Typed Sidecar / MCP, Hermes tool boundary (+9 more)
 
-### Community 57 - "profile_permissions"
-Cohesion: 0.29
-Nodes (7): additionalProperties, $ref, type, additionalProperties, minProperties, type, profile_permissions
+### Community 57 - "properties"
+Cohesion: 0.14
+Nodes (14): additionalProperties, $ref, type, additionalProperties, type, additionalProperties, minProperties, type (+6 more)
 
 ### Community 58 - "$defs"
 Cohesion: 0.29
@@ -527,16 +586,16 @@ Cohesion: 0.25
 Nodes (8): $ref, additionalProperties, properties, required, type, allowed_model_providers, profile_defaults, allowed_model_providers
 
 ### Community 66 - "required"
-Cohesion: 0.40
-Nodes (6): required, enum, CONFIDENTIAL, INTERNAL, PUBLIC, RESTRICTED
+Cohesion: 0.33
+Nodes (7): required, enum, CONFIDENTIAL, INTERNAL, PUBLIC, RESTRICTED, default_unstructured_input
 
 ### Community 67 - "shared-reference.schema.json"
 Cohesion: 0.33
 Nodes (5): additionalProperties, $id, $schema, title, type
 
-### Community 68 - "recipient_labels"
-Cohesion: 0.50
-Nodes (4): type, recipient_labels, items, type
+### Community 68 - "properties"
+Cohesion: 0.25
+Nodes (8): type, properties, draft_id, recipient_labels, subject_snapshot, items, type, type
 
 ### Community 69 - "Validation Tests Cluster 69"
 Cohesion: 0.20
@@ -563,12 +622,12 @@ Cohesion: 0.22
 Nodes (9): enum, tool_install_policy, additionalProperties, minProperties, type, approval_required, auto, conditional (+1 more)
 
 ### Community 76 - "enum"
-Cohesion: 0.33
-Nodes (6): role, enum, gateway, moa, orchestrator, specialist
+Cohesion: 0.29
+Nodes (7): enum, admin, developer, gateway, moa, orchestrator, specialist
 
-### Community 77 - "CalendarToolset"
-Cohesion: 0.50
-Nodes (4): CalendarToolset, Stable agent-facing names over the composite CalendarService., test_list_reads_searchable_reference_and_runs_retention_cleanup(), test_toolset_exposes_only_composite_calendar_names()
+### Community 77 - "SQLiteReferenceStore"
+Cohesion: 0.08
+Nodes (41): DomainReference, DomainReference, Any, Minimal cross-profile resource identity stored by a domain tool., Result of resolving a natural-language or recent-reference relation., ReferenceResolution, require_aware(), utc_now() (+33 more)
 
 ### Community 78 - "Hermes 0.21.2 Capability Audit"
 Cohesion: 0.50
@@ -576,7 +635,7 @@ Nodes (3): Hermes 0.21.2 Capability Audit, 判定, 判定基準
 
 ### Community 79 - "required"
 Cohesion: 0.22
-Nodes (9): additionalProperties, required, type, binding, thread_id, chat_id, guild_id, name (+1 more)
+Nodes (9): additionalProperties, required, type, binding, chat_id, guild_id, name, platform (+1 more)
 
 ### Community 80 - "required"
 Cohesion: 0.14
@@ -592,7 +651,7 @@ Nodes (6): required, artifact_id, content_hash, mime_type, size_bytes, storage_u
 
 ### Community 83 - "properties"
 Cohesion: 0.11
-Nodes (18): oneOf, minLength, type, minLength, type, properties, detail, external_resource_id (+10 more)
+Nodes (18): oneOf, pattern, type, properties, detail, external_system, source_channel_id, source_message_id (+10 more)
 
 ### Community 84 - "Profile Policies Cluster 84"
 Cohesion: 0.22
@@ -606,33 +665,33 @@ Nodes (8): CanaryFailure, _json_request(), main(), Any, Path, RuntimeError, run_
 Cohesion: 0.25
 Nodes (8): enum, ALLOW, CANCELLED, DENY, SUCCESS, decision, FAILURE, REQUIRE_APPROVAL
 
-### Community 87 - "Schema Contracts Cluster 87"
-Cohesion: 0.25
-Nodes (8): items, type, uniqueItems, enum, capabilities, text, tools, vision
+### Community 87 - "runtime/config.py"
+Cohesion: 0.10
+Nodes (39): apply_legacy_model_override(), _config_path(), _configured_channel_id(), _deep_merge(), _discord_profile_routes(), _enabled_plugin_names(), list_profile_ids(), load_models_doc() (+31 more)
 
 ### Community 88 - "Profile Policies Cluster 88"
 Cohesion: 0.25
 Nodes (8): additionalProperties, type, $defs, classificationPolicy, permission, additionalProperties, anyOf, type
 
-### Community 89 - "metadata"
-Cohesion: 0.50
-Nodes (4): additionalProperties, description, type, metadata
+### Community 89 - "decide"
+Cohesion: 0.13
+Nodes (30): _default_decider(), load_router_config(), Path, RouterConfig, _build_state(), _Classifier, decide(), _fallback() (+22 more)
 
 ### Community 90 - "display_label"
 Cohesion: 0.50
 Nodes (4): maxLength, minLength, type, display_label
 
 ### Community 91 - "test_live_acceptance_requires_hermes_e2e"
-Cohesion: 0.50
-Nodes (3): parametrize, Live Gateway cases are never unit PASS. Skip until a staging runner exists., test_live_acceptance_requires_hermes_e2e()
+Cohesion: 0.27
+Nodes (9): _load_runner(), Any, live, parametrize, Load the configured live runner without making it a test dependency., Live cases skip only when disabled and otherwise execute a real runner., _run_case(), test_live_acceptance_requires_hermes_e2e() (+1 more)
 
 ### Community 92 - "properties"
-Cohesion: 0.29
-Nodes (7): $ref, properties, hermes, registry_version, schema_version, const, const
+Cohesion: 0.14
+Nodes (14): $ref, $ref, additionalProperties, minProperties, propertyNames, type, properties, hermes (+6 more)
 
-### Community 93 - "Schema Contracts Cluster 93"
-Cohesion: 0.25
-Nodes (8): enum, last_operation_type, CAPTURE, CREATE, DELETE, REFERENCE, SEND, UPDATE
+### Community 93 - "enum"
+Cohesion: 0.06
+Nodes (34): enum, last_operation_type, CAPTURE, create, delete, last, latest, list (+26 more)
 
 ### Community 94 - "Profile Policies Cluster 94"
 Cohesion: 0.29
@@ -646,13 +705,13 @@ Nodes (7): question_frame, additionalProperties, required, type, decision_owner,
 Cohesion: 0.67
 Nodes (3): registered_at, format, type
 
-### Community 97 - "source_message_id"
-Cohesion: 0.67
-Nodes (3): source_message_id, minLength, type
+### Community 97 - "MailRepository"
+Cohesion: 0.11
+Nodes (17): test_fake_mail_draft_recent_and_reference_resolution(), test_mail_database_rejects_injected_path_and_has_no_body_column(), MailOperation, MailReference, Any, _clean_metadata(), _iso(), MailRepository (+9 more)
 
-### Community 99 - "Profile Policies Cluster 99"
-Cohesion: 0.29
-Nodes (7): $ref, additionalProperties, minProperties, propertyNames, type, profiles, $ref
+### Community 99 - "SharedReferenceService"
+Cohesion: 0.13
+Nodes (20): _handle(), _owner_id(), Any, CallerResolver, Return the canonical owner identity for shared references. Cross-bot references…, register(), _service(), set_caller_resolver() (+12 more)
 
 ### Community 100 - "profiles.schema.json"
 Cohesion: 0.15
@@ -670,11 +729,11 @@ Nodes (7): required, decision_record_id, decision_state, discussion_id, discussi
 Cohesion: 0.29
 Nodes (6): Break caught: shipping loose documents without an implementation index., Break caught: enabling a profile without its identity or operating contract., Break caught: documenting an interface without a consumable schema., test_every_initial_profile_has_prompt_layers(), test_machine_contracts_are_present(), test_package_exposes_implementation_entrypoints()
 
-### Community 104 - "Validation Tests Cluster 104"
+### Community 104 - "test_validator_rejects_same_specificity_route_collision"
 Cohesion: 0.48
 Nodes (6): clone_design(), CompletedProcess, Path, Break caught: two active profiles claim the same Discord route., run_validator(), test_validator_rejects_same_specificity_route_collision()
 
-### Community 105 - "Validation Tests Cluster 105"
+### Community 105 - "test_validator_rejects_secret_material_in_configuration"
 Cohesion: 0.48
 Nodes (6): clone_design(), CompletedProcess, Path, Break caught: a deploy key is copied into versioned model configuration., run_validator(), test_validator_rejects_secret_material_in_configuration()
 
@@ -703,8 +762,8 @@ Cohesion: 0.33
 Nodes (6): Mail Agent, Recipient Safety, Draft and Send Workflow, Gmail Mail Operations, Hermes Approval Event, Mail Profile Operating Contract
 
 ### Community 112 - "properties"
-Cohesion: 0.08
-Nodes (30): const, const, const, minLength, type, properties, const, type (+22 more)
+Cohesion: 0.07
+Nodes (33): const, const, const, minLength, type, properties, opencodexProvider, const (+25 more)
 
 ### Community 113 - "Profile Policies Cluster 113"
 Cohesion: 0.33
@@ -719,8 +778,8 @@ Cohesion: 0.18
 Nodes (16): required, required, api_key_env, api_mode, auth_type, base_url, dynamic_model_classifications, dynamic_models (+8 more)
 
 ### Community 121 - "test_runtime_foundation.py"
-Cohesion: 0.07
-Nodes (82): _deep_merge(), _effective_policy(), _load_registry(), _load_registry_document(), _load_yaml_document(), main(), _normalize_legacy_provider(), _parse_custom_providers() (+74 more)
+Cohesion: 0.23
+Nodes (32): validate_environment(), _base_preflight_env(), _block_authorized_session_import(), _cursor_preflight_files(), _opencodex_preflight_env(), MonkeyPatch, Path, Plugins not listed in toolsets.yml are not auto-enabled. (+24 more)
 
 ### Community 122 - "Cursor Runtime Cluster 122"
 Cohesion: 0.33
@@ -731,20 +790,20 @@ Cohesion: 0.33
 Nodes (6): enum, CONFIDENTIAL, INTERNAL, PUBLIC, RESTRICTED, classification
 
 ### Community 124 - "properties"
-Cohesion: 0.15
-Nodes (13): type, enum, properties, decision_state, discussion_id, discussion_mode, question_snapshot, type (+5 more)
+Cohesion: 0.17
+Nodes (12): type, enum, properties, discussion_id, discussion_mode, question_snapshot, type, challenge (+4 more)
 
-### Community 126 - "Validation Tests Cluster 126"
-Cohesion: 0.47
-Nodes (5): _load_acceptance_module(), Path, test_grok_probe_has_no_empty_response_escape_hatch(), test_installer_never_stops_a_near_match_legacy_process(), test_installer_rolls_back_plugin_legacy_artifacts_and_env()
+### Community 126 - "test_cursor_direct_acceptance.py"
+Cohesion: 0.43
+Nodes (6): _load_acceptance_module(), Path, test_grok_probe_has_no_empty_response_escape_hatch(), test_installer_never_stops_a_near_match_legacy_process(), test_installer_rolls_back_plugin_legacy_artifacts_and_env(), windows
 
-### Community 127 - "Validation Tests Cluster 127"
+### Community 127 - "test_local_links.py"
 Cohesion: 0.40
 Nodes (5): _external_refs(), Break caught: a design index points to a missing local deliverable., Break caught: an OpenAPI contract references a missing JSON Schema., test_markdown_local_links_resolve(), test_openapi_external_schema_refs_resolve()
 
-### Community 128 - "properties"
-Cohesion: 0.29
-Nodes (7): additionalProperties, type, properties, invocation, schema_version, pattern, type
+### Community 128 - "ExternalMailResource"
+Cohesion: 0.12
+Nodes (10): FakeMailProvider, In-memory Gmail-shaped provider used by deterministic contract tests., ExternalMailResource, MailProvider, ProviderOutcomeUnknown, Protocol, RuntimeError, Provider-side mail identity; body is intentionally provider-local. (+2 more)
 
 ### Community 129 - "Implementation Details"
 Cohesion: 0.40
@@ -766,19 +825,23 @@ Nodes (5): Observed-Fact Operational Discipline, Ops Agent, Health Metrics and S
 Cohesion: 0.40
 Nodes (5): Read-only Primary-Source Researcher, Researcher Agent, Evidence Provenance, Research Artifact, Researcher Profile Operating Contract
 
-### Community 136 - "enum"
-Cohesion: 0.33
-Nodes (6): enum, classification, CONFIDENTIAL, INTERNAL, PUBLIC, RESTRICTED
+### Community 135 - "PersonaRenderer"
+Cohesion: 0.12
+Nodes (20): get_renderer(), PersonaRenderer, protected_spans(), Process-wide hook: Hermes may load the plugin module more than once., Return exact substrings that must survive persona rewriting., set_renderer(), test_persona_uses_opencodex_responses_api(), test_renderer_rejects_polarity_change_and_logs_reason() (+12 more)
+
+### Community 136 - "test_router_persona_hardening.py"
+Cohesion: 0.14
+Nodes (23): _Context, _decision(), _event(), _install_registry_helpers(), _job(), _load_plugin(), _Poster, Review follow-ups: production wiring, failure paths, and fact preservation. (+15 more)
 
 ### Community 137 - "$defs"
-Cohesion: 0.22
-Nodes (9): $defs, discordId, profileId, pattern, type, pattern, not, pattern (+1 more)
+Cohesion: 0.12
+Nodes (16): enum, $defs, classification, discordId, profileId, role, pattern, type (+8 more)
 
 ### Community 138 - "mailDetail"
 Cohesion: 0.25
 Nodes (8): mailDetail, thread_id, additionalProperties, required, type, draft_id, recipient_labels, subject_snapshot
 
-### Community 139 - "Validation Tests Cluster 139"
+### Community 139 - "test_architecture_conformance.py"
 Cohesion: 0.40
 Nodes (4): Break caught: a v2.1 replacement path silently returns to the design., Break caught: an extension is omitted or receives an untracked identifier., test_all_sixteen_extensions_are_uniquely_designed(), test_deprecated_architectures_remain_explicit_non_goals()
 
@@ -794,9 +857,9 @@ Nodes (4): Break caught: a prompt ships without representative positive and nega
 Cohesion: 0.40
 Nodes (4): Break caught: caller identity or endpoint becomes model-controlled input., Break caught: runtime components exchange prose-only, divergent payloads., test_runtime_boundaries_have_dedicated_schemas(), test_specialist_message_does_not_accept_trusted_transport_fields()
 
-### Community 143 - "Validation Tests Cluster 143"
+### Community 143 - "test_traceability.py"
 Cohesion: 0.40
-Nodes (4): Break caught: a v3 functional requirement has no design or verification owner., Break caught: security or acceptance groups disappear from release gates., test_traceability_index_covers_every_functional_requirement(), test_traceability_index_covers_nonfunctional_and_acceptance_groups()
+Nodes (4): Break caught: security or acceptance groups disappear from release gates., Break caught: a v3 functional requirement has no design or verification owner., test_traceability_index_covers_every_functional_requirement(), test_traceability_index_covers_nonfunctional_and_acceptance_groups()
 
 ### Community 145 - "Implementation Details Cluster 145"
 Cohesion: 0.50
@@ -810,17 +873,29 @@ Nodes (4): Ephemeral Invocation Contract, Invalid Invocation Context, Invocation
 Cohesion: 0.50
 Nodes (4): maximum, minimum, type, confidence
 
-### Community 149 - "actor"
-Cohesion: 0.33
-Nodes (6): additionalProperties, required, type, id, type, actor
+### Community 148 - "RuntimeSettings"
+Cohesion: 0.12
+Nodes (24): _free_response_channels(), _legacy_override_requested(), main(), _parse_free_response_channels(), Render non-secret Hermes settings for one default multiplex gateway., Read runtime settings without requiring legacy model environment values., Parse Hermes DISCORD_FREE_RESPONSE_CHANNELS (comma-separated IDs). Unset/blank…, render_gateway_config() (+16 more)
+
+### Community 149 - "secretary_router/__init__.py"
+Cohesion: 0.14
+Nodes (20): BoundedDispatcher, configure(), _default_job_runner(), default_messenger(), _dispatcher(), HermesSendPoster, _history_key(), _post_with_retry() (+12 more)
+
+### Community 150 - "argv_for"
+Cohesion: 0.13
+Nodes (25): argv_for(), _cron_argv(), _model_argv(), OfficialOpError, OfficialOpUnsupported, _profile_argv(), _profile_id(), _profile_patch_argv() (+17 more)
+
+### Community 151 - "test_official_ops.py"
+Cohesion: 0.20
+Nodes (27): OfficialHermesOps, Execute allowlisted Hermes CLI operations after control-plane approval., _configured_plane(), MonkeyPatch, Path, test_apply_bot_create_runs_official_profile_create(), test_apply_channel_is_explicitly_unsupported(), test_apply_profile_patch_is_unsupported() (+19 more)
 
 ### Community 152 - "Schema Contracts Cluster 152"
 Cohesion: 0.50
 Nodes (4): description, maxProperties, type, payload
 
 ### Community 153 - "_datetime"
-Cohesion: 0.27
-Nodes (12): _datetime(), purge_expired(), Remove expired searchable references while preserving recurring parents., main(), Path, Run one idempotent retention sweep for a Calendar Agent database., run_once(), _load_agent_modules() (+4 more)
+Cohesion: 0.22
+Nodes (14): _datetime(), calculate_purge_at(), purge_expired(), Return event-end plus two *local calendar days* in the event timezone., Remove expired searchable references while preserving recurring parents., main(), Path, Run one idempotent retention sweep for a Calendar Agent database. (+6 more)
 
 ### Community 155 - "Validation Tests Cluster 155"
 Cohesion: 0.50
@@ -846,6 +921,10 @@ Nodes (3): run_id, minLength, type
 Cohesion: 0.67
 Nodes (3): pattern, type, evidence_bundle_hash
 
+### Community 162 - "HermesGmailProvider"
+Cohesion: 0.18
+Nodes (15): _addresses(), _as_list(), _default_describe(), _default_execute(), HermesGmailError, HermesGmailProvider, _identity(), _is_empty() (+7 more)
+
 ### Community 163 - "Schema Contracts Cluster 163"
 Cohesion: 0.67
 Nodes (3): minLength, type, event_id
@@ -870,37 +949,65 @@ Nodes (3): sequence, minimum, type
 Cohesion: 0.67
 Nodes (3): format, type, created_at
 
-### Community 170 - "Schema Contracts Cluster 170"
-Cohesion: 0.67
-Nodes (3): pattern, type, external_system
+### Community 169 - "test_secretary_router_plugin.py"
+Cohesion: 0.17
+Nodes (18): _Context, _decision(), _event(), _hook(), _load_plugin(), _Messenger, _Poster, Exception (+10 more)
+
+### Community 170 - "RouterError"
+Cohesion: 0.21
+Nodes (15): _as_profile_mapping(), _load_callers_document(), _load_profiles_document(), _normalize_classification(), _profile_list(), _profiles_path(), Any, Path (+7 more)
 
 ### Community 171 - "Schema Contracts Cluster 171"
 Cohesion: 0.67
 Nodes (3): format, type, last_operation_at
 
+### Community 172 - "ControlPlane"
+Cohesion: 0.20
+Nodes (15): _audit_approval_id(), _audit_db_path(), candidate_digest(), _canonical_json(), ControlPlane, ControlPlaneError, _init_audit_db(), Any (+7 more)
+
+### Community 173 - "SpecialistMessenger"
+Cohesion: 0.19
+Nodes (18): CompletedProcess, Deliver a message to a policy-approved Hermes Bot Chat via the CLI. This class…, SpecialistMessenger, FakeRunner, _profiles_document(), CompletedProcess, test_explicit_blank_classification_is_denied(), test_internal_message_is_allowed_when_both_ceilings_permit() (+10 more)
+
 ### Community 174 - "reference_id"
 Cohesion: 0.67
 Nodes (3): reference_id, pattern, type
 
-### Community 177 - "Schema Contracts Cluster 177"
-Cohesion: 0.67
-Nodes (3): updated_at, format, type
+### Community 175 - "test_secretary_pi.py"
+Cohesion: 0.34
+Nodes (17): Context, _git_repo(), _load(), MonkeyPatch, Path, _set_repo_root(), test_pi_creates_worktree_under_configured_root(), test_pi_denies_non_pi_caller() (+9 more)
+
+### Community 176 - "ApprovalValidationError"
+Cohesion: 0.21
+Nodes (10): ApprovalValidationError, _durable_nonce_db_path(), _load_secret_from_environment(), Any, Path, ValueError, Validate token binding, signature, expiry, and single use, then consume it., The approval token is invalid, expired, reused, or the service is unconfigured. (+2 more)
+
+### Community 177 - "facts_preserved"
+Cohesion: 0.16
+Nodes (14): Counter, facts_preserved(), _markers(), _numbers(), Return True only when a rewrite keeps spans, numbers and polarity., _config(), parametrize, _SlowJev (+6 more)
+
+### Community 179 - "test_cursor_direct_node.py"
+Cohesion: 0.50
+Nodes (3): Run the checked-in Cursor direct Node runtime tests on every pytest pass., test_bundled_cursor_direct_runtime(), node
+
+### Community 181 - "preflight.py"
+Cohesion: 0.14
+Nodes (36): _deep_merge(), _effective_policy(), _load_registry(), _load_registry_document(), _load_yaml_document(), _lock_hermes_pin(), main(), _normalize_legacy_provider() (+28 more)
 
 ### Community 205 - "ExternalCalendarEvent"
-Cohesion: 0.14
-Nodes (13): Protocol, RuntimeError, FakeCalendarProvider, Deterministic provider used by contract tests and local development., Provider adapter boundary for calendar operations., CalendarProvider, ExternalCalendarEvent, ProviderOutcomeUnknown (+5 more)
+Cohesion: 0.12
+Nodes (16): Protocol, RuntimeError, FakeCalendarProvider, Deterministic provider used by contract tests and local development., Provider adapter boundary for calendar operations., CalendarProvider, ExternalCalendarEvent, ProviderOutcomeUnknown (+8 more)
 
 ### Community 206 - "google.py"
-Cohesion: 0.11
-Nodes (27): CalendarService, EventDraft, EventPatch, ExternalCalendarEvent, _handle(), _owner_id(), Any, register() (+19 more)
+Cohesion: 0.18
+Nodes (17): ExternalCalendarEvent, _event_body(), GoogleCalendarError, GoogleCalendarProvider, _parse_boundary(), _parse_datetime(), parse_google_event(), Any (+9 more)
 
-### Community 207 - "calendar_update_event.json"
-Cohesion: 0.07
-Nodes (33): boolean, patch, additionalProperties, format, type, $id, type, null (+25 more)
+### Community 207 - "null"
+Cohesion: 0.16
+Nodes (18): boolean, format, type, type, null, string, type, properties (+10 more)
 
 ### Community 208 - "ReferenceRepository"
-Cohesion: 0.11
-Nodes (15): Row, calculate_purge_at(), Return event-end plus two *local calendar days* in the event timezone., Local searchable references owned by the Calendar Agent., EventReference, OperationRecord, Minimal local reference used to search and reconcile external events., ReferencePage (+7 more)
+Cohesion: 0.10
+Nodes (16): OperationRecord, Local searchable references owned by the Calendar Agent., EventReference, OperationRecord, Minimal local reference used to search and reconcile external events., ReferencePage, _require_aware(), _iso() (+8 more)
 
 ### Community 209 - "properties"
 Cohesion: 0.05
@@ -911,8 +1018,8 @@ Cohesion: 0.12
 Nodes (19): additionalProperties, type, $id, null, string, default, maximum, minimum (+11 more)
 
 ### Community 211 - "CalendarService"
-Cohesion: 0.33
-Nodes (5): CalendarCandidate, Any, ToolResult, CalendarService, Composite Calendar tool service.      Each write owns both provider coordination
+Cohesion: 0.18
+Nodes (11): CalendarCandidate, CalendarProvider, EventDraft, EventPatch, CalendarService, ToolResult, Composite Calendar tool service. Each write owns both provider coordination and…, CalendarToolset (+3 more)
 
 ### Community 212 - "calendar_delete_event.json"
 Cohesion: 0.12
@@ -922,9 +1029,9 @@ Nodes (15): additionalProperties, $id, null, reference_id, string, type, propert
 Cohesion: 0.16
 Nodes (13): additionalProperties, type, $id, null, string, oneOf, properties, external_event_id (+5 more)
 
-### Community 214 - "profilePolicy"
-Cohesion: 0.33
-Nodes (6): profilePolicy, additionalProperties, required, type, default_alias, selectable_aliases
+### Community 214 - "additionalProperties"
+Cohesion: 0.18
+Nodes (11): additionalProperties, properties, required, type, required, service_models, additionalProperties, description (+3 more)
 
 ### Community 215 - "required"
 Cohesion: 0.20
@@ -935,60 +1042,188 @@ Cohesion: 0.22
 Nodes (8): Calendar Agent Tools and System Prompt Implementation Plan, Global Constraints, Plan self-review, Task 1: Add failing contracts for Calendar Prompt and Tool behavior, Task 2: Implement shared-reference persistence and retention, Task 3: Implement Calendar provider boundary and composite domain service, Task 4: Redesign Calendar System Prompt and behavior cases, Task 5: Add MCP-facing launcher, documentation, and repository validation
 
 ### Community 218 - "CurrentDateTimeService"
-Cohesion: 0.16
-Nodes (11): Shared, side-effect-free time primitives for every Hermes Profile., CurrentDateTimeService, ZoneInfo, Return a trusted, timezone-aware temporal anchor for an agent turn., _system_clock(), Compatibility import path for the shared Hermes time service., Compatibility module for the shared Hermes time service., test_current_datetime_accepts_a_valid_timezone() (+3 more)
+Cohesion: 0.15
+Nodes (12): Shared, side-effect-free time primitives for every Hermes Profile., CurrentDateTimeService, ZoneInfo, Return a trusted, timezone-aware temporal anchor for an agent turn., _system_clock(), Compatibility import path for the shared Hermes time service., Compatibility module for the shared Hermes time service., test_current_datetime_accepts_a_valid_timezone() (+4 more)
 
 ### Community 219 - "test_calendar_domain.py"
-Cohesion: 0.73
-Nodes (5): _load_domain_modules(), _service(), test_ambiguous_list_returns_candidates_without_mutation(), test_create_is_idempotent_and_commits_reference_once(), test_provider_uncertainty_is_not_reported_as_success()
+Cohesion: 0.56
+Nodes (8): _load_domain_modules(), _service(), test_ambiguous_list_returns_candidates_without_mutation(), test_completed_create_keeps_create_operation_type_and_identity_fields(), test_create_is_idempotent_and_commits_reference_once(), test_provider_uncertainty_is_not_reported_as_success(), test_recent_resolution_filters_create_and_update_operation_history(), test_resolve_reference_prefers_explicit_reference_and_clarifies_ambiguity()
 
 ### Community 220 - "Calendar Agent tools"
 Cohesion: 0.40
 Nodes (4): Calendar Agent tools, Layout, Local verification, Operation semantics
+
+### Community 224 - "secretary_artifacts/__init__.py"
+Cohesion: 0.35
+Nodes (14): _artifact_id(), _handle(), _init_registry(), _load_record(), _metadata(), Any, Path, Return the artifact identity registry database path. Defaults to… (+6 more)
 
 ### Community 225 - "CurrentDateTimeService"
 Cohesion: 0.24
 Nodes (7): _handle_current_datetime(), Hermes plugin exposing the shared current date/time tool to every Profile., register(), CurrentDateTimeService, Self-contained time service shipped with the Hermes plugin., Return an explicit, timezone-aware current-time snapshot., _system_clock()
 
 ### Community 226 - "OCI minimal deployment"
-Cohesion: 0.15
-Nodes (12): Bot Chat bridge, Calendar と shared reference, Cursor Direct（使用 Profile がある場合のみ）, Discord, OCI minimal deployment, OpenCodex（使用 Profile がある場合のみ）, Terraform と運用, v3 の境界 (+4 more)
+Cohesion: 0.13
+Nodes (14): Bot Admin による登録簿とチャンネルの変更, Bot Chat bridge, Calendar と shared reference, Cursor Direct（使用 Profile がある場合のみ）, Discord, OCI minimal deployment, OpenCodex（使用 Profile がある場合のみ）, Router 層（Jev） (+6 more)
 
 ### Community 227 - "test_hermes_plugins.py"
 Cohesion: 0.47
 Nodes (7): _Context, _install_registry_helpers(), _load_plugin(), test_bridge_plugin_is_fail_closed_for_unallowed_targets(), test_bridge_plugin_is_fail_closed_without_session_ids(), test_bridge_plugin_registers_message_specialist_and_delivers(), test_calendar_plugin_registers_and_delegates_to_existing_toolset()
+
+### Community 228 - "providers"
+Cohesion: 0.15
+Nodes (15): $ref, modelProviderId, cursor, opencodex, enum, $ref, cursor, opencodex (+7 more)
 
 ### Community 229 - "allowedModelProvidersExact"
 Cohesion: 0.20
 Nodes (10): allOf, items, maxItems, minItems, type, uniqueItems, allowedModelProvidersExact, enum (+2 more)
 
 ### Community 230 - "validate_artifacts.py"
-Cohesion: 0.09
-Nodes (60): add_error(), _is_skippable_parse_path(), load_json(), _load_required_mapping(), load_yaml(), main(), Any, Path (+52 more)
+Cohesion: 0.08
+Nodes (66): add_error(), _is_skippable_parse_path(), load_caller_ids(), load_json(), _load_required_mapping(), load_yaml(), main(), Any (+58 more)
 
 ### Community 233 - "install.sh"
+Cohesion: 0.36
+Nodes (7): check_opencodex_readiness(), install_profile_assets(), persist_env_value(), PYTHONPATH, install.sh script, verify_generated_model_providers(), wait_for_opencodex_health()
+
+### Community 239 - "test_shared_reference_service.py"
+Cohesion: 0.33
+Nodes (14): _load_plugin(), _mail_payload(), With SHARED_REFERENCE_OWNER_ID, different profiles share one owner namespace., test_shared_reference_accepts_bounded_metadata_detail(), test_shared_reference_acl_and_typed_lifecycle(), test_shared_reference_analysis_can_read_artifact_references(), test_shared_reference_canonical_owner_allows_cross_profile_resolve(), test_shared_reference_caps_serialized_metadata_detail() (+6 more)
+
+### Community 240 - "MailService"
+Cohesion: 0.38
+Nodes (6): MailService, Any, Compose provider operations with body-free local mail references., _recipients(), _require_owner(), _required_text()
+
+### Community 241 - "ApprovalService"
+Cohesion: 0.33
+Nodes (11): ApprovalService, Issue and validate HMAC-SHA256 approval tokens bound to a plan., Context, _dispatch(), _load(), Path, test_control_plane_apply_persists_audit_through_plugin(), test_control_plane_apply_without_approval_fails_closed() (+3 more)
+
+### Community 244 - "pin_hermes_home"
+Cohesion: 0.14
+Nodes (11): build_cli_env(), _is_secret_env_key(), pin_hermes_home(), CompletedProcess, Runner, Return the secret-free environment used for official CLI apply., Return the absolute HERMES_HOME used for official CLI apply. Only an explicit…, Return the secret-free environment for official CLI apply. ``HOME`` and… (+3 more)
+
+### Community 245 - "secretary_librarian/__init__.py"
+Cohesion: 0.47
+Nodes (12): _atomic_write(), _handle(), _note_create(), _note_delete(), _note_read(), _note_update(), Any, Path (+4 more)
+
+### Community 246 - "secretary_ops/__init__.py"
+Cohesion: 0.38
+Nodes (12): _handle(), _handle_health(), _handle_logs(), _handle_metrics(), _handle_restart_request(), _handle_runbook(), _observe(), Any (+4 more)
+
+### Community 247 - "models.schema.json"
+Cohesion: 0.15
+Nodes (12): additionalProperties, $id, schema_version, required, $schema, title, type, moa_policies (+4 more)
+
+### Community 248 - "test_control_plane_registry.py"
+Cohesion: 0.33
+Nodes (11): copy_design_root(), Path, Shared helpers: a disposable copy of the design package for registry tests., _plane(), Path, Bot Admin control plane: registry and Discord channel operations queue requests., test_invalid_registry_candidate_fails_at_preview(), test_plugin_exposes_registry_and_discord_channel_tools() (+3 more)
+
+### Community 249 - "test_gmail_connector_wiring.py"
+Cohesion: 0.22
+Nodes (10): live, Wire the production describe/execute defaults to official Hermes modules., RecordingGateway, _schemas(), test_default_transport_uses_hermes_0_21_2_bridge_and_dispatch(), test_gmail_provider_describes_and_executes_connector_tools(), test_gmail_provider_fails_closed_without_draft_schema(), test_live_hermes_gmail_connector_schemas_are_described() (+2 more)
+
+### Community 250 - "TypeSafeJevClient"
+Cohesion: 0.20
+Nodes (9): _field(), Any, Read ``name`` from a mapping or an SDK response model., Thin adapter over TypeSafe System One choice questions., TypeSafeJevClient, Contract: https://docs.typesafe.ai/api — POST /v1/systemone with a choice…, test_typesafe_client_sends_choice_question_and_reads_probabilities(), Break caught: dict-only parsing turns every live Jev answer into… (+1 more)
+
+### Community 251 - "日本語技術文書の文章規範"
+Cohesion: 0.17
+Nodes (11): LLM っぽい表現の禁止, 冗長の排除, 日本語技術文書の文章規範, 段落と論証の構成, 演出の抑制, 翻訳調の比喩と擬人化の禁止, 見出しの付け方, 視点と語り (+3 more)
+
+### Community 252 - "test_router_persona_policy.py"
+Cohesion: 0.24
+Nodes (11): _load(), Governance contracts for the Jev Router layer and the Persona renderer. Neither…, Break caught: the installer creates idle router/persona Bots in Hermes., test_briefing_can_call_persona_render_before_scheduled_delivery(), test_persona_service_model_resolves_through_the_provider_registry(), test_persona_uses_gemini_flash_through_opencodex_for_confidential_text(), test_router_and_persona_are_not_hermes_profiles(), test_router_is_a_registered_non_hermes_caller() (+3 more)
+
+### Community 253 - "render_or_original"
+Cohesion: 0.27
+Nodes (8): _handle_persona_render(), Any, Test/runtime hook: inject or clear the Persona renderer., register(), set_renderer(), _transform_llm_output(), Render with the shared renderer; any setup failure returns the input., render_or_original()
+
+### Community 254 - "Context"
+Cohesion: 0.40
+Nodes (7): Context, _load(), Path, Registry is persisted to SQLite, not an in-memory dict., test_artifact_register_and_resolve_stay_under_root(), test_artifact_registry_survives_plugin_reload(), test_artifact_resolve_rejects_absolute_path()
+
+### Community 255 - "hermes_names.py"
+Cohesion: 0.31
+Nodes (8): test_composed_names_match_hermes_0_21_2_codec(), ConnectorName, format_connector_name(), gmail_tool_name(), parse_connector_name(), Hermes 0.21.2 connector name codec. Pinned evidence: NousResearch/hermes-agent…, Compose the model-facing Gmail connector name for a vendor slug., vendor_slug_candidates()
+
+### Community 256 - "calendar_update_event.json"
+Cohesion: 0.22
+Nodes (8): patch, additionalProperties, $id, reference_id, required, $schema, title, type
+
+### Community 257 - "mail_tool/toolset.py"
+Cohesion: 0.36
+Nodes (6): _int_arg(), MailToolset, _optional_str(), Stable agent-facing names over MailService., _required_str(), _sequence_arg()
+
+### Community 258 - "Context"
+Cohesion: 0.46
+Nodes (5): Context, _load(), Path, test_librarian_note_crud_is_vault_scoped(), test_librarian_rejects_path_escape_and_sync_is_explicit_stub()
+
+### Community 259 - "specialist_message"
+Cohesion: 0.29
+Nodes (7): specialist_message, additionalProperties, required, type, delivery, session_title, target_source
+
+### Community 260 - "test_factory_contracts.py"
+Cohesion: 0.33
+Nodes (5): _load_toolset_catalog(), Any, Path, test_capability_catalog_uses_hermes_entries_not_forbidden_sidecars(), test_control_plane_preview_succeeds_and_apply_requires_approval()
+
+### Community 261 - "Context"
 Cohesion: 0.48
-Nodes (6): check_opencodex_readiness(), install_profile_assets(), PYTHONPATH, install.sh script, verify_generated_model_providers(), wait_for_opencodex_health()
+Nodes (4): Context, _load(), test_ops_registers_read_only_observability_and_restart_request(), test_ops_rejects_raw_command_input()
+
+### Community 262 - "properties"
+Cohesion: 0.29
+Nodes (7): additionalProperties, type, properties, patch, reference_id, minLength, type
+
+### Community 263 - "_handle"
+Cohesion: 0.60
+Nodes (5): _handle(), _owner_id(), Any, register(), _toolset()
+
+### Community 264 - "Bot Admin Profile Operating Contract"
+Cohesion: 0.33
+Nodes (5): Adding or removing agents and Discord channels, Bot Admin Profile Operating Contract, Mission, Operating procedure, Prohibited behavior
+
+### Community 265 - "Pi Developer Profile Operating Contract"
+Cohesion: 0.33
+Nodes (5): Allowed work, Execution boundary, Mission, Pi Developer Profile Operating Contract, Prohibited work
+
+### Community 266 - "Persona Rendering Contract"
+Cohesion: 0.40
+Nodes (4): Persona Rendering Contract, 入力と出力, 変えてはならないもの, 変えてよいもの
+
+### Community 267 - "_load_catalog"
+Cohesion: 0.60
+Nodes (4): _load_catalog(), Any, test_catalog_does_not_use_removed_sidecar_implementations(), test_catalog_uses_hermes_native_or_named_implementations()
+
+### Community 271 - "external_resource_id"
+Cohesion: 0.67
+Nodes (3): minLength, type, external_resource_id
+
+### Community 272 - "owner_user_id"
+Cohesion: 0.67
+Nodes (3): minLength, type, owner_user_id
+
+### Community 273 - "source_session_id"
+Cohesion: 0.67
+Nodes (3): source_session_id, minLength, type
 
 ## Knowledge Gaps
-- **1342 isolated node(s):** `v3 の境界`, `Bot Chat bridge`, `構成`, `前提`, `設定とインストール` (+1337 more)
+- **1398 isolated node(s):** `v3 の境界`, `Bot Chat bridge`, `構成`, `前提`, `設定とインストール` (+1393 more)
   These have ≤1 connection - possible missing edges or undocumented components.
-- **31 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **46 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `_datetime()` connect `_datetime` to `CurrentDateTimeService`, `ExternalCalendarEvent`, `google.py`, `ReferenceRepository`, `CalendarService`, `CurrentDateTimeService`?**
-  _High betweenness centrality (0.008) - this node is a cross-community bridge._
-- **Why does `SpecialistMessenger` connect `test_runtime_foundation.py` to `resolve_caller_profile`?**
-  _High betweenness centrality (0.004) - this node is a cross-community bridge._
-- **Are the 4 inferred relationships involving `ReferenceRepository` (e.g. with `CalendarService` and `EventReference`) actually correct?**
-  _`ReferenceRepository` has 4 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `v3 の境界`, `Bot Chat bridge`, `構成` to the rest of the system?**
-  _1342 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `Security Controls` be split into smaller, more focused modules?**
-  _Cohesion score 0.003898635477582846 - nodes in this community are weakly interconnected._
-- **Should `Security Controls Cluster 1` be split into smaller, more focused modules?**
-  _Cohesion score 0.10510510510510511 - nodes in this community are weakly interconnected._
-- **Should `properties` be split into smaller, more focused modules?**
-  _Cohesion score 0.09523809523809523 - nodes in this community are weakly interconnected._
+- **Why does `_datetime()` connect `_datetime` to `CurrentDateTimeService`, `HermesGmailProvider`, `SharedReferenceService`, `MailRepository`, `ExternalCalendarEvent`, `google.py`, `SQLiteReferenceStore`, `ReferenceRepository`, `MailService`, `CalendarService`, `CurrentDateTimeService`?**
+  _High betweenness centrality (0.031) - this node is a cross-community bridge._
+- **Why does `resolve_caller_profile()` connect `resolve_caller_profile` to `SharedReferenceService`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+- **Why does `ControlPlane` connect `ControlPlane` to `test_factory_contracts.py`, `ApprovalValidationError`, `ApprovalService`, `plan_registry`, `resolve_caller_profile`, `argv_for`, `test_official_ops.py`, `test_control_plane_registry.py`?**
+  _High betweenness centrality (0.012) - this node is a cross-community bridge._
+- **Are the 5 inferred relationships involving `ReferenceRepository` (e.g. with `_toolset()` and `CalendarService`) actually correct?**
+  _`ReferenceRepository` has 5 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 9 inferred relationships involving `ControlPlane` (e.g. with `ApprovalService` and `ApprovalValidationError`) actually correct?**
+  _`ControlPlane` has 9 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 4 inferred relationships involving `SpecialistMessenger` (e.g. with `BoundedDispatcher` and `HermesSendPoster`) actually correct?**
+  _`SpecialistMessenger` has 4 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 6 inferred relationships involving `ExternalMailResource` (e.g. with `FakeMailProvider` and `HermesGmailError`) actually correct?**
+  _`ExternalMailResource` has 6 INFERRED edges - model-reasoned connections that need verification._

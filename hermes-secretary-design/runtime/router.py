@@ -104,6 +104,22 @@ def _normalize_classification(raw: Any, *, field: str, omitted: bool = False) ->
     return token
 
 
+_HINT_MARKER_RE = re.compile(r"\[(/?conversation_hint)\]", re.IGNORECASE)
+
+
+def format_conversation_hint(hint: str | None, message: str) -> str:
+    """Put a hint in the new user turn only, ahead of the current request.
+
+    The hint never reaches the system prompt, tool list or earlier Bot Chat
+    history, so each profile's cached prefix stays stable.  Marker text inside
+    the hint is defused so quoted content cannot close the block early.
+    """
+    if not isinstance(hint, str) or not hint.strip():
+        return message
+    body = _HINT_MARKER_RE.sub(r"(\1)", hint.strip())
+    return f"[conversation_hint]\n{body}\n[/conversation_hint]\nCurrent user request:\n{message}"
+
+
 def _text(value: Any) -> str:
     if value is None:
         return ""
@@ -222,9 +238,7 @@ class SpecialistMessenger:
 
         caller = caller_profile_id or self.caller_profile_id
         assert caller is not None
-        payload = message
-        if isinstance(conversation_hint, str) and conversation_hint.strip():
-            payload = f"[conversation_hint: {conversation_hint.strip()}]\n{message}"
+        payload = format_conversation_hint(conversation_hint, message)
         query_file = self._write_query_file(payload)
         argv = [
             self.hermes_bin,
