@@ -13,12 +13,12 @@ caller_profile: router
 instructions: 担当を一つ選ぶ
 domain_change_instructions: 直前の担当は「{current}」（{description}）。最新の依頼は、この担当の能力範囲を明確に離れ、別の担当の能力を必要とするか
 candidates:
-  general: 担当が不明、または複数の担当にまたがる依頼
+  general: 担当が不明、または複数の担当にまたがる依頼、エージェントの拡張、追加
   calendar: 予定・空き確認・カレンダー登録や変更
   mail: メールの確認・下書き・送信
   researcher: 調査・Web検索・資料確認
   analysis: 計算・コード実行・データ分析
   librarian: 知識ベース・ノート・保管
   briefing: 定時ブリーフや定期配信の準備
-  discussion: 複数視点の議論・比較
+  discussion: 複数の専門的観点や立場を明示的に対立・比較させる必要がある議論。単純な製品・モデル・データの比較は含めない
   worker: 継続タスク・Kanban・複数ステップの仕事

@@ -79,7 +79,7 @@ Route は Hermes Multiplex Gateway の標準 specificity（thread、channel、gu
 Hermes 0.21.2 の `pre_gateway_dispatch` は skip、rewrite、allow だけを返せる。Profile はフックより前に静的 route で決まるため、Hermes の機構では別 Profile へ振り替えられない（Hermes issue #72942 の route action が入れば置き換える）。Router 層はこの制約の中で、判定、呼び出し、投稿の3つだけを行う。session と memory は Hermes が持つ。
 
 1. Hermes 0.21.2 は `pre_gateway_dispatch` を認可より前に呼ぶ（`gateway/run_inbound.py` の `_hm_admit_event`）。そのため `secretary_router` は最初に Hermes 自身の `_is_user_authorized_for_source` で送信者を確かめる。認可されない送信者、Bot が書いた投稿、`hermes pause` 中の投稿は、状態の記録、Jev の呼び出し、dispatch のどれも行わずに Hermes の通常経路へ返す。判定の仕組みを持たない gateway や判定の例外も同じ扱いにする。
-2. `router_layer` が TypeSafe AI の Jev（`jev-latest`）で `config/router.yml` の候補から担当を選ぶ。同じスレッドの直近の投稿本文を、プロセス内だけで `history_messages` 件まで判定に渡す。Jev の choice の確率は候補全体で合計がほぼ 1 になる一つの分布として扱う。有限で 0〜1、既知の候補だけ、合計が 1 から 0.02 以内でなければ不正な応答とする。
+2. `router_layer` が TypeSafe AI の Jev（`jev-latest`）で `config/router.yml` の候補から担当を選ぶ。同じスレッドの会話スナップショット（次節の transcript から決定的に作る、ユーザーと Assistant の直近ターン）を `Recent conversation:` として、現在の投稿を `Current user request:` として分けて判定に渡す。現在の投稿はスナップショットに入れない。`history_messages` は使われなくなった旧設定で、読み込みだけ残す。Jev の choice の確率は候補全体で合計がほぼ 1 になる一つの分布として扱う。有限で 0〜1、既知の候補だけ、合計が 1 から 0.02 以内でなければ不正な応答とする。
 3. 担当は Discord スレッド（platform, chat_id, thread_id）ごとに固定する（sticky routing、次節）。General チャンネルから作られたスレッドは、Hermes の Profile route が `parent_chat_id` で親チャンネルの route に一致するため（`gateway/profile_routing.py`）、スレッド内でも General として Router を通る。スレッド外のチャンネル直下の投稿は、Hermes の既定（`group_sessions_per_user: true`）に合わせて参加者ごとに状態を分ける。General も担当の一つとして扱う。General が担当なら dispatch せず、Hermes の通常処理に任せる。
 4. 担当が専門 Profile なら、`router` が対象へ CONFIDENTIAL で送れることを policy で確かめてから skip する。送れない対象では skip しない。固定中の担当が policy で拒否されたら、スレッドの担当を未決定に戻して General が処理する。`ops` と `bot_admin` は上限が INTERNAL のため候補に含めず、General 経由で扱う。
 5. skip した投稿は、上限付きの待ち行列からフック外のワーカーが処理する。公式 CLI で対象の Bot Chat へ送り、結果を Persona で整形し、`hermes send` で同じチャンネルとスレッドへ投稿する。失敗しても General へは差し戻さない。重複実行を避けるため、失敗は事実だけの通知として投稿する。投稿の失敗は1回だけ再試行する。
@@ -106,23 +106,24 @@ current specialist（同じ Profile の canonical Bot Chat を継続）
 | 担当あり | Jev の失敗・タイムアウト・busy・不正な応答 | 維持 |
 | 担当なし | Jev の失敗・タイムアウト・busy・不正な応答 | General が処理し、担当は未決定のまま |
 
-`domain_change` は、担当があるときだけ choice と同じ System One リクエストに追加する noul 質問（`domain_change_instructions`）の答えである。現在の担当名は noul の instructions にだけ入れ、choice の state には入れない。確率は一つの分布なので、0.8 の候補は現在の担当を上回っており、差の判定は置かない。閾値は `config/router.yml` で変える。旧キー `threshold` は `initial_threshold` として読む。
+`domain_change` は、担当があるときだけ choice と同じ System One リクエストに追加する noul 質問（`domain_change_instructions`）の答えである。`current_target` は noul の instructions にだけ入れ、「現在の担当」のような行として choice の state には入れない。state に現れる Profile 名は、会話スナップショットの `ASSISTANT via <profile>:` という出所の見出しだけである。確率は一つの分布なので、0.8 の候補は現在の担当を上回っており、差の判定は置かない。閾値は `config/router.yml` で変える。旧キー `threshold` は `initial_threshold` として読む。
 
-### Agent switch と handoff
+### 会話スナップショット、Agent switch と handoff
 
 ```text
-current specialist
+transcript（スレッドごとの上限付きバッファ）
        ↓
-strong switch / explicit domain change
-       ↓
-bounded handoff（conversation_hint）
-       ↓
-new specialist
+会話スナップショット（決定的、現在の投稿を含まない）
+       ├→ Jev の routing context
+       └→ 担当が変わるときの handoff（conversation_hint）
 ```
 
+- スレッドの短期の会話は `transcript` 一つで持つ。ユーザーの投稿、専門 Profile の応答、General の応答を時系列で並べる。Jev 専用のユーザー投稿だけの履歴は持たない。
+- フックは投稿を記録する前に、`transcript` からスナップショットを一度だけ作る。Jev はそれで判定し、担当が変わればその同じスナップショットに `Origin:` 行を付けて handoff にする。判定中に届いた応答は、このターンの handoff には入らない。
 - handoff は担当が変わるターンだけ作る。同じ担当が続く間は送らず、その Profile の Bot Chat の継続性に任せる。
-- 中身はスレッドの直近のターンを決定的に切り出したもので、LLM の要約は使わない。新しい順に `USER:` と `ASSISTANT via <profile>:` を採り、`handoff_max_messages`（6）件または `handoff_max_chars`（6000）字を超える古いターンから落とす。現在の依頼は handoff に入れず、本文として送る。
-- 専門 Profile の応答も handoff に入る。フック時点で応答の枠を予約し、ワーカーが応答を受け取った時点で埋める。応答が届く前に次の投稿が来ても、ターンの順序は崩れない。
+- スナップショットはスレッドの直近のターンを決定的に切り出したもので、LLM の要約は使わない。新しい順に `USER:` と `ASSISTANT via <profile>:` を採り、`handoff_max_messages`（6）件または `handoff_max_chars`（6000）字を超える古いターンから落とす。現在の依頼はスナップショットに入れず、本文として送る。
+- 専門 Profile の応答も入る。フック時点で応答の枠を予約し、ワーカーが応答を受け取った時点で埋める。応答が届く前に次の投稿が来ても、ターンの順序は崩れない。まだ埋まっていない枠はスナップショットに出さない。
+- General の応答も入る。General に任せるターン（General の選択、専門 Profile から General への rewrite、policy 拒否、フックの例外）では、General が受け取る本文を添えて応答の枠を予約する。Hermes の `post_llm_call`（`agent/turn_finalizer.py` の `_apply_output_hooks`）は tool loop の後、`transform_llm_output` の後にターンごとに一度、最終応答を `assistant_response` として渡す。このフックには chat や thread の ID がないため、`user_message` が予約した本文と一致する（または gateway の前置きの中に含まれる）枠を探す。一致する枠が一つのスレッドだけにあるときに限り、そのスレッドで最も新しい枠を埋める。複数のスレッドが同じ本文を待っていれば記録しない。保存するのはユーザー向けの最終応答だけで、system prompt、tool、推論、中間の tool 呼び出しは保存しない。空の応答と `[SILENT]` は送信されないため記録しない。`post_llm_call` は配送の完了通知ではない。中断したターンでは発火しない。処理中に届いた後続の投稿は `pre_gateway_dispatch` を通らずに結合されることがあり（Hermes issue #125923）、その場合は記録されないか、結合後の最も新しい枠だけが埋まる。
 - 出所は `Origin: Discord General thread <opaque-id>` と書く。opaque-id は (platform, chat_id, thread_id) のハッシュで、Discord の生 ID はモデルへ渡さない。
 - 専門 Profile から General へ戻るときは、Hermes の `rewrite` で同じ形の handoff を General へのユーザー投稿の先頭に付ける。routed のターンは skip したため General の session に残っていないからである。
 
@@ -153,7 +154,7 @@ System Prompt、Tool の一覧と順序、MCP、Skill、Profile の Toolset、mo
 | Handoff | 切り替え時だけ送る上限付きの受け渡し文脈 |
 | Shared Reference Registry | Cross-Bot Resource Identity 専用。会話履歴は保存しない |
 
-Routing State と handoff 用の直近ターンは、Router プロセスのメモリにだけ置く（最大 512 スレッド、古いものから忘れる）。Hermes 0.21.2 には、このフックから安全に書ける session metadata の公開 API がない。`hermes send` は投稿を General の session へ mirror しない。`gateway.mirror.mirror_to_session` は state.db の SQLite へ直接書く内部関数である。このため Hermes の state.db には書かない。再起動すると担当の固定と handoff 用の直近ターンは消え、次の投稿は担当なしから始まる。
+Routing State と transcript（Jev の判定と handoff に使う直近ターン）は、Router プロセスのメモリにだけ置く（最大 512 スレッド、古いものから忘れる）。Hermes 0.21.2 には、このフックから安全に書ける session metadata の公開 API がない。`hermes send` は投稿を General の session へ mirror しない。`gateway.mirror.mirror_to_session` は state.db の SQLite へ直接書く内部関数である。このため Hermes の state.db には書かない。再起動すると担当の固定と handoff 用の直近ターンは消え、次の投稿は担当なしから始まる。
 
 ## Persona
 

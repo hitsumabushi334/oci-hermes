@@ -110,7 +110,7 @@ def test_registered_router_dispatches_without_test_injection() -> None:
     plugin = _load_plugin("secretary_router")
     ran: list = []
     plugin.configure(
-        decider=lambda message, history=None, current_target=None: _decision("calendar"),
+        decider=lambda message, conversation_context=None, current_target=None: _decision("calendar"),
         job_runner=ran.append,
     )
     context = _Context()
@@ -138,7 +138,7 @@ def test_policy_denied_target_is_not_skipped() -> None:
     """Break caught: a target that rejects the router's classification swallows the message."""
     plugin = _load_plugin("secretary_router")
     jobs: list = []
-    plugin.configure(decider=lambda message, history=None, current_target=None: _decision("pi"), dispatcher=jobs.append)
+    plugin.configure(decider=lambda message, conversation_context=None, current_target=None: _decision("pi"), dispatcher=jobs.append)
     context = _Context()
     plugin.register(context)
     [hook] = context.hooks["pre_gateway_dispatch"]
@@ -155,12 +155,12 @@ def test_router_candidates_accept_confidential_messages() -> None:
         assert profiles[target]["classification_ceiling"] in {"CONFIDENTIAL", "RESTRICTED"}, target
 
 
-def test_recent_thread_messages_are_passed_as_history() -> None:
+def test_recent_thread_messages_are_passed_as_conversation_context() -> None:
     plugin = _load_plugin("secretary_router")
     seen: list = []
 
-    def decider(message, history=None, current_target=None):
-        seen.append((message, list(history or [])))
+    def decider(message, conversation_context=None, current_target=None):
+        seen.append((message, conversation_context))
         return _decision("general", 0.3)
 
     plugin.configure(decider=decider, dispatcher=lambda job: None)
@@ -172,8 +172,9 @@ def test_recent_thread_messages_are_passed_as_history() -> None:
     hook(event=_event("それを明日にずらして"), gateway=GATEWAY, session_store=None)
     hook(event=_event("別スレッド", thread_id="other"), gateway=GATEWAY, session_store=None)
 
-    assert seen[1] == ("それを明日にずらして", ["会議を登録して"])
-    assert seen[2] == ("別スレッド", [])
+    assert seen[0] == ("会議を登録して", None)
+    assert seen[1] == ("それを明日にずらして", "USER:\n会議を登録して")
+    assert seen[2] == ("別スレッド", None)
 
 
 # --- Router: failure after skip ---------------------------------------------------
@@ -318,16 +319,17 @@ def test_invalid_probabilities_fall_back_without_raising(raw) -> None:
     assert decision.reason == "invalid_response"
 
 
-def test_zero_history_setting_sends_no_history() -> None:
+def test_without_conversation_context_the_state_is_the_message_only() -> None:
     seen: list = []
 
     def classify(*, state, candidates, instructions):
         seen.append(state)
         return {"calendar": 0.9, "general": 0.1}
 
-    decide("今日", client=SimpleNamespace(classify=classify), config=_config(history_messages=0), history=["昨日"])
+    for context in (None, "", "   "):
+        decide("今日", client=SimpleNamespace(classify=classify), config=_config(), conversation_context=context)
 
-    assert seen == ["今日"]
+    assert seen == ["今日", "今日", "今日"]
 
 
 def test_classifier_failures_are_logged_without_bodies(caplog) -> None:

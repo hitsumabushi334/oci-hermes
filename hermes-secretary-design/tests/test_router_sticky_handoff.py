@@ -343,22 +343,28 @@ class _Harness:
         self.decisions: list = []
         self.script: list[tuple[dict, float | None]] = []
         self.current_targets: list = []
+        self.contexts: list = []
+        self.states: list[str] = []
         plugin.configure(decider=self._decide, dispatcher=self.jobs.append)
         context = _Context()
         plugin.register(context)
+        self.hooks = context.hooks
         [self.hook] = context.hooks["pre_gateway_dispatch"]
         self.gateway = _Gateway()
 
-    def _decide(self, message, history=None, current_target=None):
+    def _decide(self, message, conversation_context=None, current_target=None):
         self.current_targets.append(current_target)
+        self.contexts.append(conversation_context)
         probabilities, domain_change = self.script.pop(0)
+        jev = _Jev(probabilities, domain_change)
         decision = decide(
             message,
-            client=_Jev(probabilities, domain_change),
+            client=jev,
             config=_config(),
-            history=history,
+            conversation_context=conversation_context,
             current_target=current_target,
         )
+        self.states.append(jev.calls[0]["state"])
         self.decisions.append(decision)
         return decision
 
@@ -494,7 +500,7 @@ def test_failure_with_current_target_stays(harness) -> None:
     h = harness
     h.say("調べて", R)
     h.plugin.configure(
-        decider=lambda message, history=None, current_target=None: decide(
+        decider=lambda message, conversation_context=None, current_target=None: decide(
             message, client=_Jev({}, error=RuntimeError("down")), config=_config(), current_target=current_target
         ),
         dispatcher=h.jobs.append,
@@ -509,7 +515,7 @@ def test_failure_with_current_target_stays(harness) -> None:
 def test_failure_without_current_target_goes_general(harness) -> None:
     h = harness
     h.plugin.configure(
-        decider=lambda message, history=None, current_target=None: decide(
+        decider=lambda message, conversation_context=None, current_target=None: decide(
             message, client=_Jev({}, error=RuntimeError("down")), config=_config(), current_target=current_target
         ),
         dispatcher=h.jobs.append,
@@ -700,6 +706,300 @@ def test_run_job_passes_hint_to_messenger(harness) -> None:
 
     assert calls[0]["conversation_hint"] == h.jobs[-1].conversation_hint
     assert calls[0]["target"] == "analysis"
+
+
+# --- One conversation snapshot for Jev and handoff ---------------------------------
+
+
+def test_jev_sees_the_specialist_reply(harness) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)
+    h.reply(h.jobs[-1], "イベントAとイベントBがあります")
+    h.say("2番目を詳しく", R_WEAK, 0.05)
+
+    state = h.states[-1]
+    assert "USER:\n東京のイベントを調べて" in state
+    assert "ASSISTANT via researcher:\nイベントAとイベントBがあります" in state
+    assert state.startswith("Recent conversation:\n")
+
+
+def test_current_request_is_not_duplicated_into_the_context(harness) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)
+    h.reply(h.jobs[-1], "イベントAとイベントBがあります")
+    h.say("2番目を詳しく", R_WEAK, 0.05)
+
+    assert "2番目を詳しく" not in h.contexts[-1]
+    assert h.states[-1].count("2番目を詳しく") == 1
+    assert h.states[-1].endswith("\nCurrent user request:\n2番目を詳しく")
+
+
+def test_first_turn_has_no_context(harness) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)
+
+    assert h.contexts == [None]
+    assert h.states == ["東京のイベントを調べて"]
+
+
+def test_switch_hands_off_the_snapshot_jev_saw(harness) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)
+    h.reply(h.jobs[-1], "イベントAとイベントBがあります")
+    h.say("詳しく", R_WEAK, 0.05)
+    h.reply(h.jobs[-1], "イベントBは明日です")
+    h.say("その内容を表にして", A)
+
+    hint = h.jobs[-1].conversation_hint
+    origin, _, body = hint.partition("\n")
+    assert origin.startswith("Origin: Discord General thread ")
+    assert body == h.contexts[-1]
+    assert h.states[-1] == f"Recent conversation:\n{body}\nCurrent user request:\nその内容を表にして"
+    assert h.jobs[-1].message == "その内容を表にして"
+
+
+def test_switch_back_to_general_hands_off_the_snapshot_jev_saw(harness) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)
+    h.reply(h.jobs[-1], "イベントAとB")
+    result = h.say("ありがとう、雑談しよう", {"general": 0.85, "researcher": 0.15})
+
+    assert h.contexts[-1] in result["text"]
+    assert result["text"].endswith("Current user request:\nありがとう、雑談しよう")
+
+
+def test_reply_arriving_after_the_decision_does_not_change_the_handoff(harness) -> None:
+    """The handoff is the snapshot Jev judged, not a later re-read of the transcript."""
+    h = harness
+    h.say("東京のイベントを調べて", R)
+    first = h.jobs[-1]
+
+    def decide_then_reply(message, conversation_context=None, current_target=None):
+        h.contexts.append(conversation_context)
+        h.reply(first, "イベントAとB")  # the worker fills the slot while Jev is deciding
+        return decide(
+            message, client=_Jev(A, None), config=_config(),
+            conversation_context=conversation_context, current_target=current_target,
+        )
+
+    h.plugin.configure(decider=decide_then_reply, dispatcher=h.jobs.append, reset_state=False)
+    h.hook(event=_event("表にして"), gateway=h.gateway, session_store=None)
+
+    hint = h.jobs[-1].conversation_hint
+    assert "イベントAとB" not in hint
+    assert hint.partition("\n")[2] == h.contexts[-1]
+
+
+@pytest.mark.parametrize(
+    ("probabilities", "domain_change", "target"),
+    [
+        (R_WEAK, 0.1, "researcher"),  # weak challenger: sticky
+        (A, None, "analysis"),  # >= switch_threshold
+        (C, 0.91, "calendar"),  # domain change below switch_threshold
+        (C, 0.5, "researcher"),  # no domain change: sticky
+    ],
+)
+def test_sticky_rules_hold_with_conversation_context(harness, probabilities, domain_change, target) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)
+    h.reply(h.jobs[-1], "イベントAとイベントBがあります")
+    h.say("2番目を詳しく", probabilities, domain_change)
+
+    assert h.jobs[-1].target == target
+    assert h.current_targets[-1] == "researcher"
+    assert (h.jobs[-1].conversation_hint is not None) == (target != "researcher")
+
+
+def test_pending_reply_slot_is_not_in_the_jev_context(harness) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)  # reply not arrived yet
+    h.say("もう少し詳しく", R_WEAK, 0.1)
+
+    assert h.contexts[-1] == "USER:\n東京のイベントを調べて"
+    assert "ASSISTANT" not in h.states[-1]
+
+
+def test_jev_context_is_bounded(harness) -> None:
+    h = harness
+    config = load_router_config()
+    for index in range(30):
+        h.say(f"質問{index}" + "あ" * 900, R)
+        h.reply(h.jobs[-1], f"回答{index}" + "い" * 900)
+    h.say("続けて", R)
+
+    context = h.contexts[-1]
+    assert len(context) <= config.handoff_max_chars
+    assert context.count("USER:") + context.count("ASSISTANT via") <= config.handoff_max_messages
+    assert "回答29" in context and "質問0" not in context
+    [state] = h.plugin._THREADS.values()
+    assert len(state.transcript) <= state.transcript.maxlen
+    assert not hasattr(state, "history")
+
+
+def test_contexts_are_isolated_per_thread_and_root_user(harness) -> None:
+    h = harness
+    h.say("Aの調査", R, thread_id="thread-A")
+    h.reply(h.jobs[-1], "Aの結果")
+    h.say("Bの予定", {"calendar": 0.9, "general": 0.1}, thread_id="thread-B")
+
+    assert h.contexts[-1] is None
+
+    def root(text, user):
+        source = SimpleNamespace(
+            platform="discord", chat_id="general-1", thread_id=None, chat_type="group",
+            user_id=user, profile="general", is_bot=False,
+        )
+        return SimpleNamespace(text=text, source=source)
+
+    h.script.append((R, None))
+    h.hook(event=root("u1の調査", "u1"), gateway=h.gateway, session_store=None)
+    h.script.append((R, None))
+    h.hook(event=root("u2の調査", "u2"), gateway=h.gateway, session_store=None)
+
+    assert h.contexts[-1] is None
+
+
+# --- General replies (Hermes post_llm_call) ----------------------------------------
+
+G = {"general": 0.9, "researcher": 0.1}
+
+
+def _general_reply(h, user_message, response, **extra) -> None:
+    [hook] = h.hooks["post_llm_call"]
+    kwargs = dict(
+        session_id="session-1", task_id=None, turn_id="turn-1", user_message=user_message,
+        assistant_response=response, conversation_history=[], model="m", platform="discord",
+    )
+    kwargs.update(extra)
+    assert hook(**kwargs) is None
+
+
+def test_general_reply_is_captured_into_the_transcript(harness) -> None:
+    h = harness
+    assert h.say("こんにちは", G) is None
+    _general_reply(h, "こんにちは", "こんにちは！何をしましょう？")
+    h.say("それについて調べて", R)
+
+    assert h.contexts[-1] == "USER:\nこんにちは\nASSISTANT via general:\nこんにちは！何をしましょう？"
+    assert "ASSISTANT via general:\nこんにちは！何をしましょう？" in h.states[-1]
+    # Leaving General hands over the same snapshot, General's reply included.
+    assert h.jobs[-1].conversation_hint.partition("\n")[2] == h.contexts[-1]
+
+
+def test_general_reply_after_a_rewrite_is_captured(harness) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)
+    h.reply(h.jobs[-1], "イベントAとB")
+    result = h.say("ありがとう、雑談しよう", G)
+    _general_reply(h, result["text"], "どういたしまして")
+    h.say("さっきのイベントは？", R)
+
+    assert h.contexts[-1].endswith(
+        "USER:\nありがとう、雑談しよう\nASSISTANT via general:\nどういたしまして"
+    )
+    assert "[conversation_hint]" not in h.contexts[-1]
+
+
+def test_general_reply_with_a_gateway_prefix_is_captured(harness) -> None:
+    h = harness
+    h.say("こんにちは", G)
+    _general_reply(h, "[alice] こんにちは", "やあ")
+    h.say("続けて", G)
+
+    assert h.contexts[-1].endswith("ASSISTANT via general:\nやあ")
+
+
+def test_general_reply_keeps_thread_order(harness) -> None:
+    h = harness
+    h.say("こんにちは", G)  # General has not answered yet
+    h.say("今日の天気は？", G)
+    _general_reply(h, "今日の天気は？", "晴れです")
+    _general_reply(h, "こんにちは", "やあ")
+    h.say("続けて", G)
+
+    assert h.contexts[-1] == (
+        "USER:\nこんにちは\nASSISTANT via general:\nやあ\n"
+        "USER:\n今日の天気は？\nASSISTANT via general:\n晴れです"
+    )
+
+
+def test_unmatched_or_ambiguous_llm_calls_are_not_recorded(harness) -> None:
+    h = harness
+    h.say("続けて", G, thread_id="thread-A")
+    h.say("続けて", G, thread_id="thread-B")
+    _general_reply(h, "続けて", "どちらのスレッド？")  # two lanes wait for the same text
+    _general_reply(h, "cron job prompt", "定時配信")  # no lane waits for it
+    _general_reply(h, "続けて", "   ")
+    h.say("次", G, thread_id="thread-A")
+
+    assert h.contexts[-1] == "USER:\n続けて"
+    for state in h.plugin._THREADS.values():
+        assert all(entry.text != "定時配信" for entry in state.transcript)
+
+
+def test_specialist_turns_do_not_wait_for_a_general_reply(harness) -> None:
+    h = harness
+    h.say("東京のイベントを調べて", R)
+    _general_reply(h, "東京のイベントを調べて", "General が答えたつもり")
+    h.reply(h.jobs[-1], "イベントAとB")
+    h.say("続けて", R)
+
+    assert "via general" not in h.contexts[-1]
+
+
+def test_denied_target_waits_for_the_general_reply(harness, monkeypatch) -> None:
+    from runtime.router import RouterError
+
+    h = harness
+
+    class _Deny:
+        def check(self, target, **kwargs) -> None:
+            raise RouterError("removed")
+
+    monkeypatch.setattr(h.plugin, "default_messenger", lambda: _Deny())
+    assert h.say("調べて", R) is None
+    _general_reply(h, "調べて", "General が対応しました")
+    h.say("続けて", G)
+
+    assert h.contexts[-1].endswith("ASSISTANT via general:\nGeneral が対応しました")
+
+
+def test_general_reply_is_bounded(harness) -> None:
+    h = harness
+    h.say("こんにちは", G)
+    _general_reply(h, "こんにちは", "x" * 50_000)
+
+    limit = load_router_config().handoff_max_chars
+    [state] = h.plugin._THREADS.values()
+    assert all(len(entry.text or "") <= limit for entry in state.transcript)
+
+
+def test_silent_general_reply_is_not_recorded(harness) -> None:
+    """Hermes drops an intentional [SILENT] reply after post_llm_call; it was never shown."""
+    h = harness
+    h.say("こんにちは", G)
+    _general_reply(h, "こんにちは", " [SILENT] ")
+    h.say("続けて", G)
+
+    assert h.contexts[-1] == "USER:\nこんにちは"
+
+
+def test_post_llm_call_never_raises(harness) -> None:
+    [hook] = harness.hooks["post_llm_call"]
+
+    assert hook() is None
+    assert hook(user_message=None, assistant_response=object()) is None
+
+
+def test_restart_loses_the_conversation_context(harness) -> None:
+    h = harness
+    h.say("調べて", R)
+    h.reply(h.jobs[-1], "結果")
+    fresh = _Harness(_load_plugin())
+    fresh.plugin.default_messenger = h.plugin.default_messenger
+
+    fresh.say("続けて", R)
+    assert fresh.contexts == [None]
 
 
 # --- Messenger payload shape (prompt cache) -----------------------------------------

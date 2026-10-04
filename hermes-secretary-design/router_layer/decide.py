@@ -5,7 +5,7 @@ import math
 import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Mapping, Protocol
 
 from .client import ClassifierAnswer
 from .config import RouterConfig, load_router_config
@@ -43,12 +43,14 @@ class _Classifier(Protocol):
     ) -> Mapping[str, float]: ...
 
 
-def _build_state(message: str, history: Sequence[str] | None, *, limit: int) -> str:
-    parts: list[str] = []
-    if history and limit > 0:
-        parts.extend(str(item) for item in list(history)[-limit:] if str(item).strip())
-    parts.append(str(message))
-    return "\n".join(parts)
+def _build_state(message: str, conversation_context: str | None) -> str:
+    """Past turns and the current request in separate sections, never both in one."""
+    if not isinstance(conversation_context, str) or not conversation_context.strip():
+        return str(message)
+    return (
+        f"Recent conversation:\n{conversation_context.strip()}\n"
+        f"Current user request:\n{message}"
+    )
 
 
 def _unit_interval(value: Any) -> float | None:
@@ -150,11 +152,12 @@ def decide(
     *,
     client: _Classifier,
     config: RouterConfig | None = None,
-    history: Sequence[str] | None = None,
+    conversation_context: str | None = None,
     current_target: str | None = None,
 ) -> RoutingDecision:
+    """``conversation_context`` is the bounded past of the thread, without ``message``."""
     cfg = config or load_router_config()
-    state = _build_state(message, history, limit=cfg.history_messages)
+    state = _build_state(message, conversation_context)
 
     if not _SLOTS.acquire(blocking=False):
         return _fallback(cfg, "busy", current_target=current_target)

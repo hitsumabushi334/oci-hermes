@@ -141,15 +141,19 @@ def test_unknown_labels_are_ignored_and_empty_result_falls_back() -> None:
     assert decision.reason == "invalid_response"
 
 
-def test_recent_history_is_included_in_classifier_state() -> None:
+def test_conversation_context_is_included_in_classifier_state() -> None:
     jev = _FakeJev({"calendar": 0.9, "general": 0.1})
+    context = "USER:\n会議を登録して\nASSISTANT via calendar:\n登録しました"
 
-    decide("それを明日にずらして", client=jev, config=_config(), history=["会議を登録して", "登録しました"])
+    decide("それを明日にずらして", client=jev, config=_config(), conversation_context=context)
 
     state = jev.calls[0]["state"]
-    assert "会議を登録して" in state
-    assert "それを明日にずらして" in state
-    assert state.index("会議を登録して") < state.index("それを明日にずらして")
+    assert state == (
+        "Recent conversation:\n"
+        f"{context}\n"
+        "Current user request:\n"
+        "それを明日にずらして"
+    )
 
 
 def test_typesafe_client_sends_choice_question_and_reads_probabilities() -> None:

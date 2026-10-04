@@ -37,34 +37,49 @@ _STATE_LOCK = threading.Lock()
 
 
 class TurnEntry:
-    """One handoff line; an assistant entry is reserved at dispatch and filled on reply.
+    """One transcript line; an assistant entry is reserved at dispatch and filled on reply.
 
     Text is stored clipped to the handoff budget, so the buffer stays bounded.
+    A reserved General entry keeps ``expect``, the user text General was given,
+    until Hermes' ``post_llm_call`` reports the reply to it.
     """
 
-    __slots__ = ("max_chars", "profile", "role", "text")
+    __slots__ = ("expect", "max_chars", "profile", "role", "text")
 
-    def __init__(self, role: str, profile: str | None, text: str | None, *, max_chars: int) -> None:
+    def __init__(
+        self,
+        role: str,
+        profile: str | None,
+        text: str | None,
+        *,
+        max_chars: int,
+        expect: str | None = None,
+    ) -> None:
         self.role = role
         self.profile = profile
         self.max_chars = max_chars
+        self.expect = expect
         self.text: str | None = None
         if text is not None:
             self.record(text)
 
     def record(self, text: str) -> None:
         self.text = text[: self.max_chars]
+        self.expect = None
 
 
 class ThreadState:
-    """Routing state of one (platform, chat_id, thread_id) conversation lane."""
+    """Routing state of one (platform, chat_id, thread_id) conversation lane.
 
-    def __init__(self, *, history_messages: int, handoff_messages: int) -> None:
+    ``transcript`` is the one short-term buffer: Jev's routing context and the
+    switch handoff are both built from it.  ``current_target`` is the sticky
+    state machine, not conversation text.
+    """
+
+    def __init__(self, *, handoff_messages: int) -> None:
         self.current_target: str | None = None
         self.turn = 0
         self.last_switch_turn: int | None = None
-        # Recent user messages for the Jev state only.
-        self.history: deque[str] = deque(maxlen=history_messages)
         # Room for reserved replies that have not arrived yet.
         self.transcript: deque[TurnEntry] = deque(maxlen=2 * max(handoff_messages, 1))
 
@@ -155,13 +170,17 @@ def configure(
             _THREADS.clear()
 
 
-def _default_decider(message: str, history=None, current_target=None) -> RoutingDecision:
+def _default_decider(message: str, conversation_context=None, current_target=None) -> RoutingDecision:
     from router_layer import TypeSafeJevClient, decide
 
     config = load_router_config()
     client = TypeSafeJevClient.from_environment(config)
     return decide(
-        message, client=client, config=config, history=history, current_target=current_target
+        message,
+        client=client,
+        config=config,
+        conversation_context=conversation_context,
+        current_target=current_target,
     )
 
 
@@ -304,10 +323,7 @@ def _thread_state(key: tuple[str, str, str], config: Any) -> ThreadState:
     """Caller holds ``_STATE_LOCK``.  Least recently used threads are forgotten."""
     state = _THREADS.get(key)
     if state is None:
-        state = ThreadState(
-            history_messages=config.history_messages,
-            handoff_messages=config.handoff_max_messages,
-        )
+        state = ThreadState(handoff_messages=config.handoff_max_messages)
         _THREADS[key] = state
     _THREADS.move_to_end(key)
     while len(_THREADS) > MAX_TRACKED_THREADS:
@@ -330,11 +346,12 @@ def _origin_label(source: Any) -> str:
     return f"Origin: {platform.title()} General thread {opaque}"
 
 
-def _build_handoff(state: ThreadState, source: Any, config: Any) -> str | None:
-    """Deterministic, bounded handoff: newest turns first, oldest dropped at the limits.
+def _build_conversation_context(state: ThreadState, config: Any) -> str | None:
+    """Deterministic, bounded snapshot: newest turns first, oldest dropped at the limits.
 
     Caller holds ``_STATE_LOCK``.  Reserved replies that have not arrived are
-    skipped, so the lines stay in thread order.
+    skipped, so the lines stay in thread order.  Jev routes on this snapshot
+    and a switch hands the same snapshot over, so both see one past.
     """
     budget = config.handoff_max_chars
     blocks: list[str] = []
@@ -355,7 +372,13 @@ def _build_handoff(state: ThreadState, source: Any, config: Any) -> str | None:
         budget -= len(block) + 1
     if not blocks:
         return None
-    return "\n".join([_origin_label(source), *reversed(blocks)])
+    return "\n".join(reversed(blocks))
+
+
+def _build_handoff(context: str | None, source: Any) -> str | None:
+    if context is None:
+        return None
+    return f"{_origin_label(source)}\n{context}"
 
 
 def _authorized(gateway: Any, source: Any) -> bool:
@@ -400,14 +423,14 @@ def _stay_with_general(
     message: str,
     decision: RoutingDecision,
     current: str | None,
+    context: str | None,
     config: Any,
 ) -> dict[str, str] | None:
     """General handles the turn through the normal gateway flow, never as a job."""
+    leaving_specialist = current not in (None, config.entry_profile)
+    hint = _build_handoff(context, source) if leaving_specialist else None
     with _STATE_LOCK:
         state = _thread_state(key, config)
-        leaving_specialist = current not in (None, config.entry_profile)
-        hint = _build_handoff(state, source, config) if leaving_specialist else None
-        state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
         # A classifier failure is not a routing decision: an unrouted thread stays unrouted.
         if not (decision.fallback and decision.reason != "below_threshold"):
             state.turn += 1
@@ -421,8 +444,75 @@ def _stay_with_general(
     return {"action": "rewrite", "text": format_conversation_hint(hint, message)}
 
 
+def _route(
+    key: tuple[str, str, str],
+    source: Any,
+    message: str,
+    context: str | None,
+    current: str | None,
+    config: Any,
+) -> dict[str, str] | None:
+    decision = (_DECIDER or _default_decider)(
+        message, conversation_context=context, current_target=current
+    )
+    target = decision.target
+    if target == config.entry_profile:
+        return _stay_with_general(key, source, message, decision, current, context, config)
+
+    try:
+        # Refuse to skip a message the target would reject; General keeps it.
+        default_messenger().check(target, classification=ROUTED_CLASSIFICATION)
+    except RouterError:
+        if target == current:
+            with _STATE_LOCK:
+                # The sticky agent was removed or forbidden: start the thread over.
+                _thread_state(key, config).current_target = None
+        raise
+
+    switched = target != current
+    hint = _build_handoff(context, source) if switched else None
+    with _STATE_LOCK:
+        state = _thread_state(key, config)
+        slot = TurnEntry("assistant", target, None, max_chars=config.handoff_max_chars)
+        state.transcript.append(slot)
+    _dispatcher()(
+        RouteJob(
+            target=target,
+            message=message,
+            platform=getattr(source, "platform", ""),
+            chat_id=getattr(source, "chat_id", ""),
+            thread_id=getattr(source, "thread_id", None),
+            decision=decision,
+            conversation_hint=hint,
+            reply_slot=slot,
+        )
+    )
+    with _STATE_LOCK:
+        state.turn += 1
+        if switched:
+            state.last_switch_turn = state.turn
+        state.current_target = target
+    logger.info(
+        "router_dispatch target=%s reason=%s switched=%s handoff=%s",
+        target,
+        decision.reason,
+        switched,
+        hint is not None,
+    )
+    return {"action": "skip"}
+
+
+def _await_general_reply(key: tuple[str, str, str], config: Any, given: str) -> None:
+    """Reserve General's reply in thread order; ``post_llm_call`` fills it."""
+    with _STATE_LOCK:
+        _thread_state(key, config).transcript.append(
+            TurnEntry("assistant", config.entry_profile, None, max_chars=config.handoff_max_chars, expect=given)
+        )
+
+
 def _pre_gateway_dispatch(*, event, gateway, session_store) -> dict[str, str] | None:
     del session_store
+    recorded: tuple[tuple[str, str, str], Any, str] | None = None
     try:
         source = getattr(event, "source", None)
         if getattr(source, "profile", None) != "general":
@@ -440,68 +530,73 @@ def _pre_gateway_dispatch(*, event, gateway, session_store) -> dict[str, str] | 
         key = _history_key(source, per_user=_per_user(gateway, source))
         with _STATE_LOCK:
             state = _thread_state(key, config)
-            history = list(state.history)
             current = state.current_target
-            state.history.append(message)
-
-        decision = (_DECIDER or _default_decider)(
-            message, history=history, current_target=current
-        )
-        target = decision.target
-        if target == config.entry_profile:
-            return _stay_with_general(key, source, message, decision, current, config)
-
-        try:
-            # Refuse to skip a message the target would reject; General keeps it.
-            default_messenger().check(target, classification=ROUTED_CLASSIFICATION)
-        except RouterError:
-            with _STATE_LOCK:
-                state = _thread_state(key, config)
-                state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
-                if target == current:
-                    # The sticky agent was removed or forbidden: start the thread over.
-                    state.current_target = None
-            raise
-
-        switched = target != current
-        with _STATE_LOCK:
-            state = _thread_state(key, config)
-            hint = _build_handoff(state, source, config) if switched else None
+            # One snapshot of the past, taken before this turn is recorded: Jev
+            # routes on it and a switch hands exactly it over.
+            context = _build_conversation_context(state, config)
             state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
-            slot = TurnEntry("assistant", target, None, max_chars=config.handoff_max_chars)
-            state.transcript.append(slot)
-        _dispatcher()(
-            RouteJob(
-                target=target,
-                message=message,
-                platform=getattr(source, "platform", ""),
-                chat_id=getattr(source, "chat_id", ""),
-                thread_id=getattr(source, "thread_id", None),
-                decision=decision,
-                conversation_hint=hint,
-                reply_slot=slot,
-            )
-        )
-        with _STATE_LOCK:
-            state.turn += 1
-            if switched:
-                state.last_switch_turn = state.turn
-            state.current_target = target
-        logger.info(
-            "router_dispatch target=%s reason=%s switched=%s handoff=%s",
-            target,
-            decision.reason,
-            switched,
-            hint is not None,
-        )
-        return {"action": "skip"}
+        recorded = (key, config, message)
+        result = _route(key, source, message, context, current, config)
     except RouterError as exc:
         logger.info("router_fallback reason=policy_denied error=%s", type(exc).__name__)
-        return None
+        result = None
     except Exception as exc:
         logger.warning("router_fallback reason=hook_error error=%s", type(exc).__name__)
+        result = None
+    if recorded is not None and (result or {}).get("action") != "skip":
+        # Every non-skip exit leaves the turn to General's normal gateway flow.
+        key, config, message = recorded
+        try:
+            _await_general_reply(key, config, (result or {}).get("text") or message)
+        except Exception as exc:
+            logger.warning("router_general_reserve_failed error=%s", type(exc).__name__)
+    return result
+
+
+def _general_slot(user_message: str) -> TurnEntry | None:
+    """Caller holds ``_STATE_LOCK``.  The newest waiting General entry of exactly one lane.
+
+    ``post_llm_call`` carries no chat or thread id, so the lane is found by the
+    text General was given; an exact match wins over one inside a gateway prefix.
+    Text waited for in more than one lane is ambiguous and is not recorded.
+    """
+    exact: dict[tuple[str, str, str], TurnEntry] = {}
+    contained: dict[tuple[str, str, str], TurnEntry] = {}
+    for key, state in _THREADS.items():
+        for entry in state.transcript:
+            if entry.expect is None:
+                continue
+            if entry.expect == user_message:
+                exact[key] = entry
+            elif entry.expect in user_message:
+                contained[key] = entry
+    matches = exact or contained
+    if len(matches) != 1:
         return None
+    return next(iter(matches.values()))
+
+
+def _post_llm_call(**kwargs: Any) -> None:
+    """Record General's final user-visible reply (after ``transform_llm_output``)."""
+    try:
+        user_message = kwargs.get("user_message")
+        response = kwargs.get("assistant_response")
+        if not isinstance(user_message, str) or not isinstance(response, str):
+            return None
+        # Empty or an intentional [SILENT]: the gateway sends nothing to the user.
+        if response.strip() in ("", "[SILENT]"):
+            return None
+        with _STATE_LOCK:
+            slot = _general_slot(user_message)
+            if slot is not None:
+                slot.record(response)
+        if slot is not None:
+            logger.info("router_general_reply recorded=True")
+    except Exception as exc:
+        logger.warning("router_general_reply_failed error=%s", type(exc).__name__)
+    return None
 
 
 def register(ctx) -> None:
     ctx.register_hook("pre_gateway_dispatch", _pre_gateway_dispatch)
+    ctx.register_hook("post_llm_call", _post_llm_call)

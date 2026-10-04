@@ -50,8 +50,10 @@ There is no official non-Bot-Chat toolset named `message_agent`. Do not POST `/p
 - `plugins/secretary_router` + `router_layer`: `pre_gateway_dispatch` runs **before** Hermes authorization at v2026.9.11 (`gateway/run_inbound.py`). The router first calls Hermes' own `_is_user_authorized_for_source`; unauthorized, bot-authored, or paused (`agent.estop`) turns get no state, no Jev call, and no dispatch.
 - Routing state per (platform, chat_id, thread_id): `current_target` (None | general | specialist). Thresholds in `config/router.yml`: `initial_threshold` 0.6 (legacy `threshold`), `switch_threshold` 0.8, `domain_change_threshold` 0.8 with `domain_change_target_threshold` 0.6 (noul question in the same System One request). Classifier failure keeps the current target; with none, General.
 - General is never a `message_specialist` target: General turns return to the normal gateway flow (a specialist → General switch uses `rewrite` to carry the handoff).
-- Handoff only on a target change, deterministic and bounded (`handoff_max_messages` 6, `handoff_max_chars` 6000), with `USER:` / `ASSISTANT via <profile>:` provenance. No LLM summarizer.
-- Routing state and the handoff buffer are process-local and lost on restart. No conversation DB, no state.db writes, no Shared Reference Registry use.
+- One per-thread `transcript` (user turns, specialist replies, General replies) is the only short-term buffer. Before recording the new turn the hook takes one deterministic, bounded snapshot of it (`handoff_max_messages` 6, `handoff_max_chars` 6000, `USER:` / `ASSISTANT via <profile>:` provenance, unfilled reply slots skipped). Jev gets `Recent conversation:` + snapshot + `Current user request:` + message; a target change hands over the same snapshot behind the `Origin:` line. The current request is never inside the snapshot. No LLM summarizer.
+- Handoff only on a target change.
+- General replies are captured from Hermes `post_llm_call` (final text after `transform_llm_output`), matched to a reserved General slot by the `user_message` General was given; ambiguous matches across lanes are dropped.
+- Routing state and the transcript are process-local and lost on restart. No conversation DB, no state.db writes, no Shared Reference Registry use.
 
 Default allow from env is NOT calendar,researcher-only; load policy file.
 

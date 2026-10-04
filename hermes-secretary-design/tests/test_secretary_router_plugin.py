@@ -67,7 +67,7 @@ def _hook(plugin, *, decision=None, error: Exception | None = None):
     jobs: list = []
     decided: list[str] = []
 
-    def decider(message, history=None, current_target=None):
+    def decider(message, conversation_context=None, current_target=None):
         decided.append(message)
         if error is not None:
             raise error
@@ -126,7 +126,7 @@ def test_dispatcher_failure_is_fail_open_to_general() -> None:
     def broken_dispatch(job) -> None:
         raise RuntimeError("queue full")
 
-    plugin.configure(decider=lambda message, history=None, current_target=None: _decision("mail"), dispatcher=broken_dispatch)
+    plugin.configure(decider=lambda message, conversation_context=None, current_target=None: _decision("mail"), dispatcher=broken_dispatch)
     context = _Context()
     plugin.register(context)
     [hook] = context.hooks["pre_gateway_dispatch"]
