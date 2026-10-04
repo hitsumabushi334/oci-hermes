@@ -490,8 +490,7 @@ wait_for_opencodex_health() {
     echo "curl is required to verify the OpenCodex health endpoint." >&2
     return 1
   fi
-  local attempt
-  for attempt in {1..30}; do
+  for _ in {1..30}; do
     if curl --fail --silent --output /dev/null --max-time 5 \
       http://127.0.0.1:10100/healthz; then
       return 0

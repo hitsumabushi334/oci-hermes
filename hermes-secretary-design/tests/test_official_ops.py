@@ -147,7 +147,7 @@ def _configured_plane(tmp_path: Path, runner) -> tuple[ControlPlane, ApprovalSer
 def test_apply_without_approval_still_fails_closed(tmp_path: Path) -> None:
     cp_home = tmp_path / "cp-home"
     cp_home.mkdir()
-    plane = ControlPlane(ops=OfficialHermesOps(hermes_home=str(cp_home)))
+    plane = ControlPlane(ops=OfficialHermesOps(hermes_home=str(cp_home)), audit_db=tmp_path / "audit.db")
     preview = plane.preview("bot", {"bot_id": "shopping"})
     with pytest.raises(ControlPlaneError, match="approval_id is required"):
         plane.apply("bot", preview["plan_id"])
@@ -163,7 +163,10 @@ def test_apply_with_plain_string_approval_is_rejected(tmp_path: Path) -> None:
 def test_apply_with_unconfigured_approval_service_is_staging_only(tmp_path: Path) -> None:
     cp_home = tmp_path / "cp-home"
     cp_home.mkdir()
-    plane = ControlPlane(ops=OfficialHermesOps(hermes_home=str(cp_home), runner=lambda *_: pytest.fail("must not run")))
+    plane = ControlPlane(
+        ops=OfficialHermesOps(hermes_home=str(cp_home), runner=lambda *_: pytest.fail("must not run")),
+        audit_db=tmp_path / "audit.db",
+    )
     preview = plane.preview("bot", {"bot_id": "shopping"})
     with pytest.raises(ControlPlaneError, match="approval service secret is not configured"):
         plane.apply("bot", preview["plan_id"], approval_id="oci-approve:xxx")
