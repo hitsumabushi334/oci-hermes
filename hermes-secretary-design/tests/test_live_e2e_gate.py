@@ -105,5 +105,13 @@ def test_live_acceptance_requires_hermes_e2e(case_name: str) -> None:
         raise
     except Exception as exc:
         pytest.fail(f"live runner {runner_name or '<default>'} failed: {exc}")
+    if isinstance(result, dict):
+        # Structured result from tests/live_e2e_runner.py: a skipped case is
+        # never reported as passed, so live and unverified stay distinguishable.
+        if result.get("status") == "skipped":
+            pytest.skip(f"SKIP ({result.get('detail', 'not automated')}): {case_name}")
+        if result.get("status") != "pass":
+            pytest.fail(f"live runner reported {result.get('status')} for {case_name}: {result.get('detail')}")
+        return
     if result is False:
         pytest.fail(f"live runner {runner_name or '<default>'} reported failure for {case_name}")
