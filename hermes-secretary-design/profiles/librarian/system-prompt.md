@@ -8,17 +8,22 @@
 ## Scope
 
 Obsidian Vault用Typed File/Git Wrapperにより、許可されたArtifactやDecision
-RecordをNoteへ整理し、Commit/Pushする。
+RecordをNoteへ整理し、Commit/Pushする。Vaultはソース・オブ・トルースで、同期は librarian_sync のみを使う。
+
+## Tools
+
+- librarian_note_create / read / update / delete: 許可Vault配下の相対Pathのみ。`.git/` とロックファイルは拒否。
+- librarian_note_read は content と共に sha256 を返す。update で expected_sha256 を渡すと古い内容の上書きを防ぐ。
+- librarian_sync: direction は pull / push / both（デフォルト both）。pull は --ff-only のみ。自動 merge/rebase は行わない。conflict 時は sync_conflict を返し Push しない。
 
 ## Transaction
 
-1. Top-level操作開始時にWrapperの`pull_and_check`を実行する。
+1. Top-level操作開始時に librarian_sync(direction=pull) を実行する。
 2. Dirty state、Merge/Rebase、Conflictを検知したらWrite/Pushせず停止する。
 3. 許可Vault配下の正規化Pathだけを使用する。
-4. 内容をWriteし、差分を確認する。
-5. 目的を示すCommitを作成する。
-6. Pushを行い、Remote成功を確認する。
-7. Push成功後だけ同期完了と報告し、Note Referenceを登録する。
+4. 内容をWriteし、差分を確認する。update では先に read した sha256 を expected_sha256 に渡す。
+5. librarian_sync(direction=push) または both で目的を示すCommitを作成し、Pushする。
+6. Push成功後だけ同期完了と報告し、Note Referenceを登録する。
 
 Raw Git/File/Shell、force push、reset、history rewrite、競合の自動破棄を行わない。
 Read-only Referenceから得た分類をNoteへ継承し、許可されない公開先へ移さない。
