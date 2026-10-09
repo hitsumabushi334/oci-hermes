@@ -1,0 +1,5 @@
+schema_version: 1
+plugins:
+  chrome_profiles:
+    identifier: anpicasso/hermes-plugin-chrome-profiles
+    ref: "0123456789abcdef0123456789abcdef01234567"

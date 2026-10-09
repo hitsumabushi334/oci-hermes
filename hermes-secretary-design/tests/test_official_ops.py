@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
+import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from runtime.approval_token import ApprovalService
 from runtime.control_plane import ControlPlane, ControlPlaneError
@@ -35,14 +39,23 @@ def test_profile_delete_argv_uses_yes_flag() -> None:
     assert argv == ["hermes", "profile", "delete", "shopping", "--yes"]
 
 
-def test_profile_use_action_maps_to_hermes_profile_use() -> None:
-    argv = argv_for("profile", {"profile_id": "shopping", "action": "use"}, hermes_bin="hermes")
-    assert argv == ["hermes", "profile", "use", "shopping"]
+def test_profile_use_is_not_exposed_because_it_changes_the_sticky_default() -> None:
+    with pytest.raises(OfficialOpError, match="unsupported profile action"):
+        argv_for("profile", {"profile_id": "shopping", "action": "use"}, hermes_bin="hermes")
 
 
-def test_profile_enable_action_maps_to_hermes_profile_use() -> None:
-    argv = argv_for("profile", {"profile_id": "shopping", "action": "enable"}, hermes_bin="hermes")
-    assert argv == ["hermes", "profile", "use", "shopping"]
+def test_profile_disable_and_enable_park_and_unpark_in_the_multiplex_gateway() -> None:
+    disable = argv_for("profile", {"profile_id": "librarian", "action": "disable"}, hermes_bin="hermes")
+    enable = argv_for("profile", {"profile_id": "librarian", "action": "enable"}, hermes_bin="hermes")
+    assert disable == ["hermes", "-p", "librarian", "gateway", "stop"]
+    assert enable == ["hermes", "-p", "librarian", "gateway", "start"]
+    for argv in (disable, enable):
+        assert "--all" not in argv and "--force" not in argv
+
+
+def test_default_profile_lifecycle_is_never_addressed() -> None:
+    with pytest.raises(OfficialOpError, match="default"):
+        argv_for("profile", {"profile_id": "default", "action": "disable"}, hermes_bin="hermes")
 
 
 def test_profile_delete_action_maps_to_delete_yes() -> None:
@@ -59,8 +72,8 @@ def test_profile_clone_is_unsupported_due_to_credential_copy() -> None:
         )
 
 
-def test_profile_patch_is_unsupported_due_to_unverified_config_keys() -> None:
-    with pytest.raises(OfficialOpUnsupported, match="config key names"):
+def test_profile_patch_action_is_rejected() -> None:
+    with pytest.raises(OfficialOpError, match="unsupported profile action"):
         argv_for(
             "profile",
             {"profile_id": "shopping", "action": "patch", "patch": {"display_name": "Updated bot"}},
@@ -68,25 +81,90 @@ def test_profile_patch_is_unsupported_due_to_unverified_config_keys() -> None:
         )
 
 
-def test_profile_update_is_unsupported_due_to_unverified_config_keys() -> None:
-    with pytest.raises(OfficialOpUnsupported, match="config key names"):
+def test_profile_update_sets_only_allowlisted_config_keys() -> None:
+    argv = argv_for(
+        "profile",
+        {"profile_id": "librarian", "action": "update", "key": "display.personality", "value": "concise"},
+        hermes_bin="hermes",
+    )
+    assert argv == ["hermes", "-p", "librarian", "config", "set", "display.personality", "concise"]
+    turns = argv_for(
+        "profile",
+        {"profile_id": "librarian", "action": "update", "key": "agent.max_turns", "value": 40},
+        hermes_bin="hermes",
+    )
+    assert turns[-2:] == ["agent.max_turns", "40"]
+    for key, value in (("terminal.backend", "local"), ("model.default", "x"), ("display.personality", "a b")):
+        with pytest.raises(OfficialOpError):
+            argv_for(
+                "profile",
+                {"profile_id": "librarian", "action": "update", "key": key, "value": value},
+                hermes_bin="hermes",
+            )
+
+
+def test_model_clear_unsets_the_profile_default() -> None:
+    argv = argv_for("model", {"profile_id": "librarian", "action": "clear"}, hermes_bin="hermes")
+    assert argv == ["hermes", "-p", "librarian", "config", "unset", "model.default"]
+
+
+def test_channel_operation_no_longer_exists() -> None:
+    with pytest.raises(OfficialOpError, match="not allowlisted"):
+        argv_for("channel", {"profile_id": "mail", "action": "create"}, hermes_bin="hermes")
+
+
+def test_tool_maps_to_pinned_hermes_plugin_cli() -> None:
+    install = argv_for(
+        "tool",
+        {
+            "profile_id": "researcher",
+            "plugin": "chrome_profiles",
+            "action": "install",
+            "identifier": "anpicasso/hermes-plugin-chrome-profiles",
+            "ref": PIN,
+        },
+        hermes_bin="hermes",
+    )
+    assert install == [
+        "hermes", "-p", "researcher", "plugins", "install",
+        "anpicasso/hermes-plugin-chrome-profiles", "--ref", PIN, "--no-deps", "--no-enable",
+    ]
+    base = {"profile_id": "researcher", "plugin": "chrome_profiles"}
+    assert argv_for("tool", {**base, "action": "enable"}, hermes_bin="hermes") == [
+        "hermes", "-p", "researcher", "plugins", "enable", "chrome_profiles", "--no-allow-tool-override",
+    ]
+    assert argv_for("tool", {**base, "action": "disable"}, hermes_bin="hermes")[-2:] == ["disable", "chrome_profiles"]
+    assert argv_for("tool", {**base, "action": "remove"}, hermes_bin="hermes")[-2:] == ["remove", "chrome_profiles"]
+
+
+@pytest.mark.parametrize("ref", ["main", "v1.0", "A" * 40, "a" * 39, None])
+def test_tool_install_rejects_unpinned_refs(ref) -> None:
+    with pytest.raises(OfficialOpError, match="40-character"):
         argv_for(
-            "profile",
-            {"profile_id": "shopping", "action": "update", "patch": {"display_name": "Updated bot"}},
+            "tool",
+            {
+                "profile_id": "researcher",
+                "plugin": "chrome_profiles",
+                "action": "install",
+                "identifier": "anpicasso/hermes-plugin-chrome-profiles",
+                "ref": ref,
+            },
             hermes_bin="hermes",
         )
 
 
-def test_profile_disable_is_unsupported_on_hermes_0_21_2() -> None:
-    with pytest.raises(OfficialOpUnsupported, match="no disable profile subcommand"):
-        argv_for("profile", {"profile_id": "shopping", "action": "disable"}, hermes_bin="hermes")
-
-
-def test_channel_and_tool_are_unsupported_on_hermes_0_21_2() -> None:
-    with pytest.raises(OfficialOpUnsupported, match="create_channel"):
-        argv_for("channel", {"profile_id": "mail", "action": "create"}, hermes_bin="hermes")
-    with pytest.raises(OfficialOpUnsupported, match="curses"):
-        argv_for("tool", {"profile_id": "mail", "tool_name": "web", "action": "enable"}, hermes_bin="hermes")
+def test_gateway_restart_profile_and_screen_argv() -> None:
+    assert argv_for("gateway", {"action": "restart_profile", "profile_id": "librarian"}, hermes_bin="hermes") == [
+        "hermes", "-p", "librarian", "gateway", "restart",
+    ]
+    with pytest.raises(OfficialOpError, match="privileged registry applier"):
+        argv_for("gateway", {"action": "restart_service"}, hermes_bin="hermes")
+    screen = {"profile_id": "researcher"}
+    assert argv_for("screen", {**screen, "action": "start"}, hermes_bin="hermes") == [
+        "hermes", "-p", "researcher", "computer-use", "screen", "start",
+    ]
+    assert argv_for("screen", {**screen, "action": "stop"}, hermes_bin="hermes")[-1] == "stop"
+    assert argv_for("screen", {**screen, "action": "status"}, hermes_bin="hermes")[-2:] == ["status", "--json"]
 
 
 def test_apply_bot_create_runs_official_profile_create(tmp_path: Path) -> None:
@@ -103,45 +181,344 @@ def test_apply_bot_create_runs_official_profile_create(tmp_path: Path) -> None:
     result = plane.apply("bot", preview["plan_id"], approval_id=token)
     assert result["status"] == "applied"
     assert result["success"] is True
+    # create is followed by a read-only `profile list` post-apply verification.
     assert calls == [
-        ["hermes", "profile", "create", "shopping", "--description", "Shopping bot"]
+        ["hermes", "profile", "create", "shopping", "--description", "Shopping bot"],
+        ["hermes", "profile", "list"],
     ]
 
 
-def test_apply_channel_is_explicitly_unsupported(tmp_path: Path) -> None:
-    plane, approval = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
-    preview = plane.preview(
-        "channel",
-        {"profile_id": "mail", "action": "create", "guild_id": "g", "channel_id": "c"},
+def test_channel_preview_is_not_allowlisted(tmp_path: Path) -> None:
+    plane, _ = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
+    with pytest.raises(ControlPlaneError, match="not allowlisted"):
+        plane.preview("channel", {"profile_id": "mail", "action": "create"})
+
+
+def test_apply_profile_patch_is_rejected_at_preview(tmp_path: Path) -> None:
+    plane, _ = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
+    with pytest.raises(ControlPlaneError, match="unsupported profile action"):
+        plane.preview(
+            "profile",
+            {"profile_id": "librarian", "action": "patch", "patch": {"display_name": "Renamed"}},
+        )
+
+
+PIN = "0123456789abcdef0123456789abcdef01234567"
+ROOT = Path(__file__).parents[1]
+
+
+def _policy_root(tmp_path: Path) -> Path:
+    root = tmp_path / "policy-root"
+    (root / "policy").mkdir(parents=True, exist_ok=True)
+    (root / "config").mkdir(exist_ok=True)
+    shutil.copy(ROOT / "policy" / "profiles.yml", root / "policy" / "profiles.yml")
+    shutil.copy(ROOT / "config" / "bot_desktop.yml", root / "config" / "bot_desktop.yml")
+    (root / "policy" / "plugins.yml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "plugins": {
+                    "chrome_profiles": {
+                        "identifier": "anpicasso/hermes-plugin-chrome-profiles",
+                        "ref": PIN,
+                    },
+                    "floating": {"identifier": "owner/floating", "ref": "main"},
+                },
+            }
+        ),
+        encoding="utf-8",
     )
-    token = approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
-    result = plane.apply("channel", preview["plan_id"], approval_id=token)
-    assert result["status"] == "unsupported_official_op"
-    assert result["success"] is False
-    assert "create_channel" in result["message"]
+    return root
 
 
-def test_apply_profile_patch_is_unsupported(tmp_path: Path) -> None:
-    plane, approval = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
-    preview = plane.preview(
-        "profile",
-        {"profile_id": "shopping", "action": "patch", "patch": {"display_name": "Renamed"}},
-    )
-    token = approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
-    result = plane.apply("profile", preview["plan_id"], approval_id=token)
-    assert result["status"] == "unsupported_official_op"
-    assert result["verification"]["verified"] is False
+class FakeHermes:
+    """Fake Hermes CLI keyed by the argv after the binary."""
+
+    def __init__(self, responses: dict[str, tuple[int, str, str]] | None = None) -> None:
+        self.responses = responses or {}
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(argv))
+        rc, out, err = self.responses.get(" ".join(argv[1:]), (0, "ok", ""))
+        return subprocess.CompletedProcess(argv, rc, stdout=out, stderr=err)
 
 
-def _configured_plane(tmp_path: Path, runner) -> tuple[ControlPlane, ApprovalService]:
+def _configured_plane(
+    tmp_path: Path, runner, *, runtime_home: Path | None = None
+) -> tuple[ControlPlane, ApprovalService]:
     audit_db = tmp_path / "audit.db"
     cp_home = tmp_path / "cp-home"
-    cp_home.mkdir()
+    cp_home.mkdir(exist_ok=True)
     secret = b"a" * 32
     approval = ApprovalService(secret=secret, db_path=audit_db)
-    ops = OfficialHermesOps(hermes_bin="hermes", hermes_home=str(cp_home), runner=runner)
-    plane = ControlPlane(ops=ops, audit_db=audit_db, approval_service=approval)
+    ops = OfficialHermesOps(
+        hermes_bin="hermes",
+        hermes_home=str(cp_home),
+        runtime_home=str(runtime_home) if runtime_home else None,
+        runner=runner,
+    )
+    plane = ControlPlane(
+        ops=ops,
+        audit_db=audit_db,
+        approval_service=approval,
+        registry_root=_policy_root(tmp_path),
+        registry_spool=tmp_path / "spool",
+    )
     return plane, approval
+
+
+def _apply(plane: ControlPlane, approval: ApprovalService, operation: str, candidate: dict) -> dict:
+    preview = plane.preview(operation, candidate)
+    token = approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
+    return plane.apply(operation, preview["plan_id"], approval_id=token)
+
+
+@pytest.mark.parametrize(
+    ("operation", "candidate", "message"),
+    [
+        ("profile", {"profile_id": "bot_admin", "action": "disable"}, "protected"),
+        ("profile", {"profile_id": "general", "action": "delete"}, "protected"),
+        ("profile", {"profile_id": "ops", "action": "disable"}, "protected"),
+        ("profile", {"profile_id": "ghost", "action": "enable"}, "policy/profiles.yml"),
+        ("profile", {"profile_id": "ghost", "action": "delete"}, "policy/profiles.yml"),
+        ("profile", {"profile_id": "default", "action": "enable"}, "default"),
+        ("profile", {"profile_id": "librarian", "action": "use"}, "unsupported profile action"),
+        ("model", {"profile_id": "ghost", "model": "gpt-5"}, "policy/profiles.yml"),
+        ("cron", {"name": "x", "action": "pause", "target_profile": "ghost"}, "policy/profiles.yml"),
+        ("screen", {"profile_id": "mail", "action": "start"}, "bot_desktop"),
+        ("tool", {"profile_id": "researcher", "plugin": "unknown", "action": "install"}, "allowlist"),
+        ("tool", {"profile_id": "researcher", "plugin": "floating", "action": "install"}, "pinned"),
+        (
+            "tool",
+            {"profile_id": "researcher", "plugin": "chrome_profiles", "action": "install", "ref": "f" * 40},
+            "allowlist",
+        ),
+        ("gateway", {"action": "restart_profile", "profile_id": "bot_admin"}, "bot_admin"),
+        ("gateway", {"action": "restart_service", "reason": "x", "unit": "sshd.service"}, "allowlist"),
+    ],
+)
+def test_preview_rejects_targets_outside_policy(tmp_path: Path, operation: str, candidate: dict, message: str) -> None:
+    plane, _ = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
+    with pytest.raises(ControlPlaneError, match=message):
+        plane.preview(operation, candidate)
+
+
+def test_tool_install_preview_binds_the_allowlisted_pin_into_the_plan(tmp_path: Path) -> None:
+    hermes = FakeHermes(
+        {
+            "-p researcher plugins list --json": (
+                0,
+                json.dumps([{"name": "chrome_profiles", "status": "not enabled"}]),
+                "",
+            )
+        }
+    )
+    plane, approval = _configured_plane(tmp_path, hermes)
+    preview = plane.preview("tool", {"profile_id": "researcher", "plugin": "chrome_profiles", "action": "install"})
+    stored = plane.plans[preview["plan_id"]]["candidate"]
+    assert stored["identifier"] == "anpicasso/hermes-plugin-chrome-profiles"
+    assert stored["ref"] == PIN
+    token = approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
+    result = plane.apply("tool", preview["plan_id"], approval_id=token)
+    assert result["status"] == "applied"
+    assert PIN in hermes.calls[0]
+    assert result["verification"] == {
+        "verified": True,
+        "reason": "plugin_installed_not_enabled",
+        "method": "cli:-p researcher plugins list --json",
+    }
+
+
+PROFILE_LIST = """
+ Profile          Model                        Gateway      Alias        Distribution
+ ────    ────    ────
+ ◆default         gpt-5                        running      —            —
+  Shopping bot (shopping) —                    stopped      shopping     —
+"""
+
+GATEWAY_LIST = (
+    "Gateways:\n"
+    "  ✓ default (current)        — PID 12\n"
+    "  ✓ librarian                — served by the default multiplexer\n"
+    "  ✗ mail                     — not running\n"
+)
+
+CRON_LIST = """
+Scheduled Jobs (profile: researcher)
+
+  abc123 [paused]
+    Name:      daily-digest
+    Schedule:  0 9 * * *
+
+  def456 [active]
+    Name:      weekly
+"""
+
+
+def test_profile_create_is_verified_by_profile_list(tmp_path: Path) -> None:
+    hermes = FakeHermes({"profile list": (0, PROFILE_LIST, "")})
+    plane, approval = _configured_plane(tmp_path, hermes)
+    result = _apply(plane, approval, "bot", {"bot_id": "shopping", "display_name": "Shopping bot"})
+    assert result["verification"]["verified"] is True
+    assert result["verification"]["reason"] == "profile_listed"
+    assert hermes.calls[-1] == ["hermes", "profile", "list"]
+
+
+def test_unparseable_probe_output_is_not_verified(tmp_path: Path) -> None:
+    plane, approval = _configured_plane(tmp_path, FakeHermes())
+    result = _apply(plane, approval, "bot", {"bot_id": "shopping"})
+    assert result["status"] == "applied"
+    assert result["verification"]["verified"] is False
+    assert result["verification"]["reason"] == "profile_list_unparseable"
+
+
+def test_profile_disable_is_verified_by_parked_status(tmp_path: Path) -> None:
+    hermes = FakeHermes(
+        {
+            "-p librarian gateway stop": (0, "Profile 'librarian' parked; its bots and cron are stopped.", ""),
+            "-p librarian gateway status": (0, "Profile 'librarian': parked (hermes -p librarian gateway start)", ""),
+        }
+    )
+    plane, approval = _configured_plane(tmp_path, hermes)
+    result = _apply(plane, approval, "profile", {"profile_id": "librarian", "action": "disable"})
+    assert result["official"]["argv"] == ["hermes", "-p", "librarian", "gateway", "stop"]
+    assert result["verification"]["verified"] is True
+    assert result["verification"]["reason"] == "profile_parked"
+
+
+def test_unconfirmed_host_park_is_not_verified(tmp_path: Path) -> None:
+    hermes = FakeHermes(
+        {
+            "-p librarian gateway stop": (
+                0,
+                "Profile 'librarian' parked, but immediate stop was not confirmed: host control socket did not answer.",
+                "",
+            )
+        }
+    )
+    plane, approval = _configured_plane(tmp_path, hermes)
+    result = _apply(plane, approval, "profile", {"profile_id": "librarian", "action": "disable"})
+    assert result["verification"] == {"verified": False, "reason": "host_not_confirmed", "method": "cli_output"}
+
+
+def test_profile_enable_is_verified_by_gateway_list(tmp_path: Path) -> None:
+    hermes = FakeHermes({"gateway list": (0, GATEWAY_LIST, "")})
+    plane, approval = _configured_plane(tmp_path, hermes)
+    result = _apply(plane, approval, "profile", {"profile_id": "librarian", "action": "enable"})
+    assert result["verification"]["verified"] is True
+    mail = _apply(plane, approval, "profile", {"profile_id": "mail", "action": "enable"})
+    assert mail["verification"] == {
+        "verified": False,
+        "reason": "profile_not_running",
+        "method": "cli:gateway list",
+    }
+
+
+def test_model_and_profile_update_are_verified_by_config_get(tmp_path: Path) -> None:
+    hermes = FakeHermes(
+        {
+            "-p librarian config get model.default": (0, "gpt-5\n", ""),
+            "-p librarian config get display.personality": (0, "terse\n", ""),
+        }
+    )
+    plane, approval = _configured_plane(tmp_path, hermes)
+    model = _apply(plane, approval, "model", {"profile_id": "librarian", "model": "gpt-5"})
+    assert model["verification"]["verified"] is True
+    update = _apply(
+        plane,
+        approval,
+        "profile",
+        {"profile_id": "librarian", "action": "update", "key": "display.personality", "value": "concise"},
+    )
+    assert update["verification"]["verified"] is False
+    assert update["verification"]["reason"] == "config_value_mismatch"
+
+
+def test_cron_create_is_verified_by_cron_list(tmp_path: Path) -> None:
+    hermes = FakeHermes({"-p researcher cron list --all": (0, CRON_LIST, "")})
+    plane, approval = _configured_plane(tmp_path, hermes)
+    result = _apply(
+        plane,
+        approval,
+        "cron",
+        {
+            "name": "daily-digest",
+            "action": "create",
+            "schedule": "0 9 * * *",
+            "task": "summarise",
+            "target_profile": "researcher",
+        },
+    )
+    assert result["verification"]["verified"] is True
+    assert result["verification"]["reason"] == "cron_paused"
+
+
+def test_screen_start_returns_tunnel_guidance_and_is_verified(tmp_path: Path) -> None:
+    hermes = FakeHermes(
+        {
+            "-p researcher computer-use screen status --json": (
+                0,
+                json.dumps({"running": True, "display": ":7", "lease": {"holder": "agent"}}),
+                "",
+            )
+        }
+    )
+    plane, approval = _configured_plane(tmp_path, hermes)
+    result = _apply(plane, approval, "screen", {"profile_id": "researcher", "action": "start"})
+    assert "SSH" in result["official"]["guidance"]
+    assert "Take over" in result["official"]["guidance"]
+    assert result["verification"]["verified"] is True
+    status = _apply(plane, approval, "screen", {"profile_id": "researcher", "action": "status"})
+    assert status["official"]["screen"]["running"] is True
+
+
+def test_nonzero_exit_is_a_failed_result_with_redacted_stderr(tmp_path: Path) -> None:
+    hermes = FakeHermes(
+        {"-p librarian gateway start": (78, "", "refused: token=abc123secret profile is not parked")}
+    )
+    plane, approval = _configured_plane(tmp_path, hermes)
+    result = _apply(plane, approval, "profile", {"profile_id": "librarian", "action": "enable"})
+    assert result["success"] is False
+    assert result["status"] == "failed"
+    assert result["exit_code"] == 78
+    assert "abc123secret" not in result["stderr"]
+    assert "[REDACTED]" in result["stderr"]
+    assert result["verification"]["verified"] is False
+    assert len(hermes.calls) == 1
+    with sqlite3.connect(plane.audit_db) as conn:
+        conn.row_factory = sqlite3.Row
+        [row] = conn.execute("SELECT * FROM control_plane_audit").fetchall()
+    assert row["status"] == "failed"
+    assert "78" in row["error"]
+    assert "abc123secret" not in row["error"]
+
+
+def test_apply_runs_against_the_runtime_home(tmp_path: Path) -> None:
+    runtime = tmp_path / "gateway-home"
+    runtime.mkdir()
+    plane, approval = _configured_plane(tmp_path, FakeHermes(), runtime_home=runtime)
+    result = _apply(plane, approval, "profile", {"profile_id": "librarian", "action": "enable"})
+    assert result["official"]["hermes_home"] == str(runtime.resolve())
+
+
+def test_run_cli_can_target_the_runtime_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cp_home = tmp_path / "cp"
+    cp_home.mkdir()
+    runtime = tmp_path / "gateway-home"
+    runtime.mkdir()
+    captured: dict = {}
+
+    def fake_run(argv, **kwargs):
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(argv, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr("runtime.official_ops.subprocess.run", fake_run)
+    ops = OfficialHermesOps(hermes_bin="hermes", hermes_home=str(cp_home), runtime_home=str(runtime))
+    ops.execute("profile", {"profile_id": "librarian", "action": "enable"})
+    assert captured["env"]["HERMES_HOME"] == str(runtime.resolve())
+    assert captured["env"]["HOME"] == str(cp_home.resolve())
+    assert captured["cwd"] == str(cp_home.resolve())
 
 
 def test_apply_without_approval_still_fails_closed(tmp_path: Path) -> None:
@@ -226,7 +603,7 @@ def test_apply_writes_audit_record(tmp_path: Path) -> None:
 
     assert result["status"] == "applied"
     assert result["verification"]["verified"] is False
-    assert result["verification"]["reason"] == "no_runtime_verifier_configured"
+    assert result["verification"]["reason"] == "profile_list_unparseable"
     # Returned approval_id is the nonce, not the signed bearer token.
     assert result["approval_id"] != token
 
@@ -242,19 +619,16 @@ def test_apply_writes_audit_record(tmp_path: Path) -> None:
     assert row["approval_id"].startswith("sha256:")
     assert row["approval_id"] != token
     assert row["verified"] == 0
-    assert row["verification_reason"] == "no_runtime_verifier_configured"
+    assert row["verification_reason"] == "profile_list_unparseable"
     assert row["approver"] == "ops-lead"
     assert "hermes" in row["argv"]
 
 
 def test_apply_unsupported_writes_audit_record_with_verified_false(tmp_path: Path) -> None:
     plane, approval = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
-    preview = plane.preview(
-        "channel",
-        {"profile_id": "mail", "action": "create", "guild_id": "g", "channel_id": "c"},
-    )
+    preview = plane.preview("profile", {"profile_id": "shopping", "action": "clone"})
     token = approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
-    result = plane.apply("channel", preview["plan_id"], approval_id=token)
+    result = plane.apply("profile", preview["plan_id"], approval_id=token)
 
     assert result["status"] == "unsupported_official_op"
     assert result["verification"]["verified"] is False
@@ -263,7 +637,7 @@ def test_apply_unsupported_writes_audit_record_with_verified_false(tmp_path: Pat
         conn.row_factory = __import__("sqlite3").Row
         rows = conn.execute("SELECT * FROM control_plane_audit").fetchall()
     assert len(rows) == 1
-    assert rows[0]["operation"] == "channel"
+    assert rows[0]["operation"] == "profile"
     assert rows[0]["status"] == "unsupported_official_op"
     assert rows[0]["verified"] == 0
 
@@ -502,17 +876,14 @@ def test_plan_is_consumed_after_runner_error(tmp_path: Path) -> None:
 
 def test_plan_is_restored_after_unsupported_apply(tmp_path: Path) -> None:
     plane, approval = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
-    preview = plane.preview(
-        "channel",
-        {"profile_id": "mail", "action": "create", "guild_id": "g", "channel_id": "c"},
-    )
+    preview = plane.preview("profile", {"profile_id": "shopping", "action": "clone"})
     token = approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
-    result = plane.apply("channel", preview["plan_id"], approval_id=token)
+    result = plane.apply("profile", preview["plan_id"], approval_id=token)
     assert result["status"] == "unsupported_official_op"
 
     # Unsupported apply has no side effects; the plan can be re-applied.
     fresh_token = approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
-    result2 = plane.apply("channel", preview["plan_id"], approval_id=fresh_token)
+    result2 = plane.apply("profile", preview["plan_id"], approval_id=fresh_token)
     assert result2["status"] == "unsupported_official_op"
 
 

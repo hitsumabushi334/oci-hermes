@@ -45,10 +45,19 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "ops_restart_request": {
         **_COMMON,
-        "description": "Queue a gateway restart request for the external supervisor.",
+        "description": "Preview a gateway restart plan; it is never applied here and needs bot_admin approval.",
         "properties": {
             "reason": {"type": "string", "minLength": 1, "maxLength": 500},
             "target": {"type": "string", "const": "gateway"},
+            "profile": {"type": "string", "minLength": 1, "maxLength": 64},
+        },
+    },
+    "ops_restart_status": {
+        **_COMMON,
+        "description": "Poll the privileged-applier status for a queued gateway restart request.",
+        "properties": {
+            "request_id": {"type": "string", "minLength": 1, "maxLength": 200},
+            "plan_id": {"type": "string", "minLength": 1, "maxLength": 200},
         },
     },
 }
@@ -155,18 +164,61 @@ def _handle_restart_request(args: dict[str, Any], **_: Any) -> str:
     target = args.get("target", "gateway")
     if target != "gateway":
         return tool_error("restart target is not allowlisted", status="denied", success=False)
-    # This is a durable request envelope only.  A supervisor, not this plugin,
-    # owns the eventual restart and its authorization boundary.
+    # Preview only: this tool can never apply. A bot_admin approval and the
+    # control-plane apply_gateway tool are required; the privileged applier
+    # owns the actual restart. plan_id is deterministic for the candidate, so
+    # preview_gateway with the same candidate reproduces it in another process.
+    from runtime.control_plane import ControlPlaneError
+
+    candidate: dict[str, Any] = {"action": "restart_service", "reason": reason.strip()}
+    profile = args.get("profile")
+    if profile is not None:
+        candidate = {"action": "restart_profile", "profile_id": profile}
+    try:
+        result = _get_plane().preview("gateway", candidate)
+    except ControlPlaneError as exc:
+        return tool_error(str(exc), status="denied", success=False)
     return tool_result(
         {
             "success": True,
-            "status": "queued",
-            "request_id": f"restart_{uuid.uuid4().hex}",
-            "target": "gateway",
-            "reason": reason.strip(),
-            "executor": "external_supervisor",
+            "status": "pending_approval",
+            "plan_id": result.get("plan_id"),
+            "plan_hash": result.get("candidate_hash"),
+            "note": "bot_admin approval required; apply via control-plane apply_gateway",
         }
     )
+
+
+_PLANE: Any = None
+
+
+def _get_plane() -> Any:
+    global _PLANE
+    if _PLANE is None:
+        from runtime.control_plane import ControlPlane
+
+        _PLANE = ControlPlane()
+    return _PLANE
+
+
+def set_control_plane(plane: Any) -> None:
+    """Install a ControlPlane for the host integration or tests."""
+    global _PLANE
+    _PLANE = plane
+
+
+def _handle_restart_status(args: dict[str, Any], **_: Any) -> str:
+    from runtime.control_plane import ControlPlaneError
+
+    try:
+        plane = _get_plane()
+        result = plane.request_status(
+            request_id=args.get("request_id"),
+            plan_id=args.get("plan_id"),
+        )
+    except ControlPlaneError as exc:
+        return tool_error(str(exc), status="denied", success=False)
+    return tool_result(result)
 
 
 def _handle(name: str, args: dict[str, Any], **kwargs: Any) -> str:
@@ -184,6 +236,8 @@ def _handle(name: str, args: dict[str, Any], **kwargs: Any) -> str:
             return _handle_runbook(arguments, **kwargs)
         if name == "ops_restart_request":
             return _handle_restart_request(arguments, **kwargs)
+        if name == "ops_restart_status":
+            return _handle_restart_status(arguments, **kwargs)
         return tool_error("unknown operations operation", status="denied", success=False)
     except (OSError, ValueError, TypeError) as exc:
         return tool_error(str(exc), status="denied", success=False)

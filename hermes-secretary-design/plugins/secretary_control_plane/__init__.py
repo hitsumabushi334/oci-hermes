@@ -24,7 +24,7 @@ _PREVIEW_FIELDS: dict[str, dict[str, Any]] = {
         "display_name": {"type": "string", "minLength": 1, "maxLength": 200},
         "role": {"type": "string", "minLength": 1, "maxLength": 64},
         "enabled": {"type": "boolean"},
-        "action": {"type": "string", "enum": ["create", "use", "enable", "delete"], "default": "create"},
+        "action": {"type": "string", "enum": ["create", "enable", "disable", "delete"], "default": "create"},
     },
     "profile": {
         "profile_id": _ID,
@@ -35,23 +35,31 @@ _PREVIEW_FIELDS: dict[str, dict[str, Any]] = {
         "secret_references": {"type": "array", "items": {"type": "string", "maxLength": 200}, "maxItems": 50},
         "clone_credentials_from": {"type": ["null"]},
         "enabled": {"type": "boolean"},
-        "action": {"type": "string", "enum": ["create", "use", "enable", "delete"], "default": "create"},
-    },
-    "channel": {
-        "profile_id": _ID,
-        "guild_id": {"type": "string", "minLength": 1, "maxLength": 200},
-        "channel_id": {"type": "string", "minLength": 1, "maxLength": 200},
-        "thread_id": {"type": ["string", "null"], "maxLength": 200},
-        "binding": {"type": "string", "minLength": 1, "maxLength": 200},
-        "action": {"type": "string", "enum": ["create", "update", "bind", "unbind", "delete"]},
+        "action": {
+            "type": "string",
+            "enum": ["create", "enable", "disable", "delete", "update"],
+            "default": "create",
+        },
+        "key": {"type": "string", "maxLength": 100},
+        "value": {"type": ["string", "integer"]},
     },
     "tool": {
         "profile_id": _ID,
-        "tool_name": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,127}$"},
-        "action": {"type": "string", "enum": ["enable", "disable", "configure"]},
-        "source": {"type": "string", "maxLength": 500},
-        "scopes": {"type": "array", "items": {"type": "string", "maxLength": 100}, "maxItems": 50},
-        "egress": {"type": "array", "items": {"type": "string", "maxLength": 200}, "maxItems": 50},
+        "plugin": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+        "action": {"type": "string", "enum": ["install", "enable", "disable", "remove"]},
+        "identifier": {"type": "string", "maxLength": 500},
+        "ref": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "allow_python_deps": {"type": "boolean"},
+    },
+    "gateway": {
+        "action": {"type": "string", "enum": ["restart_profile", "restart_service"]},
+        "profile_id": _ID,
+        "unit": {"type": "string", "maxLength": 100},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+    },
+    "screen": {
+        "profile_id": _ID,
+        "action": {"type": "string", "enum": ["status", "start", "stop"], "default": "status"},
     },
     "model": {
         "profile_id": _ID,
@@ -105,10 +113,10 @@ def _preview_schema(operation: str) -> dict[str, Any]:
 def _required_fields(operation: str) -> set[str]:
     if operation == "bot":
         return {"bot_id"}
-    if operation in {"profile", "tool", "model"}:
+    if operation in {"profile", "tool", "model", "screen"}:
         return {"profile_id"}
-    if operation == "channel":
-        return {"profile_id", "action"}
+    if operation == "gateway":
+        return {"action"}
     if operation == "registry":
         return {"profile_id", "action"}
     return {"name", "action"}
