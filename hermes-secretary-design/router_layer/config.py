@@ -12,6 +12,7 @@ DEFAULT_DOMAIN_CHANGE_INSTRUCTIONS = (
     "直前の担当は「{current}」（{description}）。"
     "最新の依頼は、この担当の能力範囲を明確に離れ、別の担当の能力を必要とするか"
 )
+DEFAULT_STATE_TTL_SECONDS = 604800
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class RouterConfig:
     domain_change_instructions: str = DEFAULT_DOMAIN_CHANGE_INSTRUCTIONS
     handoff_max_messages: int = 6
     handoff_max_chars: int = 6000
+    # Persisted sticky-routing metadata older than this is ignored and purged.
+    state_ttl_seconds: int = DEFAULT_STATE_TTL_SECONDS
 
     @property
     def initial_threshold(self) -> float:
@@ -68,6 +71,12 @@ def load_router_config(path: str | Path | None = None) -> RouterConfig:
     handoff_max_chars = int(raw.get("handoff_max_chars", 6000))
     if handoff_max_messages < 0 or handoff_max_chars < 0:
         raise ValueError("handoff limits must be >= 0")
+    state_raw = raw.get("state") or {}
+    if not isinstance(state_raw, Mapping):
+        raise TypeError("router state must be a mapping")
+    state_ttl = state_raw.get("ttl_seconds", DEFAULT_STATE_TTL_SECONDS)
+    if isinstance(state_ttl, bool) or not isinstance(state_ttl, int) or state_ttl <= 0:
+        raise ValueError("state.ttl_seconds must be a positive integer")
     return RouterConfig(
         model=str(raw.get("model", "jev-latest")),
         api_key_env=str(raw.get("api_key_env", "TYPESAFE_API_KEY")),
@@ -86,4 +95,5 @@ def load_router_config(path: str | Path | None = None) -> RouterConfig:
         ),
         handoff_max_messages=handoff_max_messages,
         handoff_max_chars=handoff_max_chars,
+        state_ttl_seconds=state_ttl,
     )

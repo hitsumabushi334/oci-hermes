@@ -337,7 +337,7 @@ def _event(text: str, *, thread_id: str | None = "thread-A", is_bot: bool = Fals
 class _Harness:
     """Drive the hook with a scripted decide() over a fake Jev, recording jobs."""
 
-    def __init__(self, plugin) -> None:
+    def __init__(self, plugin, *, reset_state=True) -> None:
         self.plugin = plugin
         self.jobs: list = []
         self.decisions: list = []
@@ -345,7 +345,7 @@ class _Harness:
         self.current_targets: list = []
         self.contexts: list = []
         self.states: list[str] = []
-        plugin.configure(decider=self._decide, dispatcher=self.jobs.append)
+        plugin.configure(decider=self._decide, dispatcher=self.jobs.append, reset_state=reset_state)
         context = _Context()
         plugin.register(context)
         self.hooks = context.hooks
@@ -380,6 +380,13 @@ class _Harness:
                 return {"success": True, "status": "completed", "output": text}
 
         self.plugin.run_job(job, messenger=_Messenger(), renderer=None, poster=None)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_router_state(monkeypatch):
+    """Never let the plugin persist into the developer's real ``$HERMES_HOME``."""
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    monkeypatch.delenv("SECRETARY_ROUTER_STATE_DB", raising=False)
 
 
 @pytest.fixture
@@ -623,8 +630,9 @@ def test_noul_request_matches_sdk_question_schema() -> None:
     models.ChoiceQuestion.model_validate(captured["questions"]["route"])
 
 
-def test_restart_loses_sticky_state(harness) -> None:
-    """Documented limitation: routing state is process-local."""
+def test_restart_loses_sticky_state_without_persistent_store(harness, monkeypatch) -> None:
+    """Without an opted-in DB path, routing state remains process-local."""
+    monkeypatch.delenv("SECRETARY_ROUTER_STATE_DB", raising=False)
     h = harness
     h.say("調べて", R)
     fresh = _Harness(_load_plugin())

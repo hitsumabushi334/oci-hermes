@@ -8,6 +8,8 @@ timeout_seconds: 3.0
 history_messages: 4
 handoff_max_messages: 6
 handoff_max_chars: 6000
+state:
+  ttl_seconds: 604800
 entry_profile: general
 caller_profile: router
 instructions: 担当を一つ選ぶ
