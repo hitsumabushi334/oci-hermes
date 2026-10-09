@@ -38,4 +38,6 @@ uv run pytest -m live tests/test_live_e2e_gate.py
 # 副作用を伴うケースも実行する場合だけ HERMES_E2E_ALLOW_SIDE_EFFECTS=1 を付ける
 ```
 
+`restart recovery` は `systemctl restart hermes-secretary-minimal.service` を使うため root 権限が必要である。`hermes gateway restart` は Hermes 管理の unit を前提とし、独自 unit で動くゲートウェイに対して 2 つ目の Discord 接続を起動するおそれがあるため使わない。
+
 レポートは case・mode（`live` / `skipped`）・status（`pass` / `fail` / `skipped`）・固定の detail・時刻だけを記録し、CLI の出力や秘密情報は含めない。

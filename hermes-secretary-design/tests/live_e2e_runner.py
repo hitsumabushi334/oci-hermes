@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -31,9 +32,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from runtime.config import list_profile_ids
+
 HERMES_BIN = os.environ.get("HERMES_BIN", "hermes")
 GATEWAY_STATUS_ARGV = [HERMES_BIN, "gateway", "status"]
-GATEWAY_RESTART_ARGV = [HERMES_BIN, "gateway", "restart"]
+# The gateway runs under this unit, not a Hermes-managed one; `hermes gateway
+# restart` could start a second Discord-connected gateway (needs root).
+GATEWAY_RESTART_ARGV = ["systemctl", "restart", "hermes-secretary-minimal.service"]
 PROFILE_LIST_ARGV = [HERMES_BIN, "profile", "list"]
 CRON_LIST_ARGV = [HERMES_BIN, "cron", "list"]
 
@@ -54,13 +59,10 @@ def _gateway_running(cli: Cli, env: dict[str, str]) -> tuple[bool, str]:
 
 
 def _profiles_listed(cli: Cli, env: dict[str, str]) -> tuple[bool, str]:
-    import yaml
-
-    config = Path(__file__).resolve().parents[1] / "config" / "profiles.yml"
-    document = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
-    expected = sorted(str(name) for name in (document.get("profiles") or {}))
+    expected = sorted(list_profile_ids())
     code, out = cli(list(PROFILE_LIST_ARGV), env)
-    missing = [name for name in expected if name not in out]
+    listed = set(re.findall(r"[A-Za-z0-9_-]+", out))
+    missing = [name for name in expected if name not in listed]
     ok = code == 0 and bool(expected) and not missing
     return ok, "all canonical profiles listed" if ok else f"missing profiles: {missing}"
 

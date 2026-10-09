@@ -61,6 +61,32 @@ def test_live_case_passes_only_on_verified_cli_state(monkeypatch) -> None:
     assert runner.run_case("Ops", cli=failing)["status"] == "fail"
 
 
+def test_profile_isolation_requires_every_canonical_profile(monkeypatch) -> None:
+    monkeypatch.setattr(runner, "list_profile_ids", lambda: ["general", "calendar"])
+    ok = FakeCli({tuple(runner.PROFILE_LIST_ARGV): (0, "general\ncalendar\n")})
+    assert runner.run_case("Profile isolation", cli=ok)["status"] == "pass"
+    missing = FakeCli({tuple(runner.PROFILE_LIST_ARGV): (0, "general\n")})
+    result = runner.run_case("Profile isolation", cli=missing)
+    assert result["status"] == "fail"
+    assert "calendar" in result["detail"]
+
+
+def test_restart_case_uses_the_supervising_systemd_unit(monkeypatch) -> None:
+    monkeypatch.setenv("HERMES_E2E_ALLOW_SIDE_EFFECTS", "1")
+    monkeypatch.setattr(runner.time, "sleep", lambda _s: None)
+    cli = FakeCli(
+        {
+            tuple(runner.GATEWAY_RESTART_ARGV): (0, ""),
+            tuple(runner.GATEWAY_STATUS_ARGV): (0, "✓ Gateway is running (PID: 1)\n"),
+        }
+    )
+    assert runner.run_case("restart recovery", cli=cli)["status"] == "pass"
+    # Never `hermes gateway restart`: it could spawn a second Discord gateway.
+    assert runner.GATEWAY_RESTART_ARGV == [
+        "systemctl", "restart", "hermes-secretary-minimal.service"
+    ]
+
+
 def test_secrets_come_from_file_into_child_env_only(tmp_path, monkeypatch) -> None:
     secrets = tmp_path / "e2e.env"
     secrets.write_text("DISCORD_E2E_TOKEN=super-secret-value\n# comment\n", encoding="utf-8")
