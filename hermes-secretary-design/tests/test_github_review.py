@@ -99,12 +99,25 @@ def test_cron_argv_is_fixed_and_lists_only_allowlisted_repos() -> None:
         "discord",
         "--skill",
         "github-pr-review",
+        "--script",
+        "github_review_pending.py",
     ]
     prompt = argv[6]
+    assert "pre-run script" in prompt
     assert "example-org/example-repo" in prompt
     assert "octo/hello.world" in prompt
     found = set(re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", prompt))
     assert found == set(config["repositories"])
+
+
+def test_cron_pre_run_shim_delegates_to_deterministic_dedupe() -> None:
+    shim = ROOT / "services" / "scripts" / "github_review_pending.py"
+    text = shim.read_text(encoding="utf-8")
+    assert "from runtime.github_review import main" in text
+    assert "subprocess" not in text and "GH_TOKEN" not in text
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    assert "profiles/reviewer/scripts" in install
+    assert "github_review_pending.py" in install
 
 
 def test_webhook_argv_documented_shape() -> None:

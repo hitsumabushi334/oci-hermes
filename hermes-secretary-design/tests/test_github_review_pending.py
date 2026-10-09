@@ -1,0 +1,97 @@
+"""Deterministic head-SHA dedupe for the GitHub PR reviewer (no LLM judgment)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from runtime.github_review import (
+    build_review_body,
+    has_review_marker,
+    list_pending_reviews,
+    review_marker,
+    select_pending_pull_requests,
+)
+
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+CONFIG = {
+    "schema_version": 1,
+    "repositories": ["octo/repo"],
+    "mode": "poll",
+    "poll_schedule": "*/15 * * * *",
+    "deliver": "discord",
+    "discord_route": "reviewer-channel",
+}
+
+
+def test_marker_is_exact_and_requires_full_sha() -> None:
+    assert review_marker(SHA_A) == f"<!-- oci-hermes-review sha={SHA_A} -->"
+    with pytest.raises(ValueError):
+        review_marker("abc123")
+    with pytest.raises(ValueError):
+        review_marker(SHA_A + " -->")
+
+
+def test_marker_match_ignores_stale_sha() -> None:
+    reviews = [{"body": f"old review\n{review_marker(SHA_A)}"}]
+    assert has_review_marker(reviews, SHA_A)
+    assert not has_review_marker(reviews, SHA_B)
+    assert not has_review_marker([{"body": None}, {}], SHA_A)
+
+
+def test_build_review_body_appends_marker_once() -> None:
+    body = build_review_body("Looks fine.", SHA_A)
+    assert body.endswith(review_marker(SHA_A))
+    assert body.count("oci-hermes-review") == 1
+    # An attacker-supplied marker inside the findings must not double up.
+    again = build_review_body(f"x {review_marker(SHA_B)}", SHA_A)
+    assert again.count("oci-hermes-review") == 1
+    assert again.endswith(review_marker(SHA_A))
+
+
+def test_select_pending_skips_drafts_and_already_reviewed_heads() -> None:
+    prs = [
+        {"number": 1, "headRefOid": SHA_A, "title": "reviewed", "isDraft": False},
+        {"number": 2, "headRefOid": SHA_B, "title": "new head", "isDraft": False},
+        {"number": 3, "headRefOid": SHA_B, "title": "draft", "isDraft": True},
+    ]
+    reviews = {
+        1: [{"body": review_marker(SHA_A)}],
+        2: [{"body": review_marker(SHA_A)}],  # stale marker -> still pending
+    }
+    pending = select_pending_pull_requests(prs, reviews)
+    assert [item["number"] for item in pending] == [2]
+    assert pending[0]["head_sha"] == SHA_B
+
+
+def test_list_pending_uses_fixed_read_only_gh_argv_for_allowlisted_repos() -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str]) -> str:
+        calls.append(list(argv))
+        if argv[:3] == ["gh", "pr", "list"]:
+            return json.dumps(
+                [{"number": 7, "headRefOid": SHA_A, "title": "t", "isDraft": False}]
+            )
+        if argv[:2] == ["gh", "api"]:
+            return json.dumps([])
+        raise AssertionError(f"unexpected argv {argv}")
+
+    result = list_pending_reviews(CONFIG, runner=runner)
+    assert result == [
+        {"repository": "octo/repo", "number": 7, "head_sha": SHA_A, "title": "t"}
+    ]
+    assert calls[0] == [
+        "gh", "pr", "list", "--repo", "octo/repo", "--state", "open",
+        "--json", "number,headRefOid,title,isDraft",
+    ]
+    assert calls[1] == ["gh", "api", "repos/octo/repo/pulls/7/reviews"]
+    for argv in calls:
+        assert not {"-X", "--method", "-f", "-F", "--input"} & set(argv)
+
+
+def test_list_pending_fails_closed_on_malformed_gh_output() -> None:
+    with pytest.raises(ValueError):
+        list_pending_reviews(CONFIG, runner=lambda argv: "not json")

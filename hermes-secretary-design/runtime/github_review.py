@@ -9,7 +9,9 @@ rendered or embedded: ``GH_TOKEN`` lives only in the secret store.
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,8 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "github_r
 REVIEWER_PROFILE = "reviewer"
 SKILL_NAME = "github-pr-review"
 JOB_NAME = "github-pr-review"
+# Relative to the reviewer profile's scripts/ dir (Hermes rejects other paths).
+PENDING_SCRIPT = "github_review_pending.py"
 MODES = frozenset({"poll", "webhook"})
 DELIVER_TARGETS = frozenset({"discord", "log"})
 ALLOWED_KEYS = frozenset(
@@ -96,7 +100,9 @@ def build_review_prompt(config: Mapping[str, Any]) -> str:
     return (
         f"Use the {SKILL_NAME} skill. Review open pull requests ONLY in these "
         f"allowlisted repositories: {repositories} ; no others. "
-        "Skip any pull request whose current head SHA already has an oci-hermes-review marker. "
+        "The pre-run script output is JSON listing the pull requests whose current head SHA "
+        "has no oci-hermes-review marker yet; review only those entries. If that output is "
+        "missing or not valid JSON with a pending list, post nothing and report the error. "
         "Post review comments only; never merge, push, approve or request changes. "
         "Finish with a short summary of the pull requests reviewed and skipped."
     )
@@ -118,6 +124,8 @@ def build_cron_argv(config: Mapping[str, Any]) -> list[str]:
         str(config["deliver"]),
         "--skill",
         SKILL_NAME,
+        "--script",
+        PENDING_SCRIPT,
     ]
 
 
@@ -142,4 +150,113 @@ def build_webhook_subscribe_argv(config: Mapping[str, Any]) -> list[str]:
         REVIEWER_PROFILE,
         "--secret",
         WEBHOOK_SECRET_PLACEHOLDER,
+        "--script",
+        PENDING_SCRIPT,
     ]
+
+
+# --- Deterministic dedupe -------------------------------------------------
+# Whether a head SHA was already reviewed is decided here, not by the model:
+# the marker lives in the posted review body on GitHub, so no local state DB.
+
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+MARKER_RE = re.compile(r"<!--\s*oci-hermes-review\s+sha=[^>]*-->")
+GH_PR_LIST_FIELDS = "number,headRefOid,title,isDraft"
+
+
+def review_marker(head_sha: str) -> str:
+    """Return the dedupe marker for one full 40-hex head SHA."""
+    if not isinstance(head_sha, str) or not SHA_RE.fullmatch(head_sha):
+        raise ValueError("head SHA must be a full 40-character lowercase hex string")
+    return f"<!-- oci-hermes-review sha={head_sha} -->"
+
+
+def has_review_marker(reviews: list[Mapping[str, Any]], head_sha: str) -> bool:
+    """True when any existing review body carries the marker for ``head_sha``."""
+    marker = review_marker(head_sha)
+    return any(
+        isinstance(review, Mapping)
+        and isinstance(review.get("body"), str)
+        and marker in review["body"]
+        for review in reviews
+    )
+
+
+def build_review_body(findings: str, head_sha: str) -> str:
+    """Review body with exactly one marker (for the current head) at the end."""
+    cleaned = MARKER_RE.sub("", str(findings)).rstrip()
+    return f"{cleaned}\n\n{review_marker(head_sha)}"
+
+
+def select_pending_pull_requests(
+    pull_requests: list[Mapping[str, Any]],
+    reviews_by_number: Mapping[int, list[Mapping[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Open, non-draft PRs whose current head SHA has no marker yet."""
+    pending: list[dict[str, Any]] = []
+    for pr in pull_requests:
+        if not isinstance(pr, Mapping) or pr.get("isDraft") is not False:
+            continue
+        number = pr.get("number")
+        head_sha = pr.get("headRefOid")
+        if not isinstance(number, int) or isinstance(number, bool):
+            raise ValueError("pull request number must be an integer")
+        if has_review_marker(list(reviews_by_number.get(number, [])), str(head_sha)):
+            continue
+        pending.append({"number": number, "head_sha": head_sha, "title": str(pr.get("title", ""))})
+    return pending
+
+
+def _gh_json(runner: Any, argv: list[str]) -> list[Any]:
+    try:
+        parsed = json.loads(runner(argv))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("gh returned malformed JSON") from exc
+    if not isinstance(parsed, list):
+        raise ValueError("gh returned a non-list JSON document")
+    return parsed
+
+
+def _run_gh(argv: list[str]) -> str:
+    completed = subprocess.run(
+        argv, capture_output=True, text=True, timeout=60, check=True
+    )
+    return completed.stdout
+
+
+def list_pending_reviews(
+    config: Mapping[str, Any], *, runner: Any = None
+) -> list[dict[str, Any]]:
+    """List PRs needing review across allowlisted repos using read-only ``gh`` argv."""
+    run = runner or _run_gh
+    validated = validate_github_review_config(config)
+    result: list[dict[str, Any]] = []
+    for repo in validated["repositories"]:
+        prs = _gh_json(
+            run,
+            ["gh", "pr", "list", "--repo", repo, "--state", "open", "--json", GH_PR_LIST_FIELDS],
+        )
+        reviews: dict[int, list[Mapping[str, Any]]] = {}
+        for pr in prs:
+            if isinstance(pr, Mapping) and pr.get("isDraft") is False:
+                number = pr.get("number")
+                if not isinstance(number, int) or isinstance(number, bool):
+                    raise ValueError("pull request number must be an integer")
+                reviews[number] = _gh_json(run, ["gh", "api", f"repos/{repo}/pulls/{number}/reviews"])
+        for item in select_pending_pull_requests(prs, reviews):
+            result.append({"repository": repo, **item})
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Cron pre-run entrypoint: print pending PRs as JSON for the reviewer prompt."""
+    import sys
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    config = load_github_review_config(args[0] if args else None)
+    print(json.dumps({"pending": list_pending_reviews(config)}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

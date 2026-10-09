@@ -568,6 +568,14 @@ PY
 for profile_name in "${PROFILE_NAMES[@]}"; do
   install_profile_assets "${profile_name}"
 done
+# Hermes runs cron pre-run scripts only from the profile's scripts/ dir. The
+# github-pr-review job uses this shim for deterministic head-SHA dedupe.
+if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
+  install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/scripts"
+  install -o hermes -g hermes -m 0640 \
+    "${DESIGN_ROOT}/services/scripts/github_review_pending.py" \
+    "${HERMES_HOME}/profiles/reviewer/scripts/github_review_pending.py"
+fi
 if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE}" ]]; then
   # The gateway runs as hermes; keep the credential root-owned but readable by that group.
   chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"

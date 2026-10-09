@@ -22,9 +22,9 @@ Hermes 標準の Cron（または Webhook）から `reviewer` プロファイル
 
 ## 手順
 
-1. 許可リストの各リポジトリについて、1 で open の PR を列挙する。Draft は skip する。
-2. 各 PR の head SHA（`headRefOid`）を 2 で取得する。
-3. 重複防止: 4 で既存レビューを取得し、本文に `<!-- oci-hermes-review sha=<head_sha> -->`（`<head_sha>` は現在の head SHA）がある場合は、その PR を skip して先へ進む。古い SHA のマーカーは重複とみなさない。
+1. 対象 PR は Cron の pre-run script（`github_review_pending.py`）が出力する JSON の `pending` 一覧だけである。この一覧は Draft と、現在の head SHA に `<!-- oci-hermes-review sha=<head_sha> -->` が既にある PR を決定論的に除外済みである。出力が無い・JSON として読めない場合は何も投稿せず、エラーとして報告する。
+2. 投稿直前に 2 で head SHA（`headRefOid`）を再取得し、一覧の `head_sha` と異なる場合はその PR を skip する（次回の実行で新しい SHA としてレビューされる）。
+3. 一覧外の PR は、1 と 4 のコマンドで状況を確認できても対象にしない。
 4. 3 で差分を読み、正しさ、セキュリティ、テスト不足、可読性の順に指摘をまとめる。指摘ごとに重要度（high / medium / low）とファイル・行を示し、推測は推測と明記する。
 5. 5 でコメントレビューを投稿する。本文の末尾に必ず次のマーカーを置く。
 
