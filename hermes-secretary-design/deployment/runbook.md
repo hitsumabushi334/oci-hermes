@@ -217,13 +217,20 @@ profile. Hermes ships no dedicated code-review skill; the bundled
    prompts, logs, or Git.
 3. Install the skill into the `reviewer` profile home and register the job from
    the argv built by `runtime.github_review.build_cron_argv`:
-   `hermes -p reviewer cron create "*/15 * * * *" "<prompt>" --name github-pr-review --deliver discord --skill github-pr-review`
+   `hermes -p reviewer cron create "*/15 * * * *" "<prompt>" --name github-pr-review --deliver discord --skill github-pr-review --script github_review_pending.py`
+   `install.sh` places the pre-run shim in
+   `$HERMES_HOME/profiles/reviewer/scripts/` (Hermes rejects cron scripts
+   outside the profile `scripts/` directory). Its stdout lists only PRs whose
+   current head SHA has no marker, computed by `runtime.github_review`, so
+   duplicate detection does not depend on the model. Unverified on OCI: whether
+   the cron script environment passes `GH_TOKEN` and `PYTHONPATH` through; if
+   not, set `HERMES_SECRETARY_PREFIX` and the token in the reviewer profile `.env`.
 4. Webhook alternative (not enabled by default):
    `hermes webhook subscribe github-pr-review --prompt ... --events pull_request --skills github-pr-review --deliver discord --deliver-chat-id <id> --route-profile reviewer --secret <secret>`;
    Hermes de-duplicates `X-GitHub-Delivery` for 1 hour.
 5. Duplicate protection: each review body embeds
-   `<!-- oci-hermes-review sha=<head_sha> -->`; the skill skips a PR whose
-   current head SHA already carries the marker.
+   `<!-- oci-hermes-review sha=<head_sha> -->`; the pre-run script excludes a
+   PR whose current head SHA already carries the marker (state lives on GitHub).
 
 Known risk: `gh` requires the `terminal` toolset, so the fixed-command contract
 (no merge, push, approve, request-changes, or file edits) is enforced by the
@@ -263,6 +270,44 @@ Confirm the following before enabling production traffic:
   is in use.
 - No in-OCI peer process, private profile RPC endpoint, or extra profile runtime
   is enabled.
+
+Live E2E: run `tests/test_live_e2e_gate.py` on the OCI host as described in
+`testing/verification-status.md` and keep the JSONL report with the release.
+
+## Upgrade and rollback
+
+Hermes migrates `state.db` forward on start (`schema_version` table, no
+downgrade path found in the 0.21.6 source). Re-pinning an older Hermes against a
+migrated `state.db` is therefore not a rollback; restore the backup instead.
+
+1. Before upgrading, stop the gateway and take a backup as the `hermes` user:
+
+   ```bash
+   sudo systemctl stop hermes-secretary-minimal.service
+   sudo -u hermes "${HERMES_BIN:-hermes}" backup -l pre-upgrade-$(date +%F)
+   sudo tar -czf /var/backups/hermes-secretary-$(date +%F).tgz \
+     /var/lib/hermes-secretary /opt/hermes-secretary
+   ```
+
+   `hermes backup` covers the Hermes home (config, `state.db`, cron, auth,
+   profile homes and the router sticky-state DB under `$HERMES_HOME`). The
+   tarball covers oci-hermes state outside it: control-plane audit and
+   approvals, registry-applier records, domain data, and the installed package
+   with Bot Admin registry changes (`.registry-managed`). Record the current
+   `versions.lock.yml` commit of this repository.
+2. Upgrade Hermes to the pinned version, run `install.sh`, then
+   `python -m runtime.preflight` (version, release, commit and required CLI
+   subcommands must match `versions.lock.yml`) and `smoke-test.sh`.
+3. Start the gateway and run the live E2E `Ops` and `restart recovery` cases.
+4. Rollback when preflight, smoke test or E2E fails:
+   - stop the gateway;
+   - reinstall the previous Hermes version and check out the previous
+     oci-hermes commit (its `versions.lock.yml` pins that version);
+   - restore the pre-upgrade `hermes backup` archive and the tarball;
+   - run `install.sh`, preflight and `smoke-test.sh`, then start the gateway.
+
+   The router sticky-state DB may be deleted instead of restored; the router
+   quarantines an unreadable DB and starts with empty state.
 
 For Terraform provisioning, keep OCI credentials in the operator's normal OCI
 CLI configuration or secret manager. Never put Discord, Google, provider, or
