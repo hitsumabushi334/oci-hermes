@@ -14,10 +14,10 @@ Hermes 標準の Cron（または Webhook）から `reviewer` プロファイル
 
 ## 許可されるコマンド（これだけ）
 
-1. `gh pr list --repo {owner}/{repo} --state open --json number,headRefOid,title,isDraft`
+1. `gh pr list --repo {owner}/{repo} --state open --limit 200 --json number,headRefOid,title,isDraft`
 2. `gh pr view <number> --repo {owner}/{repo} --json number,title,body,headRefOid,baseRefName,author`
 3. `gh pr diff <number> --repo {owner}/{repo}`
-4. `gh api repos/{owner}/{repo}/pulls/{number}/reviews`（GET のみ。`-X` / `-f` / `--method` を付けない）
+4. `gh api --paginate "repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100"`（GET のみ。`-X` / `-f` / `--method` を付けない）
 5. `gh pr review <number> --comment --body-file - --repo {owner}/{repo}`（本文は標準入力で渡す）
 
 ## 手順

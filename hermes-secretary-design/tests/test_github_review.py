@@ -242,7 +242,7 @@ def test_skill_declares_marker_contract_and_forbids_writes() -> None:
         "gh pr list",
         "gh pr view",
         "gh pr diff",
-        "gh api repos/{owner}/{repo}/pulls/{number}/reviews",
+        'gh api --paginate "repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100"',
         "gh pr review <number> --comment --body-file -",
     ):
         assert command in text

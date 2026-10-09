@@ -85,11 +85,26 @@ def test_list_pending_uses_fixed_read_only_gh_argv_for_allowlisted_repos() -> No
     ]
     assert calls[0] == [
         "gh", "pr", "list", "--repo", "octo/repo", "--state", "open",
-        "--json", "number,headRefOid,title,isDraft",
+        "--limit", "200", "--json", "number,headRefOid,title,isDraft",
     ]
-    assert calls[1] == ["gh", "api", "repos/octo/repo/pulls/7/reviews"]
+    assert calls[1] == [
+        "gh", "api", "--paginate", "repos/octo/repo/pulls/7/reviews?per_page=100"
+    ]
     for argv in calls:
         assert not {"-X", "--method", "-f", "-F", "--input"} & set(argv)
+
+
+def test_marker_on_a_later_review_page_is_found() -> None:
+    page1 = json.dumps([{"body": "older"}] * 100)
+    page2 = json.dumps([{"body": review_marker(SHA_A)}])
+
+    def runner(argv: list[str]) -> str:
+        if argv[:3] == ["gh", "pr", "list"]:
+            return json.dumps([{"number": 7, "headRefOid": SHA_A, "title": "t", "isDraft": False}])
+        # gh api --paginate prints one JSON array per page, concatenated.
+        return page1 + "\n" + page2
+
+    assert list_pending_reviews(CONFIG, runner=runner) == []
 
 
 def test_list_pending_fails_closed_on_malformed_gh_output() -> None:

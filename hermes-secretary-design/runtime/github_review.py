@@ -162,6 +162,7 @@ def build_webhook_subscribe_argv(config: Mapping[str, Any]) -> list[str]:
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MARKER_RE = re.compile(r"<!--\s*oci-hermes-review\s+sha=[^>]*-->")
 GH_PR_LIST_FIELDS = "number,headRefOid,title,isDraft"
+GH_PR_LIST_LIMIT = "200"
 
 
 def review_marker(head_sha: str) -> str:
@@ -208,13 +209,30 @@ def select_pending_pull_requests(
 
 
 def _gh_json(runner: Any, argv: list[str]) -> list[Any]:
-    try:
-        parsed = json.loads(runner(argv))
-    except (TypeError, ValueError) as exc:
-        raise ValueError("gh returned malformed JSON") from exc
-    if not isinstance(parsed, list):
-        raise ValueError("gh returned a non-list JSON document")
-    return parsed
+    """Parse one JSON array, or the concatenated per-page arrays of ``--paginate``."""
+    text = runner(argv)
+    if not isinstance(text, str):
+        raise ValueError("gh returned non-text output")
+    decoder = json.JSONDecoder()
+    items: list[Any] = []
+    index = 0
+    pages = 0
+    while True:
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            break
+        try:
+            page, index = decoder.raw_decode(text, index)
+        except ValueError as exc:
+            raise ValueError("gh returned malformed JSON") from exc
+        if not isinstance(page, list):
+            raise ValueError("gh returned a non-list JSON document")
+        items.extend(page)
+        pages += 1
+    if pages == 0:
+        raise ValueError("gh returned no JSON")
+    return items
 
 
 def _run_gh(argv: list[str]) -> str:
@@ -234,7 +252,10 @@ def list_pending_reviews(
     for repo in validated["repositories"]:
         prs = _gh_json(
             run,
-            ["gh", "pr", "list", "--repo", repo, "--state", "open", "--json", GH_PR_LIST_FIELDS],
+            [
+                "gh", "pr", "list", "--repo", repo, "--state", "open",
+                "--limit", GH_PR_LIST_LIMIT, "--json", GH_PR_LIST_FIELDS,
+            ],
         )
         reviews: dict[int, list[Mapping[str, Any]]] = {}
         for pr in prs:
@@ -242,7 +263,12 @@ def list_pending_reviews(
                 number = pr.get("number")
                 if not isinstance(number, int) or isinstance(number, bool):
                     raise ValueError("pull request number must be an integer")
-                reviews[number] = _gh_json(run, ["gh", "api", f"repos/{repo}/pulls/{number}/reviews"])
+                # Reviews are listed oldest first; read every page so the newest
+                # marker is never missed (a miss would re-post every run).
+                reviews[number] = _gh_json(
+                    run,
+                    ["gh", "api", "--paginate", f"repos/{repo}/pulls/{number}/reviews?per_page=100"],
+                )
         for item in select_pending_pull_requests(prs, reviews):
             result.append({"repository": repo, **item})
     return result
