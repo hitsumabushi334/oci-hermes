@@ -119,6 +119,9 @@ profile_model_overrides:
 service_models:
   persona:
     default_alias: opencodex-gemini-flash@1
+  # Smart approvals guardian (auxiliary.approval); cheap/fast classifier.
+  approval_reviewer:
+    default_alias: opencodex-gemini-flash@1
 
 moa_policies:
   discussion_moa:

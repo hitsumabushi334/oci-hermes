@@ -1,9 +1,9 @@
 registry_version: 3
 schema_version: 3.0.0
 hermes:
-  version: 0.21.2
-  release: 2026.9.11
-  commit: 939e45c91d751fadd94dcd1b873ac3cb44846213
+  version: 0.21.6
+  release: 2026.9.24
+  commit: 818c13be1dc4fd28987e1e881a9408224afd4535
 profile_defaults:
   allowed_model_providers:
   - opencodex
@@ -311,5 +311,19 @@ profiles:
     allowed_initiators:
     - general
     - worker
+    allowed_targets: []
+    discord_bindings: []
+  reviewer:
+    display_name: PR Reviewer
+    hermes_profile: reviewer
+    role: specialist
+    classification_ceiling: INTERNAL
+    toolset_policy: reviewer
+    temporal_tools:
+    - secretary_current_datetime
+    allowed_capabilities:
+    - github.pr_read
+    - github.pr_review_comment
+    allowed_initiators: []
     allowed_targets: []
     discord_bindings: []

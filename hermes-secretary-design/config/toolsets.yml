@@ -80,6 +80,13 @@ toolset_catalog:
   secretary_router:
     kind: hermes_plugin
     plugin: secretary_router
+  # Reviewer-only alias for the Hermes `terminal` builtin (fixed `gh` commands of
+  # the github-pr-review Skill). Deliberately NOT named `terminal` so the generic
+  # `terminal` toolset stays unregistrable for Bot Admin-created profiles.
+  secretary_github_cli:
+    kind: hermes_builtin
+    tool_name: terminal
+    render_as: terminal
 profile_toolsets:
   general:
     allow:
@@ -347,3 +354,28 @@ profile_toolsets:
     - secretary_mail
     - secretary_ops
     credential_scopes: []
+  # PR reviewer: the terminal alias exists only to run the fixed `gh` commands of the
+  # github-pr-review Skill. Token scope: Contents:read + Pull requests:write.
+  reviewer:
+    allow:
+    - secretary_current_datetime
+    - secretary_github_cli
+    disabled_tools:
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - moa
+    - memory
+    - secretary_control_plane
+    - secretary_calendar
+    - secretary_mail
+    - secretary_ops
+    - secretary_bridge
+    - secretary_reference_read
+    - secretary_librarian
+    - secretary_pi
+    - kanban
+    credential_scopes:
+    - github-pr-review

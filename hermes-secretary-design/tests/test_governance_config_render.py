@@ -1,0 +1,234 @@
+"""Renderer contracts for Smart approvals, Supermemory, Tool Search and Bot Desktop."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+import runtime.config as runtime_config
+from runtime.config import (
+    RuntimeSettings,
+    load_approvals_doc,
+    load_bot_desktop_doc,
+    load_memory_doc,
+    load_models_doc,
+    render_gateway_config,
+    render_profile_configs,
+    validate_bot_desktop_profiles,
+    write_configs,
+)
+
+ROOT = Path(__file__).parents[1]
+GOVERNANCE_PLUGIN = "secretary_governance"
+SUPERMEMORY_PLUGIN = "supermemory"
+
+
+def _settings() -> RuntimeSettings:
+    return RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+    )
+
+
+# --- A6 Smart approvals -----------------------------------------------------
+
+
+def test_approvals_doc_declares_smart_mode_with_fail_closed_unattended_paths() -> None:
+    approvals = load_approvals_doc()["approvals"]
+
+    assert approvals["mode"] == "smart"
+    assert approvals["cron_mode"] == "deny"
+    assert approvals["single_query_mode"] == "deny"
+    assert approvals["unattended_mode"] == "deny"
+    assert isinstance(approvals["timeout"], int) and approvals["timeout"] > 0
+    for glob in ("oci *", "systemctl *", "sudo *", "git push --force*", "rm -rf /*", "curl * | sh"):
+        assert glob in approvals["deny"]
+    policy = approvals["smart_policy"]
+    assert "ESCALATE" in policy
+    for topic in ("mail", "secret", "OCI", "systemd", "workspace"):
+        assert topic.lower() in policy.lower()
+
+
+def test_approval_reviewer_resolves_to_a_registered_cheap_service_model() -> None:
+    doc = load_approvals_doc()
+    service = doc["reviewer_service"]
+    models = load_models_doc()
+
+    alias = models["service_models"][service]["default_alias"]
+    assert alias in models["model_aliases"]
+
+
+def test_every_rendered_config_carries_approvals_and_reviewer_without_api_key() -> None:
+    gateway = render_gateway_config(_settings())
+    profiles = render_profile_configs(_settings())
+
+    for name, config in {"root": gateway, **profiles}.items():
+        assert config["approvals"]["cron_mode"] == "deny", name
+        assert config["approvals"]["mode"] in {"smart", "manual"}, name
+        assert config["command_allowlist"] == [], name
+        reviewer = config["auxiliary"]["approval"]
+        assert reviewer["provider"] == "opencodex", name
+        assert reviewer["model"] == "gemini-3.8-flash", name
+        assert reviewer["base_url"] == "http://127.0.0.1:10100/v1", name
+        assert reviewer["api_mode"] == "codex_responses", name
+        assert "api_key" not in reviewer, name
+        assert config["security"]["redact_secrets"] is True, name
+    assert gateway["approvals"]["mode"] == "smart"
+
+
+def test_profile_approval_override_may_only_tighten(monkeypatch: pytest.MonkeyPatch) -> None:
+    doc = load_approvals_doc()
+    doc["profile_overrides"] = {"general": {"mode": "manual"}}
+    monkeypatch.setattr(runtime_config, "load_approvals_doc", lambda: doc)
+    assert render_profile_configs(_settings())["general"]["approvals"]["mode"] == "manual"
+
+    loosened = load_approvals_doc()
+    loosened["profile_overrides"] = {"general": {"mode": "off"}}
+    monkeypatch.setattr(runtime_config, "load_approvals_doc", lambda: loosened)
+    with pytest.raises(ValueError, match="stricter"):
+        render_profile_configs(_settings())
+
+    other_key = load_approvals_doc()
+    other_key["profile_overrides"] = {"general": {"cron_mode": "approve"}}
+    monkeypatch.setattr(runtime_config, "load_approvals_doc", lambda: other_key)
+    with pytest.raises(ValueError, match="mode"):
+        render_profile_configs(_settings())
+
+
+# --- A5 Supermemory ---------------------------------------------------------
+
+
+def test_memory_doc_pins_supermemory_plugin_in_versions_lock() -> None:
+    memory = load_memory_doc()
+    lock = yaml.safe_load((ROOT / "versions.lock.yml").read_text(encoding="utf-8"))
+
+    assert memory["provider"] == "supermemory"
+    pin = lock[memory["plugin"]["lock_key"]]
+    assert pin["source"] == "supermemoryai/hermes-supermemory"
+    assert pin["commit"] == "91405dd00fdf2a0b3515b25c25557598f6793299"
+    instructions = memory["shared_container"]["instructions"].lower()
+    for forbidden in ("credential", "token", "mail", "calendar", "discord"):
+        assert forbidden in instructions
+
+
+def test_memory_enabled_profiles_render_provider_and_plugin() -> None:
+    profiles = render_profile_configs(_settings())
+
+    general = profiles["general"]
+    assert general["memory"]["provider"] == "supermemory"
+    assert SUPERMEMORY_PLUGIN in general["plugins"]["enabled"]
+
+    moa = profiles["discussion_moa"]
+    assert "memory" not in moa or not moa["memory"].get("provider")
+    assert SUPERMEMORY_PLUGIN not in moa["plugins"]["enabled"]
+
+
+def test_supermemory_json_policy_derives_auto_capture_from_classification(
+    tmp_path: Path,
+) -> None:
+    write_configs(tmp_path, _settings())
+
+    def sm(profile_id: str) -> dict:
+        return json.loads(
+            (tmp_path / "profiles" / profile_id / "supermemory.json").read_text(encoding="utf-8")
+        )
+
+    general = sm("general")
+    assert general["container_tag"] == "hermes-{identity}"
+    assert general["auto_recall"] is True
+    # CONFIDENTIAL ceiling -> no automatic capture.
+    assert general["auto_capture"] is False
+    assert general["enable_custom_container_tags"] is True
+    assert general["custom_containers"] == ["oci-hermes-shared"]
+    assert "credential" in general["custom_container_instructions"].lower()
+    # Explicitly denied even though their ceiling is INTERNAL.
+    for profile_id in ("mail", "bot_admin", "ops"):
+        assert sm(profile_id)["auto_capture"] is False, profile_id
+    # INTERNAL ceiling and not denied -> capture allowed.
+    assert sm("pi")["auto_capture"] is True
+    # Isolated profile: no memory provider at all.
+    assert not (tmp_path / "profiles" / "discussion_moa" / "supermemory.json").exists()
+    root_text = (tmp_path / "supermemory.json").read_text(encoding="utf-8")
+    assert "api_key" not in root_text.lower()
+    for profile_dir in (tmp_path / "profiles").iterdir():
+        path = profile_dir / "supermemory.json"
+        if path.exists():
+            assert "api_key" not in path.read_text(encoding="utf-8").lower()
+
+
+def test_unknown_ceiling_is_treated_as_above_internal() -> None:
+    policy = runtime_config.supermemory_profile_settings(
+        "dynamic", load_memory_doc(), {"profiles": {"dynamic": {}}}
+    )
+    assert policy is not None
+    assert policy["auto_capture"] is False
+
+
+# --- B1 / A7 ----------------------------------------------------------------
+
+
+def test_tool_search_is_rendered_as_discovery_only() -> None:
+    gateway = render_gateway_config(_settings())
+    profiles = render_profile_configs(_settings())
+
+    for config in (gateway, *profiles.values()):
+        assert config["tools"]["tool_search"]["enabled"] == "auto"
+    # Tool Search must not widen authorization: toolsets stay from toolsets.yml.
+    assert "tool_search" not in profiles["calendar"]["toolsets"]
+
+
+def test_bot_desktop_is_rendered_only_for_enabled_profiles() -> None:
+    doc = load_bot_desktop_doc()
+    profiles = render_profile_configs(_settings())
+
+    for profile_id, config in profiles.items():
+        if profile_id in doc["enabled_profiles"]:
+            assert config["bot_desktop"] == doc["settings"], profile_id
+        else:
+            assert "bot_desktop" not in config, profile_id
+    assert "bot_desktop" not in render_gateway_config(_settings())
+
+
+def test_bot_desktop_rejects_unknown_profiles() -> None:
+    with pytest.raises(ValueError, match="ghost"):
+        validate_bot_desktop_profiles(
+            ["general", "researcher"],
+            {"enabled_profiles": ["researcher", "ghost"], "settings": {}},
+        )
+    validate_bot_desktop_profiles(["researcher"], load_bot_desktop_doc())
+
+
+def test_governance_plugin_is_enabled_everywhere_but_not_a_toolset() -> None:
+    gateway = render_gateway_config(_settings())
+    profiles = render_profile_configs(_settings())
+
+    assert GOVERNANCE_PLUGIN in gateway["plugins"]["enabled"]
+    assert GOVERNANCE_PLUGIN not in gateway["toolsets"]
+    for profile_id, config in profiles.items():
+        assert GOVERNANCE_PLUGIN in config["plugins"]["enabled"], profile_id
+        assert GOVERNANCE_PLUGIN not in config["toolsets"], profile_id
+    # discussion_moa declares plugins: [] -> governance only.
+    assert profiles["discussion_moa"]["plugins"]["enabled"] == [GOVERNANCE_PLUGIN]
+    assert {"secretary_calendar", "secretary_time"} <= set(
+        profiles["calendar"]["plugins"]["enabled"]
+    )
+
+
+def test_install_script_installs_pinned_supermemory_only_on_opt_in() -> None:
+    text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    assert 'if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then' in text
+    assert '"${HERMES_BIN}" plugins install "${SUPERMEMORY_SOURCE}"' in text
+    assert '--ref "${SUPERMEMORY_COMMIT}" --force --yes-deps --no-enable' in text
+    assert "SUPERMEMORY_API_KEY=" not in text
+    assert text.index("plugins install") < text.index("-m runtime.config --output")
+
+
+def test_runtime_settings_drop_unused_transport_fields() -> None:
+    fields = set(RuntimeSettings.__dataclass_fields__)
+    assert "gateway_base_url" not in fields
+    assert "cursor_direct_host" not in fields
+    assert "cursor_direct_port" not in fields
