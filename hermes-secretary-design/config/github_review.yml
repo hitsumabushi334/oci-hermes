@@ -1,0 +1,15 @@
+# Automatic GitHub PR review via standard Hermes Cron + the github-pr-review Skill.
+# Validated by runtime/github_review.py. No token lives here: GH_TOKEN is a
+# fine-grained PAT (Contents: Read, Pull requests: Read and write) kept only in
+# the secret store (gateway.env) and never rendered.
+schema_version: 1
+# Allowlist: the reviewer never touches a repository that is not listed.
+repositories:
+  - "example-org/example-repo"  # replace with real <owner>/<repo> before enabling
+# poll: `hermes cron create` job (default). webhook: documented subscription only.
+mode: poll
+poll_schedule: "*/15 * * * *"
+deliver: discord
+# Placeholder label for the Discord destination of the summary. The real chat id
+# is resolved by Hermes delivery (home channel / --deliver-chat-id), not stored here.
+discord_route: reviewer-channel
