@@ -4,22 +4,18 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 SYSTEMD = ROOT / "deployment" / "systemd"
+OCI_UNIT = ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service"
 
 HERMES_COMPATIBILITY = {
-    "hermes_version": "0.21.2",
-    "hermes_release": "2026.9.11",
-    "hermes_commit": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+    "hermes_version": "0.21.6",
+    "hermes_release": "2026.9.24",
+    "hermes_commit": "818c13be1dc4fd28987e1e881a9408224afd4535",
 }
 
 
 def test_all_primary_units_apply_baseline_hardening() -> None:
-    units = sorted(SYSTEMD.glob("*.service"))
-    assert {unit.name for unit in units} == {
-        "hermes-gateway.service",
-        "hermes-profile-manager.service",
-        "hermes-shared-reference.service",
-        "opencodex.service",
-    }
+    assert {unit.name for unit in SYSTEMD.glob("*.service")} == {"opencodex.service"}
+    units = sorted(SYSTEMD.glob("*.service")) + [OCI_UNIT]
     required = {
         "NoNewPrivileges=true",
         "PrivateTmp=true",
@@ -36,7 +32,7 @@ def test_all_primary_units_apply_baseline_hardening() -> None:
 
 
 def test_gateway_has_no_cursor_service_dependency() -> None:
-    gateway = (SYSTEMD / "hermes-gateway.service").read_text(encoding="utf-8")
+    gateway = OCI_UNIT.read_text(encoding="utf-8")
 
     assert "hermes-cursor-adapter" not in gateway
     assert "cursor-api-proxy" not in gateway
@@ -63,6 +59,16 @@ def test_runbook_uses_plugin_autostart_and_fail_closed_aliases() -> None:
 def test_opencodex_unit_is_part_of_primary_systemd_set() -> None:
     opencodex = (SYSTEMD / "opencodex.service").read_text(encoding="utf-8")
     assert "opencodex-gateway" not in opencodex
+
+
+def test_install_script_bot_desktop_install_is_opt_in() -> None:
+    text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    guard = 'if [[ "${INSTALL_BOT_DESKTOP:-0}" == "1" ]]; then'
+    assert text.count(guard) == 1
+    assert text.count("computer-use screen install") == 1
+    assert text.index(guard) < text.index("computer-use screen install -y")
+    block = text[text.index(guard) :]
+    assert block.split("\nfi\n", 1)[0].count("computer-use screen install -y") == 1
 
 
 def test_install_script_deploys_secretary_bridge_not_legacy_invoke() -> None:

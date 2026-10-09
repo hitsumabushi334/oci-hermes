@@ -1,12 +1,12 @@
 # Cursor Direct Hermes model-provider plugin
 
-Hermes 0.21.2 model-provider plugin that connects directly to Cursor's
+Hermes 0.21.6 model-provider plugin that connects directly to Cursor's
 `AgentService` over HTTP/2 Connect + protobuf. The plugin owns a loopback
 OpenAI-compatible bridge; Cursor never executes tools locally.
 
 ## Requirements
 
-- Hermes CLI 0.21.2
+- Hermes CLI 0.21.6
 - Node.js 20.11 or newer
 - Cursor API-key file, or OAuth access-token and optional refresh-token files
 - A random local bearer key stored in a file readable only by the current user

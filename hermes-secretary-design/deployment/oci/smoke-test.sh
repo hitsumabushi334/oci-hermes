@@ -56,8 +56,8 @@ cd "${PREFIX}"
 
 if [[ -n "${HERMES_BIN:-}" ]]; then
   hermes_version="$("${HERMES_BIN}" --version 2>/dev/null || true)"
-  if [[ "${hermes_version}" != *"0.21.2"* ]]; then
-    echo "Hermes version mismatch: expected 0.21.2, got ${hermes_version}" >&2
+  if [[ "${hermes_version}" != *"0.21.6"* ]]; then
+    echo "Hermes version mismatch: expected 0.21.6, got ${hermes_version}" >&2
     exit 1
   fi
 fi

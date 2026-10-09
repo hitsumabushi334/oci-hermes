@@ -15,7 +15,7 @@ Composer 2.5 の認定 Alias は `cursor-model-composer-2-5@1` である。動�
 
 ## Transport contract
 
-Hermes 0.21.2 / commit `939e45c91d751fadd94dcd1b873ac3cb44846213` の Provider
+Hermes 0.21.6 / commit `818c13be1dc4fd28987e1e881a9408224afd4535` の Provider
 Plugin が Bridge へ追加する request field は `hermes_session_id` だけである。分類、資格情報、
 raw model ID を request body の補助 metadata で上書きしない。
 

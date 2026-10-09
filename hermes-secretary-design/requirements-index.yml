@@ -5,15 +5,15 @@ superseded_sources:
   - 要件定義書/hermes_secretary_requirements_v2_3.md
   - 要件定義書/hermes_secretary_requirements_v2_1.md
 baseline:
-  hermes_version: "0.21.2"
-  hermes_release: "v2026.9.11"
-  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+  hermes_version: "0.21.6"
+  hermes_release: "2026.9.24"
+  hermes_commit: "818c13be1dc4fd28987e1e881a9408224afd4535"
   current_spec: v3.0
   architecture: Hermes Native Multi-Agent + oci-hermes Policy/Governance/Domain
 
 source_documents:
   requirements: 要件定義書/hermes_secretary_requirements_v3_0.md
-  capability_audit: docs/hermes-0.21.2-capability-audit.md
+  capability_audit: docs/hermes-0.21.6-capability-audit.md
   migration: docs/migration-v2.3-to-v3.0.md
   architecture: architecture/architecture.md
   threat_model: architecture/threat-model.md
@@ -23,8 +23,8 @@ source_documents:
 
 requirements:
   - id: FR-001
-    title: Hermes 0.21.2 version pin
-    design_refs: [README.md, docs/hermes-0.21.2-capability-audit.md, architecture/architecture.md]
+    title: Hermes 0.21.6 version pin
+    design_refs: [README.md, docs/hermes-0.21.6-capability-audit.md, architecture/architecture.md]
     verification_refs: [testing/acceptance.md#version-set]
     status: designed
   - id: FR-002

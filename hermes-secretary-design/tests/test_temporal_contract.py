@@ -17,6 +17,7 @@ PROFILE_IDS = {
     "librarian",
     "briefing",
     "ops",
+    "reviewer",
 }
 MOA_PROFILE = "discussion_moa"
 EMPTY_TEMPORAL_PROFILES = {"discussion_moa"}

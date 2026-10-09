@@ -1,7 +1,7 @@
 # Hermes Secretary v3 deployment runbook
 
-This runbook deploys the Hermes 0.21.2 (`2026.9.11`, commit
-`939e45c91d751fadd94dcd1b873ac3cb44846213`) gateway with the oci-hermes policy
+This runbook deploys the Hermes 0.21.6 (`2026.9.24`, commit
+`818c13be1dc4fd28987e1e881a9408224afd4535`) gateway with the oci-hermes policy
 layer. Hermes owns Bot profiles, Bot Chat sessions, `state.db`, memory, tools,
 delegation, Kanban, cron, and gateway multiplexing. oci-hermes owns policy,
 governance, approvals, domain boundaries, cross-Bot identity, and audit data.
@@ -40,17 +40,17 @@ comes from policy, not from an environment allowlist or an API URL.
 
 The OCI deployment does not add a peer process for in-OCI profile delivery.
 `hermes peer` is reserved for a machine/gateway boundary. The profile manager
-unit remains a thin policy wrapper: it renders or applies policy-controlled
-configuration and approval state, but it is not a second Bot runtime or a
-second profile registry. Hermes and its `$HERMES_HOME` remain the runtime
+logic remains a thin policy layer (no separate unit): it renders or applies
+policy-controlled configuration and approval state, but it is not a second Bot
+runtime or a second profile registry. Hermes and its `$HERMES_HOME` remain the runtime
 source of truth.
 
 Required systemd units are:
 
-- `hermes-secretary-minimal.service` (or the equivalent
-  `hermes-gateway.service`) — the single Hermes multiplex gateway.
-- `hermes-profile-manager.service` — policy wrapper only.
-- `hermes-shared-reference.service` — cross-Bot resource identity registry only.
+- `hermes-secretary-minimal.service` — the single Hermes multiplex gateway
+  (installed by `deployment/oci/install.sh`). Policy rendering and the
+  shared-reference registry run in-process or via the privileged applier, not
+  as separate units.
 - `opencodex.service` — only when a resolved profile uses OpenCodex.
 - `hermes-secretary-calendar-retention.timer` — calendar reference retention.
 
@@ -62,7 +62,7 @@ Docker socket to General.
 ## Host prerequisites
 
 1. OCI Ubuntu ARM64 instance, preferably Ampere A1 Flex, with a fixed public IP.
-2. Hermes 0.21.2 installed at `/opt/hermes/venv` (the installer does not
+2. Hermes 0.21.6 installed at `/opt/hermes/venv` (the installer does not
    install the Hermes distribution).
 3. Python 3 for the oci-hermes preflight and calendar tools.
 4. Node.js 20.11 or later only when profiles resolve to Cursor. The
@@ -199,6 +199,38 @@ sudo systemctl enable --now hermes-secretary-calendar-retention.timer
 sudo systemctl list-timers hermes-secretary-calendar-retention.timer
 ```
 
+## Automatic GitHub PR review (`github-pr-review`)
+
+Uses only standard Hermes Cron plus the `github-pr-review` Skill
+(`services/skills/github-pr-review/SKILL.md`) under the read-only `reviewer`
+profile. Hermes ships no dedicated code-review skill; the bundled
+`software-development/github` skill is the reference for `gh` usage.
+
+1. Edit `config/github_review.yml`: set the `repositories` allowlist
+   (`<owner>/<repo>`), `mode` (`poll` default; `webhook` is documented only),
+   `poll_schedule` and the Discord destination label.
+2. Create a fine-grained personal access token limited to the allowlisted
+   repositories with exactly: Contents: Read, Pull requests: Read and write.
+   Do NOT grant repository write (Contents: Write), Administration, or Workflows,
+   even though upstream docs suggest broader scopes. Store it as `GH_TOKEN` in
+   the secret store (`gateway.env`); it is never rendered into config, cron
+   prompts, logs, or Git.
+3. Install the skill into the `reviewer` profile home and register the job from
+   the argv built by `runtime.github_review.build_cron_argv`:
+   `hermes -p reviewer cron create "*/15 * * * *" "<prompt>" --name github-pr-review --deliver discord --skill github-pr-review`
+4. Webhook alternative (not enabled by default):
+   `hermes webhook subscribe github-pr-review --prompt ... --events pull_request --skills github-pr-review --deliver discord --deliver-chat-id <id> --route-profile reviewer --secret <secret>`;
+   Hermes de-duplicates `X-GitHub-Delivery` for 1 hour.
+5. Duplicate protection: each review body embeds
+   `<!-- oci-hermes-review sha=<head_sha> -->`; the skill skips a PR whose
+   current head SHA already carries the marker.
+
+Known risk: `gh` requires the `terminal` toolset, so the fixed-command contract
+(no merge, push, approve, request-changes, or file edits) is enforced by the
+skill instructions and the least-privilege token. Pull requests: write can still
+technically approve or merge-queue through the API; keep branch protection and
+required human review on every allowlisted repository.
+
 ## Verification
 
 Run the package smoke test after installation:
@@ -207,11 +239,10 @@ Run the package smoke test after installation:
 sudo hermes-secretary-design/deployment/oci/smoke-test.sh
 ```
 
-Then inspect the single gateway and policy wrapper:
+Then inspect the single gateway:
 
 ```bash
 sudo systemctl status hermes-secretary-minimal.service
-sudo systemctl status hermes-profile-manager.service
 sudo journalctl -u hermes-secretary-minimal.service -f
 ```
 

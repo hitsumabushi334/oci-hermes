@@ -257,6 +257,47 @@ done
 # Copy every bundled plugin; runtime.config bounds discovery to toolset_catalog.
 cp -a "${DESIGN_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
 
+# Opt-in: install the pinned external Supermemory memory provider when
+# config/memory.yml selects it. runtime.config owns plugins.enabled and
+# memory.provider, so the CLI install leaves the plugin disabled here.
+# SUPERMEMORY_API_KEY must already be in the secret env file; it is never rendered.
+if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then
+  SUPERMEMORY_PIN="$(
+    "${PYTHON_BIN}" - "${DESIGN_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+root = Path(sys.argv[1])
+memory = yaml.safe_load((root / "config" / "memory.yml").read_text(encoding="utf-8")) or {}
+if memory.get("provider") != "supermemory":
+    sys.exit(0)
+lock = yaml.safe_load((root / "versions.lock.yml").read_text(encoding="utf-8")) or {}
+pin = lock[memory["plugin"]["lock_key"]]
+print(f"{pin['source']} {pin['commit']}")
+PY
+  )"
+  if [[ -n "${SUPERMEMORY_PIN}" ]]; then
+    read -r SUPERMEMORY_SOURCE SUPERMEMORY_COMMIT <<<"${SUPERMEMORY_PIN}"
+    if [[ ! "${SUPERMEMORY_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
+      echo "versions.lock.yml supermemory_plugin.commit must be a 40-char SHA" >&2
+      exit 1
+    fi
+    HERMES_HOME="${HERMES_HOME}" "${HERMES_BIN}" plugins install "${SUPERMEMORY_SOURCE}" \
+      --ref "${SUPERMEMORY_COMMIT}" --force --yes-deps --no-enable
+    chown -R hermes:hermes "${HERMES_HOME}/plugins/supermemory"
+  fi
+fi
+
+# Opt-in (default off): install the Bot Desktop system packages (TigerVNC + Xfce
+# core) for profiles listed in config/bot_desktop.yml. Runs as the installing
+# (root) user because the package manager needs privileges; it only installs
+# packages, no profile state is created. Starting screens stays a runtime concern.
+if [[ "${INSTALL_BOT_DESKTOP:-0}" == "1" ]]; then
+  HERMES_HOME="${HERMES_HOME}" "${HERMES_BIN}" computer-use screen install -y
+fi
+
 CURSOR_PLUGIN_SRC="${DESIGN_ROOT}/cursor/provider-plugin/cursor"
 if [[ ! -d "${CURSOR_PLUGIN_SRC}" ]]; then
   echo "missing Cursor Direct plugin source: ${CURSOR_PLUGIN_SRC}" >&2

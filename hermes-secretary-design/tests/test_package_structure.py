@@ -15,6 +15,7 @@ PROFILE_IDS = {
     "librarian",
     "briefing",
     "ops",
+    "reviewer",
 }
 
 

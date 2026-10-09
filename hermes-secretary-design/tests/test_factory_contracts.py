@@ -55,7 +55,7 @@ def test_control_plane_preview_succeeds_and_apply_requires_approval(tmp_path: Pa
     control_plane = ControlPlane(
         ops=OfficialHermesOps(hermes_home=str(cp_home)), audit_db=tmp_path / "audit.db"
     )
-    candidate = {"id": "research-bot", "template": "generic-specialist"}
+    candidate = {"id": "research_bot", "template": "generic-specialist"}
 
     preview = control_plane.preview("bot", candidate)
 

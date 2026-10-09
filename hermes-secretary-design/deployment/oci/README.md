@@ -1,7 +1,7 @@
 # OCI minimal deployment
 
-このディレクトリは、Hermes 0.21.2（release `2026.9.11`、commit
-`939e45c91d751fadd94dcd1b873ac3cb44846213`）と oci-hermes policy layer を
+このディレクトリは、Hermes 0.21.6（release `2026.9.24`、commit
+`818c13be1dc4fd28987e1e881a9408224afd4535`）と oci-hermes policy layer を
 OCI Linux（Ampere A1 Flex を推奨）へ配置するための実行資産です。
 
 ## v3 の境界
@@ -55,11 +55,10 @@ Discussion からの bridge target は `discussion_moa` に限定します。
 
 ## 構成
 
-- `hermes-secretary-minimal.service`（または相当する
-  `hermes-gateway.service`）: 単一 Hermes multiplex Gateway。
-- `hermes-profile-manager.service`: policy の render / approval wrapper。
-  Hermes の Profile / session の第二の正本ではありません。
-- `hermes-shared-reference.service`: Cross-Bot Resource Identity Registry。
+- `hermes-secretary-minimal.service`: 単一 Hermes multiplex Gateway
+  （`install.sh` が導入する唯一の Gateway unit）。policy の render / approval と
+  Cross-Bot Resource Identity Registry は別 unit を持たず、Hermes の Profile /
+  session の第二の正本にもなりません。
 - `opencodex.service`: OpenCodex Profile が解決されたときだけ必要。
 - `hermes-secretary-calendar-retention.timer`: calendar identity の retention。
 
@@ -76,7 +75,7 @@ business credential はありません。
 ## 前提
 
 1. OCI Ubuntu ARM64（Ampere A1 Flex 推奨）と固定 public IP。
-2. Hermes 0.21.2 を `/opt/hermes/venv` に事前インストール済みであること。
+2. Hermes 0.21.6 を `/opt/hermes/venv` に事前インストール済みであること。
    `install.sh` は Hermes 本体をインストールしません。
 3. oci-hermes の preflight と Calendar tool 用の Python 3。
 4. Cursor Profile を使う場合のみ Node.js 20.11 以上。
@@ -205,7 +204,6 @@ shared-reference は Profile 間の resource identity と provenance の registr
 ```bash
 sudo hermes-secretary-design/deployment/oci/smoke-test.sh
 sudo systemctl status hermes-secretary-minimal.service
-sudo systemctl status hermes-profile-manager.service
 sudo journalctl -u hermes-secretary-minimal.service -f
 ```
 

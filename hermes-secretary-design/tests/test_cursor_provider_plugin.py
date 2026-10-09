@@ -45,6 +45,14 @@ def _load_plugin_module(monkeypatch):
     providers_base.ProviderProfile = FakeProviderProfile
     monkeypatch.setitem(sys.modules, "providers", providers)
     monkeypatch.setitem(sys.modules, "providers.base", providers_base)
+    # Isolate from a locally installed Hermes whose ~/.hermes/.env may enable
+    # the direct runtime; the dotenv contract is covered by explicit tests.
+    hermes_cli = types.ModuleType("hermes_cli")
+    hermes_cli_config = types.ModuleType("hermes_cli.config")
+    hermes_cli_config.get_env_value_prefer_dotenv = lambda name: ""
+    hermes_cli.config = hermes_cli_config
+    monkeypatch.setitem(sys.modules, "hermes_cli", hermes_cli)
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", hermes_cli_config)
 
     module_name = "_hermes_secretary_cursor_provider_plugin_test"
     spec = importlib.util.spec_from_file_location(
@@ -97,10 +105,10 @@ def test_plugin_manifest_matches_hermes_model_provider_contract() -> None:
     assert manifest["name"] == "cursor"
     assert manifest["kind"] == "model-provider"
     assert manifest["version"] == "2.0.0"
-    assert manifest["compatibility"]["hermes_version"] == "0.21.2"
-    assert manifest["compatibility"]["hermes_release"] == "2026.9.11"
+    assert manifest["compatibility"]["hermes_version"] == "0.21.6"
+    assert manifest["compatibility"]["hermes_release"] == "2026.9.24"
     assert manifest["compatibility"]["hermes_commit"] == (
-        "939e45c91d751fadd94dcd1b873ac3cb44846213"
+        "818c13be1dc4fd28987e1e881a9408224afd4535"
     )
 
 

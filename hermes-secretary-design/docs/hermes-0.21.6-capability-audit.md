@@ -1,8 +1,8 @@
-# Hermes 0.21.2 Capability Audit
+# Hermes 0.21.6 Capability Audit
 
 ## 判定基準
 
-本表は oci-hermes v3.0 を Hermes 0.21.2 の薄い Policy / Governance / Domain 層として運用するための境界を示す。Upstream は Hermes 0.21.2（release `v2026.9.11`、commit `939e45c91d751fadd94dcd1b873ac3cb44846213`）を指す。`delete?` が `Yes` の項目は旧オーバーレイ実装または二重正本を残さない。
+本表は oci-hermes v3.0 を Hermes 0.21.6 の薄い Policy / Governance / Domain 層として運用するための境界を示す。Upstream は Hermes 0.21.6（release `2026.9.24`、commit `818c13be1dc4fd28987e1e881a9408224afd4535`）を指す。`delete?` が `Yes` の項目は旧オーバーレイ実装または二重正本を残さない。
 
 | feature | upstream | oci-hermes | overlap | migrate-to | delete? |
 |---|---|---|---|---|---|
@@ -24,6 +24,12 @@
 | Custom agent loop | Hermes native Agent Loop | なし（policy hook のみ） | runtime orchestration | Hermes native loop | Yes |
 | Custom Kanban / cron / message-agent patch | Hermes には既に同等機能がある | なし | 二重実装と正本競合 | Hermes native capabilities + policy layer | Yes |
 | Legacy v2.3 `invoke_profile` overlay | 旧 Prefix API POST/long-poll wrapper | v3.0 では採用しない | native Bot Chat/delegation と完全に競合 | `message_specialist`、`message_agent`、`delegate_task`、Worker/Kanban | Yes |
+| Tool Search | `tools.tool_search`（`enabled: auto\|on\|off`、bridge tools `tool_search` / `tool_describe` / `tool_call`） | toolset の allowlist / capability ceiling | tool schema の展開 | Hermes Tool Search に委譲。権限は `config/toolsets.yml` が正本（発見機能は権限制御ではない） | No |
+| Plugin CLI | `hermes plugins install/enable/disable/remove/list` | install 対象の allowlist、`--ref` pin、approval、audit | tool 導入 | Bot Admin の `tool` 操作は公式 CLI を呼ぶ thin wrapper | No |
+| Smart approvals | `approvals.mode: smart`、`approvals.smart_policy`、`approvals.deny`、`cron_mode` / `unattended_mode`、reviewer は `auxiliary.approval` | Gmail 送信・秘密情報・OCI 変更の approval token、`post_approval_response` の audit 記録 | 危険コマンド審査 | 危険コマンドの LLM 審査は Hermes に委譲。高リスク業務操作は oci-hermes の human approval を維持 | No |
+| Bot Desktop / Screen | `bot_desktop`（`min_free_memory_mb`、`idle_stop_minutes`）、`hermes computer-use screen start/stop/status`、Hermes Desktop の Take over / Hand back | Discord 入口の bot_admin 認可、監査 | 画面配信・操作権 | VNC・画面配信・lease は Hermes。oci-hermes は control-plane の `screen` 操作だけ | No |
+| Memory provider | Supermemory plugin（`memory.provider: supermemory`、`supermemory.json`） | 共有 container と profile 固有 container の分離、auto_capture の制限、保存前の秘密値ガード | 長期記憶 | 独自 Memory Engine は作らない。Shared Reference は resource identity 専用のまま | No |
+| Webhook / Cron | `hermes webhook subscribe`、`platforms.webhook`、`hermes cron` | reviewer profile の権限、対象 repository の allowlist | PR 自動レビュー | Hermes webhook または cron polling と skill | No |
 
 ## 判定
 

@@ -141,6 +141,23 @@ profiles:
       terminal: false
       business_credentials: false
       host_root: false
+  reviewer:
+    expected_tools:
+      time: true
+      terminal: true
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      ops: false
+      moa: false
+      kanban: false
+      specialist_message: false
+      shared_reference: false
+      business_credentials: false
+      production_secrets: false
+      host_root: false
+      docker_socket: false
   bot_admin:
     expected_tools:
       control_plane: true

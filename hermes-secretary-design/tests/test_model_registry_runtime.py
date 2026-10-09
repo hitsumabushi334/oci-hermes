@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 
 import pytest
 
@@ -70,6 +69,10 @@ def _models_doc() -> dict[str, object]:
             "cursor_profile": {
                 "default_alias": "cursor-model-composer-2-5@1",
             },
+        },
+        # Smart approvals guardian (config/approvals.yml reviewer_service).
+        "service_models": {
+            "approval_reviewer": {"default_alias": "opencodex-default@1"},
         },
     }
 
