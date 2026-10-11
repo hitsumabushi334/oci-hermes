@@ -82,6 +82,22 @@ def test_logs_read_only_a_bounded_tail_window(monkeypatch, tmp_path) -> None:
     assert result["entries"] == tail
 
 
+def test_ops_manifest_declares_every_registered_tool(monkeypatch) -> None:
+    from pathlib import Path
+
+    import yaml
+
+    plugin = _load(monkeypatch)
+    context = Context()
+    plugin.register(context)
+    manifest = yaml.safe_load(
+        (Path(__file__).parents[1] / "plugins" / "secretary_ops" / "plugin.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert set(manifest["provides_tools"]) == set(context.entries)
+
+
 def test_logs_missing_file_is_unknown_not_success(tmp_path) -> None:
     observer, _ = _observer(tmp_path)
     result = observer("logs", {})
@@ -182,6 +198,7 @@ def test_gateway_restart_runbook_describes_the_approval_path(monkeypatch) -> Non
     assert result["status"] == "completed"
     assert result["steps"] == [
         "ops_restart_request",
+        "bot_admin control-plane preview_gateway with returned candidate; verify plan_id + plan_hash",
         "bot_admin approval + control-plane apply_gateway",
         "ops_restart_status",
         "ops_health",

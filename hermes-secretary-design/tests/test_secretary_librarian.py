@@ -210,6 +210,19 @@ def test_librarian_sync_never_commits_the_vault_lock(monkeypatch, tmp_path: Path
     assert plugin._LOCK_NAME not in tree
 
 
+def test_vault_lock_lives_in_linked_worktree_git_dir(monkeypatch, tmp_path: Path) -> None:
+    # A linked worktree's `.git` is a file pointing at its real git dir.
+    git_dir = tmp_path / "main.git" / "worktrees" / "vault"
+    git_dir.mkdir(parents=True)
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / ".git").write_text(f"gitdir: {git_dir}\n", encoding="utf-8")
+    plugin = _load(monkeypatch, vault)
+    with plugin._vault_lock(vault):
+        assert (git_dir / plugin._LOCK_NAME).exists()
+        assert not (vault / plugin._LOCK_NAME).exists()
+
+
 @pytest.mark.skipif(not _HAVE_GIT, reason="git not on PATH")
 def test_librarian_sync_divergent_histories_returns_conflict(monkeypatch, tmp_path: Path) -> None:
     bare = tmp_path / "remote.git"

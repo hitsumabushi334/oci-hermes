@@ -42,6 +42,29 @@ def _plane(tmp_path):
     return ControlPlane(audit_db=tmp_path / "audit.db", registry_spool=spool), spool
 
 
+def test_ops_restart_candidate_repreviews_in_separate_control_plane(monkeypatch, tmp_path) -> None:
+    from runtime.registry_applier import DEFAULT_RESTART_UNIT
+
+    plugin = _load(monkeypatch)
+    ops_plane, spool = _plane(tmp_path)
+    plugin.set_control_plane(ops_plane)
+    context = Context()
+    plugin.register(context)
+    result = json.loads(context.entries["ops_restart_request"]["handler"]({"reason": "  reload config  "}))
+
+    assert result["candidate"] == {
+        "action": "restart_service",
+        "unit": DEFAULT_RESTART_UNIT,
+        "reason": "reload config",
+    }
+    (tmp_path / "admin").mkdir()
+    admin_plane, _ = _plane(tmp_path / "admin")
+    preview = admin_plane.preview("gateway", result["candidate"])
+    assert preview["plan_id"] == result["plan_id"]
+    assert preview["candidate_hash"] == result["plan_hash"]
+    assert list(spool.iterdir()) == []
+
+
 def test_ops_registers_read_only_observability_and_restart_request(monkeypatch, tmp_path) -> None:
     plugin = _load(monkeypatch)
     context = Context()

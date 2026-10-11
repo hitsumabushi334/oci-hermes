@@ -193,12 +193,30 @@ def _atomic_write(path: Path, content: str) -> None:
         raise
 
 
+def _lock_dir(vault: Path) -> Path:
+    """The vault's real Git dir (also for linked worktrees), else the vault."""
+    dot_git = vault / ".git"
+    if dot_git.is_dir():
+        return dot_git
+    if dot_git.is_file():
+        try:
+            first = dot_git.read_text(encoding="utf-8").splitlines()[0]
+        except (OSError, IndexError):
+            first = ""
+        if first.startswith("gitdir:"):
+            target = Path(first[len("gitdir:") :].strip())
+            if not target.is_absolute():
+                target = vault / target
+            if target.is_dir():
+                return target
+    return vault
+
+
 @contextmanager
 def _vault_lock(vault: Path) -> Iterator[None]:
-    # Inside .git the lock is invisible to `git status`/`git add`, so a sync
-    # never commits or pushes it.
-    git_dir = vault / ".git"
-    lock_path = (git_dir if git_dir.is_dir() else vault) / _LOCK_NAME
+    # Inside the Git dir the lock is invisible to `git status`/`git add`, so a
+    # sync never commits or pushes it.
+    lock_path = _lock_dir(vault) / _LOCK_NAME
     owner_pid = os.getpid()
     deadline = time.time() + _LOCK_STALE_SECONDS
     while True:

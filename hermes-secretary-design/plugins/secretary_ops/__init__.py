@@ -117,6 +117,7 @@ def _handle_runbook(args: dict[str, Any], **_: Any) -> str:
             "runbook": name,
             "steps": [
                 "ops_restart_request",
+                "bot_admin control-plane preview_gateway with returned candidate; verify plan_id + plan_hash",
                 "bot_admin approval + control-plane apply_gateway",
                 "ops_restart_status",
                 "ops_health",
@@ -154,7 +155,8 @@ def _handle_restart_request(args: dict[str, Any], **_: Any) -> str:
             "status": "pending_approval",
             "plan_id": result.get("plan_id"),
             "plan_hash": result.get("candidate_hash"),
-            "note": "bot_admin approval required; apply via control-plane apply_gateway",
+            "candidate": result["candidate"],
+            "note": "bot_admin approval required; re-preview candidate via control-plane preview_gateway before approval + apply_gateway",
         }
     )
 

@@ -166,6 +166,7 @@ class ControlPlane:
             "operation": operation,
             "plan_id": plan_id,
             "candidate_hash": candidate_hash,
+            "candidate": dict(normalized),
             "approval_required": True,
         }
         if spool == "restart":

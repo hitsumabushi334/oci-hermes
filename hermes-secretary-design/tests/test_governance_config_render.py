@@ -34,6 +34,26 @@ def _settings() -> RuntimeSettings:
     )
 
 
+@pytest.mark.parametrize("relative_dir", [".", "profiles/ops"])
+def test_write_configs_preserves_only_allowlisted_enabled_plugins(tmp_path, relative_dir) -> None:
+    config_dir = tmp_path / relative_dir
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_path = config_dir / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump({"plugins": {"enabled": ["chrome_profiles", "unlisted_plugin"]}}),
+        encoding="utf-8",
+    )
+
+    write_configs(tmp_path, _settings())
+
+    enabled = yaml.safe_load(config_path.read_text(encoding="utf-8"))["plugins"]["enabled"]
+    assert "chrome_profiles" in enabled
+    assert "unlisted_plugin" not in enabled
+    assert GOVERNANCE_PLUGIN in enabled
+    write_configs(tmp_path, _settings())
+    assert yaml.safe_load(config_path.read_text(encoding="utf-8"))["plugins"]["enabled"] == enabled
+
+
 # --- A6 Smart approvals -----------------------------------------------------
 
 

@@ -771,14 +771,38 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
     return rendered
 
 
+def _preserve_allowlisted_plugins(
+    config: dict[str, Any], path: Path, allowlist: Mapping[str, Any]
+) -> dict[str, Any]:
+    if not path.is_file():
+        return config
+    existing = _load_yaml_document(path.name, path.parent)
+    plugins = existing.get("plugins", {})
+    enabled = plugins.get("enabled", []) if isinstance(plugins, Mapping) else []
+    if not isinstance(enabled, list):
+        return config
+    rendered_enabled = config["plugins"]["enabled"]
+    for name in enabled:
+        if isinstance(name, str) and name in allowlist and name not in rendered_enabled:
+            rendered_enabled.append(name)
+    return config
+
+
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     root = Path(output_root)
     profiles_doc = load_profiles_doc()
     validate_bot_desktop_profiles(list_profile_ids(profiles_doc), load_bot_desktop_doc())
     memory_doc = load_memory_doc()
+    allowlist = _mapping(
+        _load_yaml_document("plugins.yml", CONFIG_DIR.parent / "policy").get("plugins", {}),
+        "plugins.yml plugins",
+    )
     root.mkdir(parents=True, exist_ok=True)
+    gateway_config = _preserve_allowlisted_plugins(
+        render_gateway_config(settings), root / "config.yaml", allowlist
+    )
     (root / "config.yaml").write_text(
-        yaml.safe_dump(render_gateway_config(settings), allow_unicode=True, sort_keys=False),
+        yaml.safe_dump(gateway_config, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
     _write_supermemory_json(
@@ -787,6 +811,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     for profile_id, config in render_profile_configs(settings).items():
         profile_dir = root / "profiles" / profile_id
         profile_dir.mkdir(parents=True, exist_ok=True)
+        config = _preserve_allowlisted_plugins(config, profile_dir / "config.yaml", allowlist)
         (profile_dir / "config.yaml").write_text(
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
             encoding="utf-8",

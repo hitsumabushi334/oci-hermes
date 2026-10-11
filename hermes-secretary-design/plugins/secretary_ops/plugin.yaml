@@ -13,3 +13,4 @@ provides_tools:
   - ops_logs
   - ops_runbook
   - ops_restart_request
+  - ops_restart_status
