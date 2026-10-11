@@ -236,6 +236,7 @@ _CLASSIFICATION_RANK = {"PUBLIC": 0, "INTERNAL": 1, "CONFIDENTIAL": 2, "RESTRICT
 
 def _enabled_plugin_names(
     toolsets_doc: Mapping[str, Any] | None = None,
+    *, profile_id: str | None = None,
 ) -> list[str]:
     """Return only catalog-declared plugins plus the core runtime bundle."""
     document = toolsets_doc if toolsets_doc is not None else load_toolsets_doc()
@@ -244,6 +245,8 @@ def _enabled_plugin_names(
     seen = set(enabled)
     for entry in catalog.values():
         if not isinstance(entry, Mapping):
+            continue
+        if entry.get("reviewer_only") and profile_id != "reviewer":
             continue
         if entry.get("kind") != "hermes_plugin":
             continue
@@ -531,20 +534,12 @@ def supermemory_profile_settings(
     if profile_id in set(memory_doc.get("excluded_profiles") or []):
         return None
     settings = dict(_mapping(memory_doc.get("defaults") or {}, "memory.yml defaults"))
-    profiles = profiles_doc.get("profiles")
-    entry = profiles.get(profile_id) if isinstance(profiles, Mapping) else None
-    ceiling = ""
-    if isinstance(entry, Mapping):
-        ceiling = str(entry.get("classification_ceiling", "")).strip().upper()
     limit = str(memory_doc.get("auto_capture_max_classification", "PUBLIC")).strip().upper()
     if limit not in _CLASSIFICATION_RANK:
         raise ValueError("memory.yml auto_capture_max_classification is invalid")
-    # Unknown/missing ceilings count as above the limit (fail closed).
-    settings["auto_capture"] = (
-        ceiling in _CLASSIFICATION_RANK
-        and _CLASSIFICATION_RANK[ceiling] <= _CLASSIFICATION_RANK[limit]
-        and profile_id not in set(memory_doc.get("auto_capture_denied_profiles") or [])
-    )
+    # Provider capture sends whole turns without the explicit-save secret guard.
+    # Keep it disabled for every profile until a guarded capture path exists.
+    settings["auto_capture"] = False
     shared = memory_doc.get("shared_container")
     if isinstance(shared, Mapping) and str(shared.get("tag", "")).strip():
         settings["enable_custom_container_tags"] = True
@@ -727,7 +722,6 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
     memory_doc = load_memory_doc()
     bot_desktop_doc = load_bot_desktop_doc()
     bot_desktop_profiles = set(bot_desktop_doc.get("enabled_profiles") or [])
-    catalog_plugins = _enabled_plugin_names(toolsets_doc)
     policies = toolsets_doc.get("profile_toolsets")
     rendered: dict[str, dict[str, Any]] = {}
     for profile_id in list_profile_ids(profiles_doc):
@@ -738,7 +732,7 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
         base_plugins = (
             [str(name) for name in declared_plugins]
             if isinstance(declared_plugins, list)
-            else catalog_plugins
+            else _enabled_plugin_names(toolsets_doc, profile_id=profile_id)
         )
         profile_config: dict[str, Any] = {
             "model": apply_legacy_model_override(

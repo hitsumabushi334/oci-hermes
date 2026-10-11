@@ -9,7 +9,8 @@
 
 Cron または Webhook から起動され、`github-pr-review` Skill に従って許可リスト
 (`config/github_review.yml`) のリポジトリの Pull Request をレビューする。
-Terminal は Skill が定める固定の `gh` コマンドを実行するためだけに使う。
+Terminal は Skill が定める読み取り専用の固定 `gh` コマンドだけに使う。
+投稿は reviewer 専用の `github_review_post` ツールだけで行う。
 
 ## Procedure
 
@@ -17,7 +18,9 @@ Terminal は Skill が定める固定の `gh` コマンドを実行するため�
 2. PR の head SHA を取得し、既存レビューに同じ SHA の
    `<!-- oci-hermes-review sha=<head_sha> -->` マーカーがあれば skip する。
 3. `gh pr diff` と `gh pr view` で差分を読み、指摘を重要度付きでまとめる。
-4. `gh pr review <number> --comment --repo {owner}/{repo} --body-file - <<'HERMES_REVIEW_EOF'` でコメントのみ投稿する（本文はクォート付きヒアドキュメントの標準入力で渡し、ファイルは作らない）。本文末尾にマーカーを入れる。
+4. `github_review_post(repo, number, head_sha, body)` でコメントのみ投稿する。
+   ツールが head SHA を再確認し、変化時は skip、未変化ならマーカーを付与する。
+   シェル投稿・ヒアドキュメント・投稿本文ファイルの作成は禁止する。
 5. 最後にレビュー済み・skip した PR の要約を返す（Cron の deliver で Discord へ送られる）。
 
 ## Prohibitions

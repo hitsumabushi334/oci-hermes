@@ -107,6 +107,10 @@ persist_env_value PI_WORKTREE_ROOT "${PI_WORKTREE_ROOT}"
 persist_env_value ARTIFACT_ROOT "${ARTIFACT_ROOT}"
 persist_env_value OBSIDIAN_VAULT "${OBSIDIAN_VAULT}"
 
+if ! command -v gh >/dev/null 2>&1; then
+  echo "GitHub CLI (gh) is required for PR review; install gh before running this script." >&2
+  exit 1
+fi
 if ! command -v git >/dev/null 2>&1; then
   echo "git is required to install the Pi checkout." >&2
   exit 1
@@ -248,7 +252,7 @@ if ! runuser --user hermes -- git -C "${PI_REPO_ROOT}" rev-parse --git-dir >/dev
 fi
 
 rm -rf "${HERMES_HOME}/plugins/secretary_invoke"
-for plugin_name in secretary_time secretary_calendar secretary_bridge; do
+for plugin_name in secretary_time secretary_calendar secretary_bridge secretary_github_review; do
   if [[ ! -d "${DESIGN_ROOT}/plugins/${plugin_name}" ]]; then
     echo "missing bundled Hermes plugin: ${plugin_name}" >&2
     exit 1
@@ -571,6 +575,10 @@ done
 # Hermes runs cron pre-run scripts only from the profile's scripts/ dir. The
 # github-pr-review job uses this shim for deterministic head-SHA dedupe.
 if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
+  install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review"
+  install -o hermes -g hermes -m 0640 \
+    "${DESIGN_ROOT}/services/skills/github-pr-review/SKILL.md" \
+    "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review/SKILL.md"
   install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/scripts"
   install -o hermes -g hermes -m 0640 \
     "${DESIGN_ROOT}/services/scripts/github_review_pending.py" \

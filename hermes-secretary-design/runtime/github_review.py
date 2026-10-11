@@ -232,8 +232,6 @@ def build_webhook_subscribe_argv(
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MARKER_RE = re.compile(r"<!--\s*oci-hermes-review\s+sha=[^>]*-->")
-GH_PR_LIST_FIELDS = "number,headRefOid,title,isDraft"
-GH_PR_LIST_LIMIT = "200"
 
 
 def review_marker(head_sha: str) -> str:
@@ -338,13 +336,18 @@ def list_pending_reviews(
     validated = validate_github_review_config(config)
     result: list[dict[str, Any]] = []
     for repo in validated["repositories"]:
-        prs = _gh_json(
+        pages = _gh_json(
             run,
-            [
-                "gh", "pr", "list", "--repo", repo, "--state", "open",
-                "--limit", GH_PR_LIST_LIMIT, "--json", GH_PR_LIST_FIELDS,
-            ],
+            ["gh", "api", "--paginate", f"repos/{repo}/pulls?state=open&per_page=100"],
         )
+        prs = []
+        for pr in pages:
+            if not isinstance(pr, Mapping) or not isinstance(pr.get("head"), Mapping):
+                raise ValueError("gh returned invalid pull request")
+            prs.append({
+                "number": pr.get("number"), "headRefOid": pr["head"].get("sha"),
+                "isDraft": pr.get("draft"), "title": pr.get("title"),
+            })
         reviews: dict[int, list[Mapping[str, Any]]] = {}
         for pr in prs:
             if isinstance(pr, Mapping) and pr.get("isDraft") is False:

@@ -27,6 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from runtime.redact import contains_secret_text
+
 logger = logging.getLogger(__name__)
 
 # Must stay under ProtectSystem-writable state (install.sh + unit ReadWritePaths).
@@ -73,7 +75,7 @@ def contains_secret(text: str) -> bool:
     """Return True when *text* looks like it carries a credential."""
     if not text:
         return False
-    if _ASSIGNMENT.search(text):
+    if contains_secret_text(text) or _ASSIGNMENT.search(text):
         return True
     return any(pattern.search(text) for pattern in _TOKEN_PATTERNS)
 

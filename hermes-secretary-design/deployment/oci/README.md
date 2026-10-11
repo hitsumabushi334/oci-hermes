@@ -83,6 +83,8 @@ business credential はありません。
    service-account access。
 6. Discord Bot の View Channel、Send Messages、Read Message History、
    auto-thread 用の Create Public Threads 権限。
+7. GitHub CLI (`gh`) を事前インストール済みであること。`install.sh` は
+   `command -v gh` で確認し、未導入なら停止します。
 
 ## 設定とインストール
 

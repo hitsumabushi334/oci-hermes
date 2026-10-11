@@ -461,6 +461,45 @@ def test_model_and_profile_update_are_verified_by_config_get(tmp_path: Path) -> 
     assert update["verification"]["reason"] == "config_value_mismatch"
 
 
+@pytest.mark.parametrize("raw, verified, reason", [
+    ("model:\n  provider: inherited\n", True, "config_key_unset"),
+    ("{}\n", True, "config_key_unset"),
+    ("", True, "config_key_unset"),
+    ("model.default: gpt-5\n", False, "config_key_still_set"),
+    ("model:\n  default: gpt-5\n", False, "config_key_still_set"),
+    ("model:\n  default: null\n", False, "config_key_still_set"),
+    ("model: [\n", False, "profile_config_unreadable"),
+    ("model: legacy-value\n", False, "profile_config_unparseable"),
+    (None, False, "profile_config_unreadable"),
+])
+def test_model_clear_verifies_raw_runtime_profile_config(
+    tmp_path: Path, raw: str | None, verified: bool, reason: str
+) -> None:
+    runtime = tmp_path / "gateway-home"
+    path = runtime / "profiles" / "librarian" / "config.yaml"
+    path.parent.mkdir(parents=True)
+    if raw is not None:
+        path.write_text(raw, encoding="utf-8")
+    # Control-plane data must not be consulted for a live-profile mutation.
+    cp = tmp_path / "cp"
+    stale = cp / "profiles" / "librarian" / "config.yaml"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("model:\n  default: stale\n", encoding="utf-8")
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="inherited-default", stderr="")
+
+    ops = OfficialHermesOps(hermes_home=str(cp), runtime_home=str(runtime), runner=runner)
+    candidate = {"profile_id": "librarian", "action": "clear"}
+    applied = ops.execute("model", candidate)
+    result = ops.verify("model", candidate, applied)
+    assert result["verified"] is verified
+    assert result["reason"] == reason
+    assert len(calls) == 1, "resolved config get is not a valid unset probe"
+
+
 def test_cron_create_is_verified_by_cron_list(tmp_path: Path) -> None:
     hermes = FakeHermes({"-p researcher cron list --all": (0, CRON_LIST, "")})
     plane, approval = _configured_plane(tmp_path, hermes)

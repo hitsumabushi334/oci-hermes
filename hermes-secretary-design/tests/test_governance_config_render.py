@@ -173,8 +173,13 @@ def test_supermemory_json_policy_derives_auto_capture_from_classification(
     # Explicitly denied even though their ceiling is INTERNAL.
     for profile_id in ("mail", "bot_admin", "ops"):
         assert sm(profile_id)["auto_capture"] is False, profile_id
-    # INTERNAL ceiling and not denied -> capture allowed.
-    assert sm("pi")["auto_capture"] is True
+    # Even INTERNAL profiles must not bypass the explicit-save governance guard.
+    assert sm("pi")["auto_capture"] is False
+    for profile_dir in (tmp_path / "profiles").iterdir():
+        path = profile_dir / "supermemory.json"
+        if path.exists():
+            assert json.loads(path.read_text(encoding="utf-8"))["auto_capture"] is False
+    assert json.loads((tmp_path / "supermemory.json").read_text(encoding="utf-8"))["auto_capture"] is False
     # Isolated profile: no memory provider at all.
     assert not (tmp_path / "profiles" / "discussion_moa" / "supermemory.json").exists()
     root_text = (tmp_path / "supermemory.json").read_text(encoding="utf-8")

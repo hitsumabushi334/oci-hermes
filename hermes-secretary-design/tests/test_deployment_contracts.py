@@ -206,3 +206,17 @@ def test_oci_scripts_run_runtime_checks_from_installed_prefix() -> None:
 
     assert 'cd "${PREFIX}"' in install
     assert 'cd "${PREFIX}"' in smoke
+
+
+def test_installer_requires_gh_and_installs_reviewer_skill() -> None:
+    script = (ROOT / "deployment/oci/install.sh").read_text(encoding="utf-8")
+    assert "if ! command -v gh >/dev/null 2>&1; then" in script
+    assert "GitHub CLI (gh) is required" in script
+    assert '"${DESIGN_ROOT}/services/skills/github-pr-review/SKILL.md"' in script
+    assert '"${HERMES_HOME}/profiles/reviewer/skills/github-pr-review/SKILL.md"' in script
+    assert 'install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review"' in script
+    assert "secretary_github_review" in script
+    readme = (ROOT / "deployment/oci/README.md").read_text(encoding="utf-8")
+    assert "GitHub CLI (`gh`)" in readme
+    runbook = (ROOT / "deployment/runbook.md").read_text(encoding="utf-8")
+    assert "hermes -p reviewer skills list" in runbook

@@ -173,6 +173,9 @@ _FAKE_JWT = ".".join(
         "token: ghp_abcdefghijklmnopqrstuvwxyz0123456789",
         "-----BEGIN RSA PRIVATE KEY-----\nMIIE",
         "password = hunter2hunter2",
+        "Authorization: Bot abcdefghijklmnopqrstuvwxyz1234567890",
+        "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+        "Authorization: Digest username=\"alice\", response=\"abcdef0123456789\", nonce=\"abcdef9876543210\"",
         "AKIAABCDEFGHIJKLMNOP is the key",
         f"standalone {_FAKE_JWT} here",
     ],
@@ -206,3 +209,27 @@ def test_pre_tool_call_allows_clean_memory_and_ignores_other_tools() -> None:
         tool_name="supermemory-search", args={"query": "token=abc123456789"}
     ) is None
     assert plugin.pre_tool_call() is None
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "Bot", "Basic", "Token", "Digest", "bOt"])
+def test_shared_redactor_masks_complete_authorization_credentials(scheme: str) -> None:
+    from runtime.redact import redact_text
+
+    credential = ('username="alice", response="abcdef0123456789", nonce="abcdef9876543210"'
+                  if scheme == "Digest" else "abcdefghijklmnopqrstuvwxyz1234567890")
+    text = f"Authorization: {scheme} {credential}"
+    assert redact_text(text) == f"Authorization: {scheme} [REDACTED]"
+    assert redact_text(json.dumps({"content": text})) == json.dumps(
+        {"content": f"Authorization: {scheme} [REDACTED]"}
+    )
+
+
+def test_shared_secret_detector_matches_redactor() -> None:
+    from runtime import redact as shared
+
+    detector = getattr(shared, "contains_secret_text", None)
+    assert callable(detector), "shared public detector is required"
+    for text in ("Authorization: Bot abcdefghijklmnopqrstuvwxyz1234567890",
+                 "api_key=abcdef123456", "https://user:password@example.com"):
+        assert detector(text) is True
+    assert detector("ordinary project notes") is False

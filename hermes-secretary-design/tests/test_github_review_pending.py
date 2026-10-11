@@ -98,9 +98,9 @@ def test_list_pending_uses_fixed_read_only_gh_argv_for_allowlisted_repos() -> No
 
     def runner(argv: list[str]) -> str:
         calls.append(list(argv))
-        if argv[:3] == ["gh", "pr", "list"]:
+        if argv[-1] == "repos/octo/repo/pulls?state=open&per_page=100":
             return json.dumps(
-                [{"number": 7, "headRefOid": SHA_A, "title": "t", "isDraft": False}]
+                [{"number": 7, "head": {"sha": SHA_A}, "title": "t", "draft": False}]
             )
         if argv[:2] == ["gh", "api"]:
             return json.dumps([])
@@ -111,8 +111,7 @@ def test_list_pending_uses_fixed_read_only_gh_argv_for_allowlisted_repos() -> No
         {"repository": "octo/repo", "number": 7, "head_sha": SHA_A, "title": "t"}
     ]
     assert calls[0] == [
-        "gh", "pr", "list", "--repo", "octo/repo", "--state", "open",
-        "--limit", "200", "--json", "number,headRefOid,title,isDraft",
+        "gh", "api", "--paginate", "repos/octo/repo/pulls?state=open&per_page=100",
     ]
     assert calls[1] == [
         "gh", "api", "--paginate", "repos/octo/repo/pulls/7/reviews?per_page=100"
@@ -126,8 +125,8 @@ def test_marker_on_a_later_review_page_is_found() -> None:
     page2 = json.dumps([_review(review_marker(SHA_A))])
 
     def runner(argv: list[str]) -> str:
-        if argv[:3] == ["gh", "pr", "list"]:
-            return json.dumps([{"number": 7, "headRefOid": SHA_A, "title": "t", "isDraft": False}])
+        if argv[-1] == "repos/octo/repo/pulls?state=open&per_page=100":
+            return json.dumps([{"number": 7, "head": {"sha": SHA_A}, "title": "t", "draft": False}])
         # gh api --paginate prints one JSON array per page, concatenated.
         return page1 + "\n" + page2
 
@@ -137,3 +136,15 @@ def test_marker_on_a_later_review_page_is_found() -> None:
 def test_list_pending_fails_closed_on_malformed_gh_output() -> None:
     with pytest.raises(ValueError):
         list_pending_reviews(CONFIG, runner=lambda argv: "not json")
+
+
+def test_open_pr_discovery_reads_beyond_200_pull_requests() -> None:
+    def runner(argv):
+        if argv[-1] == "repos/octo/repo/pulls?state=open&per_page=100":
+            pages = [[{"number": n, "head": {"sha": SHA_A}, "draft": False, "title": str(n)} for n in range(start, end)] for start, end in [(1, 101), (101, 201), (201, 202)]]
+            return "\n".join(json.dumps(page) for page in pages)
+        return "[]"
+
+    result = list_pending_reviews(CONFIG, runner=runner)
+    assert len(result) == 201
+    assert result[-1]["number"] == 201

@@ -240,7 +240,7 @@ def test_reviewer_policy_has_no_business_or_write_capabilities() -> None:
 def test_reviewer_toolsets_are_minimal() -> None:
     toolsets = _yaml("config/toolsets.yml")
     policy = toolsets["profile_toolsets"]["reviewer"]
-    assert set(policy["allow"]) <= {"secretary_current_datetime", "secretary_github_cli"}
+    assert set(policy["allow"]) <= {"secretary_current_datetime", "secretary_github_cli", "secretary_github_review"}
     assert "terminal" not in toolsets["toolset_catalog"]
     assert "terminal" not in policy["allow"]
     for forbidden in (
@@ -312,14 +312,15 @@ def test_skill_declares_marker_contract_and_forbids_writes() -> None:
     assert "name: github-pr-review" in text
     assert "<!-- oci-hermes-review sha=<head_sha> -->" in text
     for command in (
-        "gh pr list",
+        'gh api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100"',
         "gh pr view",
         "gh pr diff",
         'gh api --paginate "repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100"',
-        "gh pr review <number> --comment --repo {owner}/{repo} --body-file - <<'HERMES_REVIEW_EOF'",
+        "github_review_post(repo, number, head_sha, body)",
     ):
         assert command in text
-    # The body travels on stdin of that single command; no temp file is written.
+    # Cron denies heredocs: posting must use the fixed plugin, not terminal.
+    assert "HERMES_REVIEW_EOF" not in text
     assert "<temp-path>" not in text
     for forbidden in ("gh pr merge", "git push", "gh pr review --approve", "--request-changes"):
         assert forbidden in text  # listed in the explicit prohibition section
@@ -342,3 +343,149 @@ def test_config_copy_is_not_mutated_by_validation() -> None:
     snapshot = copy.deepcopy(doc)
     validate_github_review_config(doc)
     assert doc == snapshot
+
+
+def test_review_post_plugin_is_enabled_only_for_reviewer() -> None:
+    from runtime.config import RuntimeSettings, render_gateway_config, render_profile_configs
+
+    settings = RuntimeSettings(discord_guild_id="g", general_channel_id="g", calendar_channel_id="c")
+    for profile, config in render_profile_configs(settings).items():
+        assert ("secretary_github_review" in config["plugins"]["enabled"]) == (profile == "reviewer")
+        assert ("secretary_github_review" in config["toolsets"]) == (profile == "reviewer")
+    assert "secretary_github_review" not in render_gateway_config(settings)["plugins"]["enabled"]
+
+
+def _load_review_plugin(monkeypatch):
+    import importlib.util
+    import sys
+    import types
+
+    registry = types.ModuleType("tools.registry")
+    registry.tool_result = lambda data=None, **extra: json.dumps(data if data is not None else extra)
+    registry.tool_error = lambda message, **extra: json.dumps({"error": str(message), **extra})
+    tools = types.ModuleType("tools")
+    tools.__path__ = []
+    monkeypatch.setitem(sys.modules, "tools", tools)
+    monkeypatch.setitem(sys.modules, "tools.registry", registry)
+    path = ROOT / "plugins/secretary_github_review/__init__.py"
+    assert path.is_file(), "reviewer needs a fixed non-shell posting plugin"
+    spec = importlib.util.spec_from_file_location("review_post_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "load_github_review_config", _valid)
+    return module
+
+
+def test_review_post_uses_fixed_argv_stdin_and_registers_tool(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    plugin = _load_review_plugin(monkeypatch)
+    calls = []
+    sha = "a" * 40
+    body = "Review $(touch /tmp/unsafe)\n```sh\nexit\n```"
+
+    def runner(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"headRefOid": sha}), stderr="")
+
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    registered = []
+    plugin.register(SimpleNamespace(register_tool=lambda **kwargs: registered.append(kwargs)))
+    assert [entry["name"] for entry in registered] == ["github_review_post"]
+    handler = registered[0]["handler"]
+    result = json.loads(handler({"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": body}))
+    assert result["status"] == "posted"
+    assert calls[0][0] == ["gh", "pr", "view", "7", "--repo", "octo/hello.world", "--json", "headRefOid"]
+    assert calls[1][0] == ["gh", "pr", "review", "7", "--repo", "octo/hello.world", "--comment", "--body-file", "-"]
+    assert calls[1][1]["input"] == body + "\n\n<!-- oci-hermes-review sha=" + sha + " -->"
+    for _, kwargs in calls:
+        assert kwargs.get("shell", False) is False
+        assert kwargs["timeout"] > 0
+    calls.clear()
+    handler({"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": body + "\n\n<!-- oci-hermes-review sha=" + sha + " -->"})
+    assert calls[1][1]["input"].count("<!-- oci-hermes-review") == 1
+
+
+@pytest.mark.parametrize("override", [
+    {"repo": "untrusted/repo"}, {"number": 0}, {"number": True}, {"number": "7"},
+    {"head_sha": "bad"}, {"head_sha": "g" * 40}, {"body": None}, {"approve": True},
+])
+def test_review_post_rejects_invalid_inputs_before_subprocess(monkeypatch, override) -> None:
+    plugin = _load_review_plugin(monkeypatch)
+    monkeypatch.setattr(plugin.subprocess, "run", lambda *a, **k: pytest.fail("invalid request executed gh"))
+    args = {"repo": "octo/hello.world", "number": 7, "head_sha": "a" * 40, "body": "review"}
+    result = json.loads(plugin.github_review_post({**args, **override}))
+    assert "error" in result
+
+
+def test_review_post_skips_changed_head_and_redacts_errors(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    plugin = _load_review_plugin(monkeypatch)
+    calls = []
+    args = {"repo": "octo/hello.world", "number": 7, "head_sha": "a" * 40, "body": "review"}
+
+    def changed(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"headRefOid": "b" * 40}), stderr="")
+
+    monkeypatch.setattr(plugin.subprocess, "run", changed)
+    assert json.loads(plugin.github_review_post(args))["status"] == "skipped"
+    assert len(calls) == 1
+    token = "github_pat_very_secret_token_123456789"
+    monkeypatch.setenv("GH_TOKEN", token)
+    monkeypatch.setattr(plugin.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="GH_TOKEN=" + token))
+    error = plugin.github_review_post(args)
+    assert "error" in json.loads(error)
+    assert token not in error
+
+
+def test_review_post_normalizes_hex_sha_and_redacts_post_failures(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    plugin = _load_review_plugin(monkeypatch)
+    token = "opaque-token-from-environment"
+    monkeypatch.setenv("GH_TOKEN", token)
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if argv[2] == "view":
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"headRefOid": "a" * 40}), stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="failed " + token)
+
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    result = plugin.github_review_post({"repo": "octo/hello.world", "number": 1, "head_sha": "A" * 40, "body": "review"})
+    assert len(calls) == 2
+    assert "sha=" + "a" * 40 in calls[1][1]["input"]
+    assert "error" in json.loads(result)
+    assert token not in result
+
+
+@pytest.mark.parametrize("stdout", ["[]", "null", "not-json", '{}', '{"headRefOid":"bad"}'])
+def test_review_post_fails_closed_on_bad_head_response(monkeypatch, stdout) -> None:
+    from types import SimpleNamespace
+
+    plugin = _load_review_plugin(monkeypatch)
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    result = plugin.github_review_post({"repo": "octo/hello.world", "number": 1, "head_sha": "a" * 40, "body": "review"})
+    assert "error" in json.loads(result)
+    assert len(calls) == 1
+
+
+def test_review_post_timeout_never_echoes_subprocess_exception(monkeypatch) -> None:
+    import subprocess
+
+    plugin = _load_review_plugin(monkeypatch)
+    def runner(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, 60, stderr="secret-error-output")
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    result = plugin.github_review_post({"repo": "octo/hello.world", "number": 1, "head_sha": "a" * 40, "body": "review"})
+    assert "error" in json.loads(result)
+    assert "secret-error-output" not in result

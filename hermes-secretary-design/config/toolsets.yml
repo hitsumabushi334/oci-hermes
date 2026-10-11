@@ -83,6 +83,10 @@ toolset_catalog:
   # Reviewer-only alias for the Hermes `terminal` builtin (fixed `gh` commands of
   # the github-pr-review Skill). Deliberately NOT named `terminal` so the generic
   # `terminal` toolset stays unregistrable for Bot Admin-created profiles.
+  secretary_github_review:
+    kind: hermes_plugin
+    plugin: secretary_github_review
+    reviewer_only: true
   secretary_github_cli:
     kind: hermes_builtin
     tool_name: terminal
@@ -360,6 +364,7 @@ profile_toolsets:
     allow:
     - secretary_current_datetime
     - secretary_github_cli
+    - secretary_github_review
     disabled_tools:
     - file
     - browser

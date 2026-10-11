@@ -6,7 +6,10 @@
 #
 # Note: Hermes exposes provider tools (supermemory-save/search/...) only to
 # profiles whose toolsets include `memory` (agent/memory_manager.py); other
-# memory-enabled profiles get recall/capture only.
+# memory-enabled profiles get recall only. Automatic capture is disabled:
+# the pinned provider sends whole user/assistant turns without secret detection,
+# bypassing the governance hook on explicit save tools. Enable capture only after
+# a guarded capture path exists; explicit saves remain governed.
 schema_version: 1
 provider: supermemory
 plugin:
@@ -29,9 +32,8 @@ defaults:
   capture_mode: all
   search_mode: hybrid
   api_timeout: 5.0
-# auto_capture is true only when the profile's classification_ceiling in
-# policy/profiles.yml is at or below this level and the profile is not denied.
-# A missing ceiling counts as above the limit.
+# Legacy policy keys are inert: the renderer always emits auto_capture: false
+# for every profile, regardless of classification ceiling or deny-list.
 auto_capture_max_classification: INTERNAL
 auto_capture_denied_profiles:
   - mail

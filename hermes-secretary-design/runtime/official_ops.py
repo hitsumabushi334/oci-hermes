@@ -17,6 +17,8 @@ After a CLI succeeds ``verify`` runs a read-only CLI probe in the same home
 (``profile list``, ``gateway list``/``status``, ``config get``, ``cron list``,
 ``plugins list --json``, ``computer-use screen status --json``).  ``verified``
 is true only when the probe output positively matches the intended state.
+Model clear instead checks raw live-profile YAML for absence of its override;
+``config get`` resolves inherited values and cannot verify removal.
 """
 
 import json
@@ -26,6 +28,8 @@ import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+import yaml
 
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 _DESCRIPTION_RE = re.compile(r"^[\w .,:;/+()-]{1,200}$")
@@ -191,6 +195,8 @@ class OfficialHermesOps:
             return {"verified": False, "reason": "cli_exit_nonzero", "method": "none"}
         if _NOT_CONFIRMED in str(official.get("output") or ""):
             return {"verified": False, "reason": "host_not_confirmed", "method": "cli_output"}
+        if operation == "model" and _action(candidate, "set_default") == "clear":
+            return self._verify_model_clear(candidate)
         probe = verification_probe(operation, candidate, hermes_bin=self.hermes_bin)
         if probe is None:
             return {"verified": False, "reason": "no_verification_probe", "method": "none"}
@@ -208,6 +214,29 @@ class OfficialHermesOps:
             }
         verified, reason = check(_ANSI_RE.sub("", completed.stdout or ""), completed.returncode)
         return {"verified": bool(verified), "reason": reason, "method": method}
+
+    def _verify_model_clear(self, candidate: Mapping[str, Any]) -> dict[str, Any]:
+        """Inspect raw live-profile overrides, not resolved inherited CLI values."""
+        profile_id = _profile_id(candidate, "profile_id")
+        path = Path(self.runtime_home) / "profiles" / profile_id / "config.yaml"
+        method = "profile_config:model.default"
+        try:
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if config is None:
+                config = {}
+        except (OSError, UnicodeError, yaml.YAMLError):
+            return {"verified": False, "reason": "profile_config_unreadable", "method": method}
+        if not isinstance(config, Mapping):
+            return {"verified": False, "reason": "profile_config_unparseable", "method": method}
+        model = config.get("model", {})
+        if not isinstance(model, Mapping):
+            return {"verified": False, "reason": "profile_config_unparseable", "method": method}
+        present = "default" in model or "model.default" in config
+        return {
+            "verified": not present,
+            "reason": "config_key_still_set" if present else "config_key_unset",
+            "method": method,
+        }
 
     def read(self, argv_tail: list[str]) -> subprocess.CompletedProcess[str]:
         """Run a read-only Hermes CLI command in the runtime home."""
@@ -637,13 +666,8 @@ def verification_probe(
         profile_id = _profile_id(candidate, "profile_id")
         argv = [hermes_bin, "-p", profile_id, "config", "get", "model.default"]
         if _action(candidate, "set_default") == "clear":
-
-            def check_unset(text: str, rc: int) -> tuple[bool, str]:
-                if rc != 0 and "not set" in text.lower():
-                    return True, "config_key_unset"
-                return False, "config_key_still_set"
-
-            return argv, frozenset({0, 1, 2}), check_unset
+            # OfficialHermesOps verifies the raw live-profile config instead.
+            return None
         model = str(candidate.get("model") or candidate.get("alias") or "").strip()
         return argv, ok, _check_config_value(model)
     if operation == "cron":

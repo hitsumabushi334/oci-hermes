@@ -14,11 +14,18 @@ Hermes 標準の Cron（または Webhook）から `reviewer` プロファイル
 
 ## 許可されるコマンド（これだけ）
 
-1. `gh pr list --repo {owner}/{repo} --state open --limit 200 --json number,headRefOid,title,isDraft`
+1. `gh api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100"`（GET のみ。全ページを読み、number / head.sha / draft / title を使う）
 2. `gh pr view <number> --repo {owner}/{repo} --json number,title,body,headRefOid,baseRefName,author`
 3. `gh pr diff <number> --repo {owner}/{repo}`
 4. `gh api --paginate "repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100"`（GET のみ。`-X` / `-f` / `--method` を付けない）
-5. `gh pr review <number> --comment --repo {owner}/{repo} --body-file - <<'HERMES_REVIEW_EOF'` に続けて本文、最終行に `HERMES_REVIEW_EOF` だけを置いた 1 回の terminal 呼び出し（本文はこのコマンドの標準入力だけで渡し、ファイルは作らない。区切りは必ずクォート付きの `'HERMES_REVIEW_EOF'` にして展開を無効化する。本文中に `HERMES_REVIEW_EOF` だけの行を含めない。パイプや他コマンドとの連結はしない）
+
+## 投稿ツール（シェル投稿は禁止）
+
+`github_review_post(repo, number, head_sha, body)` だけでコメントレビューを投稿する。
+reviewer 専用の固定ツールが許可リスト・引数を検証し、head SHA を再確認する。
+SHA が変わった場合は skipped を返す。本文は subprocess の標準入力で渡し、
+マーカーはツール自身が付与する。approve / request-changes は指定できない。
+Cron は危険なシェル実行を拒否するので、terminal からの投稿・ヒアドキュメントは使わない。
 
 ## 手順
 
@@ -26,7 +33,7 @@ Hermes 標準の Cron（または Webhook）から `reviewer` プロファイル
 2. 投稿直前に 2 で head SHA（`headRefOid`）を再取得し、一覧の `head_sha` と異なる場合はその PR を skip する（次回の実行で新しい SHA としてレビューされる）。
 3. 一覧外の PR は、1 と 4 のコマンドで状況を確認できても対象にしない。
 4. 3 で差分を読み、正しさ、セキュリティ、テスト不足、可読性の順に指摘をまとめる。指摘ごとに重要度（high / medium / low）とファイル・行を示し、推測は推測と明記する。
-5. 5 でコメントレビューを投稿する。本文の末尾に必ず次のマーカーを置く。
+5. `github_review_post` に repo / number / 一覧の head_sha / 本文を渡す。ツールが本文末尾に次のマーカーを付与する。
 
    `<!-- oci-hermes-review sha=<head_sha> -->`
 

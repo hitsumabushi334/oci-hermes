@@ -224,7 +224,10 @@ profile. Hermes ships no dedicated code-review skill; the bundled
    to the login that owns this token (`gh api user --jq .login`): only reviews
    from that account count as dedupe markers, so a wrong value makes every
    tick re-review the same head SHA.
-4. Install the skill into the `reviewer` profile home and register the job from
+4. `install.sh` installs the skill at
+   `$HERMES_HOME/profiles/reviewer/skills/github-pr-review/SKILL.md`.
+   Before registering the job, run `hermes -p reviewer skills list` as the
+   service user and verify `github-pr-review` is present. Register the job from
    the argv built by `runtime.github_review.build_cron_argv` (example shape;
    the real `--deliver` value is `discord:<chat_id>` after route resolution):
    `hermes -p reviewer cron create "*/15 * * * *" "<prompt>" --name github-pr-review --deliver discord:<chat_id> --skill github-pr-review --script github_review_pending.py`
@@ -242,9 +245,11 @@ profile. Hermes ships no dedicated code-review skill; the bundled
    `<!-- oci-hermes-review sha=<head_sha> -->`; the pre-run script excludes a
    PR whose current head SHA already carries the marker (state lives on GitHub).
 
-Known risk (accepted): the reviewer toolset `secretary_github_cli` is a fixed-
-command wrapper around `gh`, but Hermes still exposes it through the terminal
-execution path. The fixed-command contract (no merge, push, approve,
+Posting uses reviewer-only `github_review_post`, a non-shell tool with fixed
+comment-only argv, repository validation and a current-head check. Cron's
+`cron_mode: deny` and empty command allowlist are unchanged; no shell approval
+bypass is needed. Known risk (accepted): read commands in `secretary_github_cli`
+still use Hermes terminal; the alias is not a hard fixed-command wrapper. The fixed-command contract (no merge, push, approve,
 request-changes, or file edits) is therefore enforced by skill instructions
 plus the least-privilege token, not by a hard tool-level deny of arbitrary
 shell. Pull requests: write can still technically approve or merge-queue

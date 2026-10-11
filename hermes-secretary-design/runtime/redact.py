@@ -16,7 +16,12 @@ _KEYWORDS = (
     r"access[_-]?key|private[_-]?key"
 )
 _ASSIGNMENT = re.compile(
-    rf"(?i)([a-z0-9_-]*(?:{_KEYWORDS})[a-z0-9_-]*[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{{6,}})"
+    rf"(?i)([a-z0-9_-]*(?:{_KEYWORDS})[a-z0-9_-]*[\"']?\s*[:=]\s*[\"']?)(?![a-z][a-z0-9_-]*\s+\[REDACTED\])([^\s\"',;]{{6,}})"
+)
+# Preserve the scheme but mask the entire credential, including Digest attributes.
+_AUTHORIZATION = re.compile(
+    r'''(?i)(\bauthorization["']?\s*[:=]\s*["']?[a-z][a-z0-9_-]*\s+)'''
+    r'''((?:[a-z][a-z0-9_-]*\s*=\s*(?:\\".*?\\"|"[^"]*"|'[^']*'|[^\s,"'{}]+)(?:,\s*)?)+|[^\s"',;{}]+)'''
 )
 _TOKEN_PATTERNS = (
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
@@ -34,9 +39,22 @@ _TOKEN_PATTERNS = (
 _URL_USERINFO = re.compile(r"(?i)(https?://)([^/@\s]+@)")
 
 
+def contains_secret_text(text: str) -> bool:
+    """Detect credentials with the same patterns used by the shared redactor."""
+    if not text:
+        return False
+    return bool(
+        _AUTHORIZATION.search(text)
+        or _URL_USERINFO.search(text)
+        or _ASSIGNMENT.search(text)
+        or any(pattern.search(text) for pattern in _TOKEN_PATTERNS)
+    )
+
+
 def redact_text(value: str) -> str:
     """Mask credential-shaped substrings in a single text blob."""
     text = str(value or "")
+    text = _AUTHORIZATION.sub(r"\1[REDACTED]", text)
     text = _URL_USERINFO.sub(r"\1[REDACTED]@", text)
     for pattern in _TOKEN_PATTERNS:
         text = pattern.sub("[REDACTED]", text)
