@@ -159,6 +159,12 @@ def test_post_approval_response_never_raises(monkeypatch: pytest.MonkeyPatch, tm
     assert _load().post_approval_response() is None
 
 
+# Assembled at runtime so secret scanners do not flag this obviously fake JWT.
+_FAKE_JWT = ".".join(
+    ("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0In0", "testsignaturevalue123")
+)
+
+
 @pytest.mark.parametrize("tool_name", ["supermemory-save", "supermemory_store"])
 @pytest.mark.parametrize(
     "content",
@@ -168,6 +174,7 @@ def test_post_approval_response_never_raises(monkeypatch: pytest.MonkeyPatch, tm
         "-----BEGIN RSA PRIVATE KEY-----\nMIIE",
         "password = hunter2hunter2",
         "AKIAABCDEFGHIJKLMNOP is the key",
+        f"standalone {_FAKE_JWT} here",
     ],
 )
 def test_pre_tool_call_blocks_secret_memory_writes(tool_name: str, content: str) -> None:

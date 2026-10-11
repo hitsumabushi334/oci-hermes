@@ -58,6 +58,9 @@ _TOKEN_PATTERNS = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    # Compact JWS/JWT (header.payload.signature); standalone tokens lack key=
+    # assignment form, so they need an explicit pattern.
+    re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"),
 )
 _ALLOW_CHOICES = frozenset({"once", "session", "always", "approve", "approved", "smart_approve"})
 _CANCELLED_CHOICES = frozenset({"cancelled", "canceled"})

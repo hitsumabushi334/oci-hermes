@@ -14,3 +14,6 @@ deliver: discord
 # --deliver discord:<chat_id> and fails closed when the route is missing,
 # disabled, or still a ${created:...} placeholder. Env defaults are not used.
 discord_route: reviewer-channel
+# GitHub login whose review markers are trusted for dedupe (fail closed).
+# Replace with the bot account that posts automated reviews before enabling.
+reviewer_login: oci-hermes-bot

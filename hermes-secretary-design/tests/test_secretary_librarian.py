@@ -181,6 +181,36 @@ def test_librarian_sync_push_then_pull_fast_forwards(monkeypatch, tmp_path: Path
 
 
 @pytest.mark.skipif(not _HAVE_GIT, reason="git not on PATH")
+def test_librarian_sync_never_commits_the_vault_lock(monkeypatch, tmp_path: Path) -> None:
+    bare = tmp_path / "remote.git"
+    vault = tmp_path / "vault"
+    bare.mkdir()
+    subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", str(bare), str(vault)], check=True, capture_output=True)
+    _init_identity(vault)
+    (vault / "seed.md").write_text("seed", encoding="utf-8")
+    _git(vault, "add", ".")
+    _git(vault, "commit", "-m", "seed")
+    _git(vault, "push", "-u", "origin", "HEAD")
+
+    plugin = _load(monkeypatch, vault)
+    context = Context()
+    plugin.register(context)
+    context.entries["librarian_note_create"]["handler"]({"path": "notes/a.md", "content": "x"})
+    pushed = json.loads(context.entries["librarian_sync"]["handler"]({"direction": "push", "message": "add note"}))
+    assert pushed.get("success") is True or pushed.get("ok") is True
+
+    tree = subprocess.run(
+        ["git", "--git-dir", str(bare), "ls-tree", "-r", "--name-only", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert "notes/a.md" in tree
+    assert plugin._LOCK_NAME not in tree
+
+
+@pytest.mark.skipif(not _HAVE_GIT, reason="git not on PATH")
 def test_librarian_sync_divergent_histories_returns_conflict(monkeypatch, tmp_path: Path) -> None:
     bare = tmp_path / "remote.git"
     vault = tmp_path / "vault"

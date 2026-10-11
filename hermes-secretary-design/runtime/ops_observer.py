@@ -12,12 +12,14 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections import deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 MAX_LOG_LINES = 100
+# Only this many trailing bytes of gateway.log are read per call, so cost does
+# not grow with the log's total history.
+LOG_TAIL_MAX_BYTES = 256 * 1024
 GATEWAY_STATUS_ARGV = [os.environ.get("HERMES_BIN", "hermes"), "gateway", "status"]
 _GATEWAY_HEALTH = {"running": "healthy", "starting": "degraded", "stopped": "unhealthy"}
 
@@ -95,11 +97,18 @@ class HostObserver:
             raise ValueError("limit must be an integer")
         count = max(1, min(limit, MAX_LOG_LINES))
         try:
-            with self._log.open("r", encoding="utf-8", errors="replace") as stream:
-                tail = deque((line.rstrip("\r\n") for line in stream), maxlen=count)
+            with self._log.open("rb") as stream:
+                size = stream.seek(0, os.SEEK_END)
+                start = max(0, size - LOG_TAIL_MAX_BYTES)
+                stream.seek(start)
+                window = stream.read().decode("utf-8", errors="replace")
         except OSError:
             return {"success": False, "status": "unknown", "entries": []}
-        return {"success": True, "status": "completed", "entries": list(tail)}
+        lines = window.splitlines()
+        if start > 0 and lines:
+            # The window usually starts mid-line; never return that fragment.
+            lines = lines[1:]
+        return {"success": True, "status": "completed", "entries": lines[-count:]}
 
 
 def _parse_meminfo(text: str) -> dict[str, int]:

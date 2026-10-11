@@ -28,10 +28,19 @@ PENDING_SCRIPT = "github_review_pending.py"
 MODES = frozenset({"poll", "webhook"})
 DELIVER_TARGETS = frozenset({"discord", "log"})
 ALLOWED_KEYS = frozenset(
-    {"schema_version", "repositories", "mode", "poll_schedule", "deliver", "discord_route"}
+    {
+        "schema_version",
+        "repositories",
+        "mode",
+        "poll_schedule",
+        "deliver",
+        "discord_route",
+        "reviewer_login",
+    }
 )
 REQUIRED_KEYS = ALLOWED_KEYS
 REPOSITORY_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 ROUTE_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 CHANNEL_ID_RE = re.compile(r"^[0-9]{1,30}$")
 CRON_FIELD_RE = re.compile(r"^[0-9*/,\-A-Za-z?LW#]+$")
@@ -77,6 +86,9 @@ def validate_github_review_config(document: Mapping[str, Any]) -> dict[str, Any]
     route = document["discord_route"]
     if not isinstance(route, str) or not ROUTE_RE.fullmatch(route):
         raise ValueError("github_review.yml discord_route must be a safe route name")
+    reviewer_login = document["reviewer_login"]
+    if not isinstance(reviewer_login, str) or not LOGIN_RE.fullmatch(reviewer_login):
+        raise ValueError("github_review.yml reviewer_login must be a GitHub login")
 
     return {
         "schema_version": 1,
@@ -85,6 +97,7 @@ def validate_github_review_config(document: Mapping[str, Any]) -> dict[str, Any]
         "poll_schedule": " ".join(fields),
         "deliver": document["deliver"],
         "discord_route": route,
+        "reviewer_login": reviewer_login,
     }
 
 
@@ -230,15 +243,26 @@ def review_marker(head_sha: str) -> str:
     return f"<!-- oci-hermes-review sha={head_sha} -->"
 
 
-def has_review_marker(reviews: list[Mapping[str, Any]], head_sha: str) -> bool:
-    """True when any existing review body carries the marker for ``head_sha``."""
+def has_review_marker(
+    reviews: list[Mapping[str, Any]],
+    head_sha: str,
+    *,
+    reviewer_login: str,
+) -> bool:
+    """True when a review from ``reviewer_login`` carries the marker for ``head_sha``."""
+    if not isinstance(reviewer_login, str) or not LOGIN_RE.fullmatch(reviewer_login):
+        raise ValueError("reviewer_login must be a GitHub login")
     marker = review_marker(head_sha)
-    return any(
-        isinstance(review, Mapping)
-        and isinstance(review.get("body"), str)
-        and marker in review["body"]
-        for review in reviews
-    )
+    for review in reviews:
+        if not isinstance(review, Mapping) or not isinstance(review.get("body"), str):
+            continue
+        if marker not in review["body"]:
+            continue
+        user = review.get("user")
+        login = user.get("login") if isinstance(user, Mapping) else None
+        if login == reviewer_login:
+            return True
+    return False
 
 
 def build_review_body(findings: str, head_sha: str) -> str:
@@ -250,8 +274,10 @@ def build_review_body(findings: str, head_sha: str) -> str:
 def select_pending_pull_requests(
     pull_requests: list[Mapping[str, Any]],
     reviews_by_number: Mapping[int, list[Mapping[str, Any]]],
+    *,
+    reviewer_login: str,
 ) -> list[dict[str, Any]]:
-    """Open, non-draft PRs whose current head SHA has no marker yet."""
+    """Open, non-draft PRs whose current head SHA has no trusted marker yet."""
     pending: list[dict[str, Any]] = []
     for pr in pull_requests:
         if not isinstance(pr, Mapping) or pr.get("isDraft") is not False:
@@ -260,7 +286,11 @@ def select_pending_pull_requests(
         head_sha = pr.get("headRefOid")
         if not isinstance(number, int) or isinstance(number, bool):
             raise ValueError("pull request number must be an integer")
-        if has_review_marker(list(reviews_by_number.get(number, [])), str(head_sha)):
+        if has_review_marker(
+            list(reviews_by_number.get(number, [])),
+            str(head_sha),
+            reviewer_login=reviewer_login,
+        ):
             continue
         pending.append({"number": number, "head_sha": head_sha, "title": str(pr.get("title", ""))})
     return pending
@@ -327,7 +357,9 @@ def list_pending_reviews(
                     run,
                     ["gh", "api", "--paginate", f"repos/{repo}/pulls/{number}/reviews?per_page=100"],
                 )
-        for item in select_pending_pull_requests(prs, reviews):
+        for item in select_pending_pull_requests(
+            prs, reviews, reviewer_login=validated["reviewer_login"]
+        ):
             result.append({"repository": repo, **item})
     return result
 

@@ -17,7 +17,7 @@ Terminal は Skill が定める固定の `gh` コマンドを実行するため�
 2. PR の head SHA を取得し、既存レビューに同じ SHA の
    `<!-- oci-hermes-review sha=<head_sha> -->` マーカーがあれば skip する。
 3. `gh pr diff` と `gh pr view` で差分を読み、指摘を重要度付きでまとめる。
-4. `gh pr review <number> --comment --body-file -` でコメントのみ投稿する。本文末尾にマーカーを入れる。
+4. `gh pr review <number> --comment --repo {owner}/{repo} --body-file - <<'HERMES_REVIEW_EOF'` でコメントのみ投稿する（本文はクォート付きヒアドキュメントの標準入力で渡し、ファイルは作らない）。本文末尾にマーカーを入れる。
 5. 最後にレビュー済み・skip した PR の要約を返す（Cron の deliver で Discord へ送られる）。
 
 ## Prohibitions

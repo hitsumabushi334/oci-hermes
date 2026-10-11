@@ -16,6 +16,8 @@ from runtime.github_review import (
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40
+REVIEWER = "oci-hermes-bot"
+FOREIGN = "pr-author"
 CONFIG = {
     "schema_version": 1,
     "repositories": ["octo/repo"],
@@ -23,7 +25,15 @@ CONFIG = {
     "poll_schedule": "*/15 * * * *",
     "deliver": "discord",
     "discord_route": "reviewer-channel",
+    "reviewer_login": REVIEWER,
 }
+
+
+def _review(body: str, login: str | None = REVIEWER) -> dict:
+    review: dict = {"body": body}
+    if login is not None:
+        review["user"] = {"login": login}
+    return review
 
 
 def test_marker_is_exact_and_requires_full_sha() -> None:
@@ -35,10 +45,20 @@ def test_marker_is_exact_and_requires_full_sha() -> None:
 
 
 def test_marker_match_ignores_stale_sha() -> None:
-    reviews = [{"body": f"old review\n{review_marker(SHA_A)}"}]
-    assert has_review_marker(reviews, SHA_A)
-    assert not has_review_marker(reviews, SHA_B)
-    assert not has_review_marker([{"body": None}, {}], SHA_A)
+    reviews = [_review(f"old review\n{review_marker(SHA_A)}")]
+    assert has_review_marker(reviews, SHA_A, reviewer_login=REVIEWER)
+    assert not has_review_marker(reviews, SHA_B, reviewer_login=REVIEWER)
+    assert not has_review_marker([{"body": None}, {}], SHA_A, reviewer_login=REVIEWER)
+
+
+def test_marker_from_foreign_login_is_ignored() -> None:
+    reviews = [_review(review_marker(SHA_A), login=FOREIGN)]
+    assert not has_review_marker(reviews, SHA_A, reviewer_login=REVIEWER)
+
+
+def test_marker_without_user_login_is_ignored() -> None:
+    reviews = [{"body": review_marker(SHA_A)}]
+    assert not has_review_marker(reviews, SHA_A, reviewer_login=REVIEWER)
 
 
 def test_build_review_body_appends_marker_once() -> None:
@@ -58,12 +78,19 @@ def test_select_pending_skips_drafts_and_already_reviewed_heads() -> None:
         {"number": 3, "headRefOid": SHA_B, "title": "draft", "isDraft": True},
     ]
     reviews = {
-        1: [{"body": review_marker(SHA_A)}],
-        2: [{"body": review_marker(SHA_A)}],  # stale marker -> still pending
+        1: [_review(review_marker(SHA_A))],
+        2: [_review(review_marker(SHA_A))],  # stale marker -> still pending
     }
-    pending = select_pending_pull_requests(prs, reviews)
+    pending = select_pending_pull_requests(prs, reviews, reviewer_login=REVIEWER)
     assert [item["number"] for item in pending] == [2]
     assert pending[0]["head_sha"] == SHA_B
+
+
+def test_select_pending_keeps_pr_when_only_foreign_marker_exists() -> None:
+    prs = [{"number": 1, "headRefOid": SHA_A, "title": "spoofed", "isDraft": False}]
+    reviews = {1: [_review(review_marker(SHA_A), login=FOREIGN)]}
+    pending = select_pending_pull_requests(prs, reviews, reviewer_login=REVIEWER)
+    assert [item["number"] for item in pending] == [1]
 
 
 def test_list_pending_uses_fixed_read_only_gh_argv_for_allowlisted_repos() -> None:
@@ -95,8 +122,8 @@ def test_list_pending_uses_fixed_read_only_gh_argv_for_allowlisted_repos() -> No
 
 
 def test_marker_on_a_later_review_page_is_found() -> None:
-    page1 = json.dumps([{"body": "older"}] * 100)
-    page2 = json.dumps([{"body": review_marker(SHA_A)}])
+    page1 = json.dumps([_review("older")] * 100)
+    page2 = json.dumps([_review(review_marker(SHA_A))])
 
     def runner(argv: list[str]) -> str:
         if argv[:3] == ["gh", "pr", "list"]:

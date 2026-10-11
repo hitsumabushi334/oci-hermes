@@ -739,6 +739,21 @@ def _check_config_value(expected: str) -> Check:
     return check
 
 
+# Profile cell is either a bare id (``◆default``) or ``Display label (id)``;
+# label words are single-space separated, so later columns never match.
+_PROFILE_CELL_RE = re.compile(
+    r"^(?:(?:\S+ )*?\S+ \((?P<labelled>[^()\s]+)\)|(?P<bare>[^\s()]+))(?:\s|$)"
+)
+
+
+def _profile_row_id(line: str) -> str | None:
+    """Canonical profile id from one ``hermes profile list`` row."""
+    match = _PROFILE_CELL_RE.match(line.lstrip().lstrip("◆").lstrip())
+    if match is None:
+        return None
+    return match.group("labelled") or match.group("bare")
+
+
 def profile_listed(text: str, profile_id: str) -> bool | None:
     """Parse ``hermes profile list``; ``None`` when the table is not recognisable."""
     clean = _ANSI_RE.sub("", text)
@@ -751,11 +766,10 @@ def profile_listed(text: str, profile_id: str) -> bool | None:
     )
     if header is None:
         return None
-    pattern = re.compile(r"(?:^[\s◆]*|\()" + re.escape(profile_id) + r"(?:\)|\s|$)")
     for line in lines[header + 1 :]:
         if not line.strip() or "─" in line:
             continue
-        if pattern.search(line):
+        if _profile_row_id(line) == profile_id:
             return True
     return False
 

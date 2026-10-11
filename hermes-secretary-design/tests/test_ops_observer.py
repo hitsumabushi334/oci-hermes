@@ -67,6 +67,21 @@ def test_logs_tail_fixed_gateway_log_bounded(tmp_path) -> None:
     assert observer("logs", {"limit": 1000})["entries"].__len__() == 100
 
 
+def test_logs_read_only_a_bounded_tail_window(monkeypatch, tmp_path) -> None:
+    import runtime.ops_observer as ops_observer
+
+    monkeypatch.setattr(ops_observer, "LOG_TAIL_MAX_BYTES", 64)
+    observer, home = _observer(tmp_path)
+    huge_head = "x" * 10_000
+    tail = [f"line {index}" for index in range(3)]
+    (home / "logs" / "gateway.log").write_text(
+        huge_head + "\n" + "\n".join(tail) + "\n", encoding="utf-8"
+    )
+    result = observer("logs", {"limit": 50})
+    # Only the window is read, and its partial first line is dropped.
+    assert result["entries"] == tail
+
+
 def test_logs_missing_file_is_unknown_not_success(tmp_path) -> None:
     observer, _ = _observer(tmp_path)
     result = observer("logs", {})

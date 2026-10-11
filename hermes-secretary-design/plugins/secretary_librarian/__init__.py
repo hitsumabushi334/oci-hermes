@@ -195,7 +195,10 @@ def _atomic_write(path: Path, content: str) -> None:
 
 @contextmanager
 def _vault_lock(vault: Path) -> Iterator[None]:
-    lock_path = vault / _LOCK_NAME
+    # Inside .git the lock is invisible to `git status`/`git add`, so a sync
+    # never commits or pushes it.
+    git_dir = vault / ".git"
+    lock_path = (git_dir if git_dir.is_dir() else vault) / _LOCK_NAME
     owner_pid = os.getpid()
     deadline = time.time() + _LOCK_STALE_SECONDS
     while True:

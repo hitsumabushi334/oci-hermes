@@ -61,14 +61,25 @@ def test_live_case_passes_only_on_verified_cli_state(monkeypatch) -> None:
     assert runner.run_case("Ops", cli=failing)["status"] == "fail"
 
 
-def test_profile_isolation_requires_every_canonical_profile(monkeypatch) -> None:
+def test_profiles_listed_helper_requires_every_canonical_profile(monkeypatch) -> None:
+    # Profile isolation itself is manual (E2E-ISO-01); keep testing the helper.
     monkeypatch.setattr(runner, "list_profile_ids", lambda: ["general", "calendar"])
     ok = FakeCli({tuple(runner.PROFILE_LIST_ARGV): (0, "general\ncalendar\n")})
-    assert runner.run_case("Profile isolation", cli=ok)["status"] == "pass"
+    assert runner._profiles_listed(ok, {}) == (True, "all canonical profiles listed")
     missing = FakeCli({tuple(runner.PROFILE_LIST_ARGV): (0, "general\n")})
-    result = runner.run_case("Profile isolation", cli=missing)
-    assert result["status"] == "fail"
-    assert "calendar" in result["detail"]
+    result_ok, detail = runner._profiles_listed(missing, {})
+    assert result_ok is False
+    assert "calendar" in detail
+
+
+def test_inventory_only_cases_are_manual() -> None:
+    for name in (
+        "Bot/Profile isolation",
+        "Cron continuity",
+        "Profile isolation",
+        "Cron/Briefing",
+    ):
+        assert runner.CASES[name].mode == "manual", name
 
 
 def test_restart_case_uses_the_supervising_systemd_unit(monkeypatch) -> None:

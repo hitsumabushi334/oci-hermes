@@ -203,7 +203,7 @@ def test_apply_profile_patch_is_rejected_at_preview(tmp_path: Path) -> None:
         )
 
 
-PIN = "0123456789abcdef0123456789abcdef01234567"
+PIN = "03d24e95e7b14125c5227797a3a6682c3d890c84"
 ROOT = Path(__file__).parents[1]
 
 
@@ -381,6 +381,22 @@ def test_unparseable_probe_output_is_not_verified(tmp_path: Path) -> None:
     assert result["status"] == "applied"
     assert result["verification"]["verified"] is False
     assert result["verification"]["reason"] == "profile_list_unparseable"
+
+
+def test_profile_listed_matches_only_the_profile_id_column() -> None:
+    from runtime.official_ops import profile_listed
+
+    table = (
+        " Profile          Model                        Gateway      Alias        Distribution\n"
+        " ────    ────    ────\n"
+        " ◆default         gpt-5 (mail)                 running      —            —\n"
+        "  mail helper (other) —                        stopped      other        —\n"
+    )
+    assert profile_listed(table, "mail") is False
+    assert profile_listed(table, "other") is True
+    assert profile_listed(table, "default") is True
+    assert profile_listed(PROFILE_LIST, "shopping") is True
+    assert profile_listed(PROFILE_LIST, "bot") is False
 
 
 def test_profile_disable_is_verified_by_parked_status(tmp_path: Path) -> None:
@@ -918,3 +934,12 @@ def test_hermes_home_must_exist_for_run_cli(tmp_path: Path) -> None:
     ops = OfficialHermesOps(hermes_bin="hermes", hermes_home=str(missing))
     with pytest.raises(OfficialOpError, match="does not exist"):
         ops._run_cli(["hermes", "--version"], 5.0)
+
+
+def test_shipped_plugins_yml_pins_real_chrome_profiles_ref() -> None:
+    """Fail closed if policy/plugins.yml still carries a synthetic placeholder SHA."""
+    doc = yaml.safe_load((ROOT / "policy" / "plugins.yml").read_text(encoding="utf-8"))
+    ref = doc["plugins"]["chrome_profiles"]["ref"]
+    assert ref == PIN
+    assert ref != "0123456789abcdef0123456789abcdef01234567"
+    assert len(ref) == 40 and all(c in "0123456789abcdef" for c in ref)

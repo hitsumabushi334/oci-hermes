@@ -220,7 +220,10 @@ profile. Hermes ships no dedicated code-review skill; the bundled
    Do NOT grant repository write (Contents: Write), Administration, or Workflows,
    even though upstream docs suggest broader scopes. Store it as `GH_TOKEN` in
    the secret store (`gateway.env`); it is never rendered into config, cron
-   prompts, logs, or Git.
+   prompts, logs, or Git. Set `reviewer_login` in `config/github_review.yml`
+   to the login that owns this token (`gh api user --jq .login`): only reviews
+   from that account count as dedupe markers, so a wrong value makes every
+   tick re-review the same head SHA.
 4. Install the skill into the `reviewer` profile home and register the job from
    the argv built by `runtime.github_review.build_cron_argv` (example shape;
    the real `--deliver` value is `discord:<chat_id>` after route resolution):

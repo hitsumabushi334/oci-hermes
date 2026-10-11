@@ -28,6 +28,7 @@ def _valid() -> dict:
         "poll_schedule": "*/15 * * * *",
         "deliver": "discord",
         "discord_route": "reviewer-channel",
+        "reviewer_login": "oci-hermes-bot",
     }
 
 
@@ -84,6 +85,21 @@ def test_bad_schedule_rejected(schedule: str) -> None:
     doc = _valid()
     doc["poll_schedule"] = schedule
     with pytest.raises(ValueError):
+        validate_github_review_config(doc)
+
+
+@pytest.mark.parametrize("login", ["", "-bad", "has space", "a/b", "x" * 40])
+def test_bad_reviewer_login_rejected(login: str) -> None:
+    doc = _valid()
+    doc["reviewer_login"] = login
+    with pytest.raises(ValueError, match="reviewer_login"):
+        validate_github_review_config(doc)
+
+
+def test_missing_reviewer_login_rejected() -> None:
+    doc = _valid()
+    del doc["reviewer_login"]
+    with pytest.raises(ValueError, match="missing keys"):
         validate_github_review_config(doc)
 
 
@@ -300,9 +316,11 @@ def test_skill_declares_marker_contract_and_forbids_writes() -> None:
         "gh pr view",
         "gh pr diff",
         'gh api --paginate "repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100"',
-        "gh pr review <number> --comment --body-file -",
+        "gh pr review <number> --comment --repo {owner}/{repo} --body-file - <<'HERMES_REVIEW_EOF'",
     ):
         assert command in text
+    # The body travels on stdin of that single command; no temp file is written.
+    assert "<temp-path>" not in text
     for forbidden in ("gh pr merge", "git push", "gh pr review --approve", "--request-changes"):
         assert forbidden in text  # listed in the explicit prohibition section
     prohibitions = text.split("## 禁止事項", 1)[1]

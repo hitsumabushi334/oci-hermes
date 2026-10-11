@@ -88,13 +88,15 @@ _MANUAL = CaseSpec(mode="manual")
 _MANUAL_SIDE_EFFECT = CaseSpec(mode="manual", side_effects=True)
 
 CASES: dict[str, CaseSpec] = {
-    "Bot/Profile isolation": CaseSpec(mode="live", check=_profiles_listed),
+    # Inventory-only checks (profile/cron list exit 0) do not satisfy
+    # testing/acceptance.md E2E-ISO-01 / E2E-CRON-01; keep them manual.
+    "Bot/Profile isolation": _MANUAL,
     "Calendar continuity": _MANUAL_SIDE_EFFECT,
     "Discord specialist dispatch": _MANUAL_SIDE_EFFECT,
     "Kanban workflow": _MANUAL_SIDE_EFFECT,
-    "Cron continuity": CaseSpec(mode="live", check=_cron_listed),
+    "Cron continuity": _MANUAL,
     "state.db concurrency": _MANUAL,
-    "Profile isolation": CaseSpec(mode="live", check=_profiles_listed),
+    "Profile isolation": _MANUAL,
     "Calendar recent reference": _MANUAL,
     "Mail continuity": _MANUAL_SIDE_EFFECT,
     "Mail recent reference": _MANUAL,
@@ -106,7 +108,7 @@ CASES: dict[str, CaseSpec] = {
     "Librarian": _MANUAL_SIDE_EFFECT,
     "Ops": CaseSpec(mode="live", check=_gateway_running),
     "Worker/Kanban": _MANUAL_SIDE_EFFECT,
-    "Cron/Briefing": CaseSpec(mode="live", check=_cron_listed),
+    "Cron/Briefing": _MANUAL,
     "Bot Admin create Bot": _MANUAL_SIDE_EFFECT,
     "Bot Admin create Discord channel": _MANUAL_SIDE_EFFECT,
     "Pi Tool Request": _MANUAL_SIDE_EFFECT,

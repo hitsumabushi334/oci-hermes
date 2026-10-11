@@ -199,6 +199,26 @@ shared-reference は Profile 間の resource identity と provenance の registr
 が担当します。Calendar / Gmail の破壊的操作前には外部サービスの真実を再取得
 します。
 
+## Obsidian Vault（librarian）
+
+`install.sh` は `OBSIDIAN_VAULT` を空ディレクトリとして作るだけで、Git
+リポジトリの用意やリモート設定はしません（リモートは運用者の管理物です）。
+`librarian_sync` は Vault が Git worktree の root でないと
+`vault_not_git_repo` を返すため、librarian を使う前に hermes ユーザーで
+Vault リポジトリを用意します。
+
+```bash
+sudo -u hermes git clone <vault-remote-url> /var/lib/hermes-secretary/obsidian-vault
+# 新規に始める場合: sudo -u hermes git -C /var/lib/hermes-secretary/obsidian-vault init
+#                   sudo -u hermes git -C ... remote add origin <vault-remote-url>
+sudo -u hermes git -C /var/lib/hermes-secretary/obsidian-vault config user.name "Hermes Librarian"
+sudo -u hermes git -C /var/lib/hermes-secretary/obsidian-vault config user.email "<address>"
+```
+
+Vault を親リポジトリのサブディレクトリにしないでください（root 一致を検査して
+拒否します）。push 用の認証は SSH deploy key か credential helper を使い、
+URL にトークンを埋め込まないでください。
+
 ## Verification
 
 ```bash

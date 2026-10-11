@@ -13,9 +13,9 @@ Mock・契約テストで確認した範囲と、OCI 実環境で確認した範
 | Sticky Routing の再起動後復元 | `test_router_state_store.py`、`test_router_sticky_handoff.py` | `restart recovery` の後に manual で確認 | 未検証 |
 | Bot Chat Handoff・セッション継続 | `test_router_sticky_handoff.py`、`test_hermes_plugins.py` | `Discord specialist dispatch`（manual） | 未検証 |
 | Calendar / Mail | `test_temporal_contract.py`、`test_secretary_mail.py`、`test_gmail_connector_wiring.py` | `Calendar continuity`、`Mail continuity`（manual・副作用） | 未検証 |
-| Cron | `test_official_ops.py` | `Cron continuity`、`Cron/Briefing`（live） | 未検証 |
+| Cron | `test_official_ops.py` | `Cron continuity`、`Cron/Briefing`（manual） | 未検証 |
 | Bot Admin（Preview → 承認 → 適用 → 検証） | `test_official_ops.py`、`test_secretary_control_plane.py`、`test_control_plane_registry.py` | `Bot Admin create Bot`（manual・副作用） | 未検証 |
-| Profile 一覧・分離 | `test_runtime_foundation.py` | `Profile isolation`（live） | 未検証 |
+| Profile 一覧・分離 | `test_runtime_foundation.py` | `Profile isolation`、`Bot/Profile isolation`（manual） | 未検証 |
 | Shared Reference | `test_shared_reference_service.py` | `Shared Reference`（manual） | 未検証 |
 | Ops 監視（health / metrics / logs） | `test_ops_observer.py`、`test_secretary_ops.py` | `Ops`（live） | 未検証 |
 | Supermemory 共有メモリ | `test_governance_config_render.py`、`test_secretary_governance.py` | なし（Supermemory API が必要） | 未検証 |
