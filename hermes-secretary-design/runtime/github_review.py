@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "github_review.yml"
+DEFAULT_ROUTES_PATH = Path(__file__).resolve().parents[1] / "config" / "discord-routes.yml"
 REVIEWER_PROFILE = "reviewer"
 SKILL_NAME = "github-pr-review"
 JOB_NAME = "github-pr-review"
@@ -32,6 +33,7 @@ ALLOWED_KEYS = frozenset(
 REQUIRED_KEYS = ALLOWED_KEYS
 REPOSITORY_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
 ROUTE_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+CHANNEL_ID_RE = re.compile(r"^[0-9]{1,30}$")
 CRON_FIELD_RE = re.compile(r"^[0-9*/,\-A-Za-z?LW#]+$")
 WEBHOOK_CHAT_ID_PLACEHOLDER = "<discord-chat-id>"
 WEBHOOK_SECRET_PLACEHOLDER = "<webhook-secret-from-secret-store>"
@@ -108,7 +110,56 @@ def build_review_prompt(config: Mapping[str, Any]) -> str:
     )
 
 
-def build_cron_argv(config: Mapping[str, Any]) -> list[str]:
+def _resolve_discord_chat_id(
+    route_name: str, routes_path: str | Path | None = None
+) -> str:
+    """Resolve ``discord_route`` name → numeric chat_id from discord-routes.yml.
+
+    Fail closed: missing file, missing route, disabled route, or non-numeric /
+    placeholder chat_id are all rejected. Env-based default routes are not used.
+    """
+    path = Path(routes_path) if routes_path is not None else DEFAULT_ROUTES_PATH
+    if not path.is_file():
+        raise ValueError(f"discord-routes.yml is missing: {path}")
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:
+        raise ValueError(f"discord-routes.yml is unreadable: {type(exc).__name__}") from None
+    routes = document.get("routes")
+    if not isinstance(routes, list):
+        raise ValueError("discord-routes.yml has no routes list")
+    for entry in routes:
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("name") != route_name:
+            continue
+        if entry.get("enabled", True) is False:
+            raise ValueError(f"discord_route {route_name!r} is disabled in discord-routes.yml")
+        chat_id = entry.get("chat_id")
+        if not isinstance(chat_id, str) or not CHANNEL_ID_RE.fullmatch(chat_id):
+            raise ValueError(
+                f"discord_route {route_name!r} has no numeric chat_id in discord-routes.yml"
+            )
+        return chat_id
+    raise ValueError(f"discord_route {route_name!r} is not listed in discord-routes.yml")
+
+
+def _deliver_target(
+    config: Mapping[str, Any], *, routes_path: str | Path | None = None
+) -> str:
+    """Return Hermes ``--deliver`` value; resolve chat_id only when deliver=discord."""
+    deliver = str(config["deliver"])
+    if deliver != "discord":
+        # deliver=log keeps the existing contract: discord_route may be present
+        # in config but is not required to resolve for argv construction.
+        return deliver
+    chat_id = _resolve_discord_chat_id(str(config["discord_route"]), routes_path=routes_path)
+    return f"discord:{chat_id}"
+
+
+def build_cron_argv(
+    config: Mapping[str, Any], *, routes_path: str | Path | None = None
+) -> list[str]:
     """argv for ``hermes cron create`` (poll mode). Contains no credentials."""
     return [
         "hermes",
@@ -121,7 +172,7 @@ def build_cron_argv(config: Mapping[str, Any]) -> list[str]:
         "--name",
         JOB_NAME,
         "--deliver",
-        str(config["deliver"]),
+        _deliver_target(config, routes_path=routes_path),
         "--skill",
         SKILL_NAME,
         "--script",
@@ -129,8 +180,15 @@ def build_cron_argv(config: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def build_webhook_subscribe_argv(config: Mapping[str, Any]) -> list[str]:
+def build_webhook_subscribe_argv(
+    config: Mapping[str, Any], *, routes_path: str | Path | None = None
+) -> list[str]:
     """argv for ``hermes webhook subscribe`` (documentation only; operator supplies secrets)."""
+    deliver = str(config["deliver"])
+    chat_id = WEBHOOK_CHAT_ID_PLACEHOLDER
+    if deliver == "discord":
+        chat_id = _resolve_discord_chat_id(str(config["discord_route"]), routes_path=routes_path)
+        deliver = f"discord:{chat_id}"
     return [
         "hermes",
         "webhook",
@@ -143,9 +201,9 @@ def build_webhook_subscribe_argv(config: Mapping[str, Any]) -> list[str]:
         "--skills",
         SKILL_NAME,
         "--deliver",
-        str(config["deliver"]),
+        deliver,
         "--deliver-chat-id",
-        WEBHOOK_CHAT_ID_PLACEHOLDER,
+        chat_id,
         "--route-profile",
         REVIEWER_PROFILE,
         "--secret",

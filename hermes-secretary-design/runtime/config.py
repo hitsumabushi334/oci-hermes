@@ -511,6 +511,11 @@ def _governance_sections(
     }
 
 
+def _supermemory_install_opted_in() -> bool:
+    """Match install.sh: supermemory is enabled only when explicitly opted in."""
+    return str(os.environ.get("SECRETARY_INSTALL_SUPERMEMORY", "0")).strip() == "1"
+
+
 def supermemory_profile_settings(
     profile_id: str,
     memory_doc: Mapping[str, Any],
@@ -519,6 +524,9 @@ def supermemory_profile_settings(
     """Return ``supermemory.json`` for a profile, or ``None`` when memory is excluded."""
     provider = str(memory_doc.get("provider", "")).strip()
     if provider != "supermemory":
+        return None
+    # Default install skips the external plugin; keep renderer/config in sync.
+    if not _supermemory_install_opted_in():
         return None
     if profile_id in set(memory_doc.get("excluded_profiles") or []):
         return None

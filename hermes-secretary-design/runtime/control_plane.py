@@ -502,7 +502,10 @@ class ControlPlane:
             if action in {"use", "patch"}:
                 raise ControlPlaneError(f"unsupported profile action: {action}")
             profile_id = _require_named_profile(normalized, "profile_id", "bot_id", "id")
-            if action in {"delete", "disable", "enable", "update"}:
+            # Orphan cleanup: delete may target a Hermes-side profile that is no longer
+            # listed in policy/profiles.yml. Existence is left to Hermes; we only block
+            # protected/reserved ids. update/disable/enable still require the policy entry.
+            if action in {"disable", "enable", "update"}:
                 _require_known_profile(root, profile_id)
             if action in {"delete", "disable"} and profile_id in PROTECTED_PROFILES:
                 raise ControlPlaneError(f"profile {profile_id!r} is protected")

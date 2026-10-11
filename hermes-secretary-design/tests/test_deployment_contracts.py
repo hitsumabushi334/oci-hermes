@@ -133,6 +133,34 @@ def test_oci_minimal_unit_allows_canonical_artifact_and_vault_writes() -> None:
         "ReadWritePaths=/var/lib/hermes-secretary/artifacts "
         "/var/lib/hermes-secretary/obsidian-vault"
     ) in minimal
+
+
+def test_governance_audit_path_is_created_and_writable() -> None:
+    """Approval audit must land under an installed, ProtectSystem-writable path."""
+    import importlib.util
+
+    plugin_path = ROOT / "plugins" / "secretary_governance" / "__init__.py"
+    spec = importlib.util.spec_from_file_location("gov_audit_path", plugin_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    audit_dir = module.DEFAULT_AUDIT_DIR
+    assert audit_dir.startswith("/var/lib/hermes-secretary/")
+    assert audit_dir != "/var/lib/hermes-secretary/audit"
+
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    minimal = (ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service").read_text(
+        encoding="utf-8"
+    )
+    # Either create+allow a dedicated audit dir, or reuse an existing writable state path.
+    relative = audit_dir.removeprefix("/var/lib/hermes-secretary/").strip("/")
+    top = relative.split("/", 1)[0]
+    assert f"/var/lib/hermes-secretary/{top}" in install
+    assert any(
+        line.startswith("ReadWritePaths=") and f"/var/lib/hermes-secretary/{top}" in line
+        for line in minimal.splitlines()
+    )
 def test_smoke_test_accepts_pi_repository_from_oci_hermes_checkout() -> None:
     smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
     install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")

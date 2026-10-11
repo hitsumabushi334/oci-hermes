@@ -208,16 +208,23 @@ profile. Hermes ships no dedicated code-review skill; the bundled
 
 1. Edit `config/github_review.yml`: set the `repositories` allowlist
    (`<owner>/<repo>`), `mode` (`poll` default; `webhook` is documented only),
-   `poll_schedule` and the Discord destination label.
-2. Create a fine-grained personal access token limited to the allowlisted
+   `poll_schedule`, `deliver`, and `discord_route` (a route name from
+   `config/discord-routes.yml`).
+2. Ensure `config/discord-routes.yml` lists that route with a numeric
+   `chat_id` and `enabled: true`. `build_cron_argv` / `build_webhook_subscribe_argv`
+   resolve `discord_route` → `--deliver discord:<chat_id>` and fail closed when
+   the route is missing, disabled, or still a `${created:...}` placeholder.
+   Env-based default Discord routes are not used here.
+3. Create a fine-grained personal access token limited to the allowlisted
    repositories with exactly: Contents: Read, Pull requests: Read and write.
    Do NOT grant repository write (Contents: Write), Administration, or Workflows,
    even though upstream docs suggest broader scopes. Store it as `GH_TOKEN` in
    the secret store (`gateway.env`); it is never rendered into config, cron
    prompts, logs, or Git.
-3. Install the skill into the `reviewer` profile home and register the job from
-   the argv built by `runtime.github_review.build_cron_argv`:
-   `hermes -p reviewer cron create "*/15 * * * *" "<prompt>" --name github-pr-review --deliver discord --skill github-pr-review --script github_review_pending.py`
+4. Install the skill into the `reviewer` profile home and register the job from
+   the argv built by `runtime.github_review.build_cron_argv` (example shape;
+   the real `--deliver` value is `discord:<chat_id>` after route resolution):
+   `hermes -p reviewer cron create "*/15 * * * *" "<prompt>" --name github-pr-review --deliver discord:<chat_id> --skill github-pr-review --script github_review_pending.py`
    `install.sh` places the pre-run shim in
    `$HERMES_HOME/profiles/reviewer/scripts/` (Hermes rejects cron scripts
    outside the profile `scripts/` directory). Its stdout lists only PRs whose
@@ -225,18 +232,21 @@ profile. Hermes ships no dedicated code-review skill; the bundled
    duplicate detection does not depend on the model. Unverified on OCI: whether
    the cron script environment passes `GH_TOKEN` and `PYTHONPATH` through; if
    not, set `HERMES_SECRETARY_PREFIX` and the token in the reviewer profile `.env`.
-4. Webhook alternative (not enabled by default):
-   `hermes webhook subscribe github-pr-review --prompt ... --events pull_request --skills github-pr-review --deliver discord --deliver-chat-id <id> --route-profile reviewer --secret <secret>`;
+5. Webhook alternative (not enabled by default):
+   `hermes webhook subscribe github-pr-review --prompt ... --events pull_request --skills github-pr-review --deliver discord:<chat_id> --deliver-chat-id <id> --route-profile reviewer --secret <secret>`;
    Hermes de-duplicates `X-GitHub-Delivery` for 1 hour.
-5. Duplicate protection: each review body embeds
+6. Duplicate protection: each review body embeds
    `<!-- oci-hermes-review sha=<head_sha> -->`; the pre-run script excludes a
    PR whose current head SHA already carries the marker (state lives on GitHub).
 
-Known risk: `gh` requires the `terminal` toolset, so the fixed-command contract
-(no merge, push, approve, request-changes, or file edits) is enforced by the
-skill instructions and the least-privilege token. Pull requests: write can still
-technically approve or merge-queue through the API; keep branch protection and
-required human review on every allowlisted repository.
+Known risk (accepted): the reviewer toolset `secretary_github_cli` is a fixed-
+command wrapper around `gh`, but Hermes still exposes it through the terminal
+execution path. The fixed-command contract (no merge, push, approve,
+request-changes, or file edits) is therefore enforced by skill instructions
+plus the least-privilege token, not by a hard tool-level deny of arbitrary
+shell. Pull requests: write can still technically approve or merge-queue
+through the API; keep branch protection and required human review on every
+allowlisted repository.
 
 ## Verification
 

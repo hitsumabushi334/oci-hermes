@@ -319,8 +319,9 @@ def apply_restart_request(
         return (completed.stdout or completed.stderr or "").strip() or str(completed.returncode)
 
     def _gateway() -> str:
+        hermes_bin = str(os.environ.get("HERMES_BIN", "hermes")).strip() or "hermes"
         completed = subprocess.run(
-            ["hermes", "gateway", "status"],
+            [hermes_bin, "gateway", "status"],
             check=False,
             capture_output=True,
             text=True,
@@ -343,6 +344,30 @@ def apply_restart_request(
                 "request_id": request.stem,
                 "status": "failed",
                 "reason": f"restart: {type(exc).__name__}",
+                "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "post_status": post_status,
+            },
+        )
+    unit_active = str(post_status.get("unit_active") or "").strip().lower()
+    gateway_text = str(post_status.get("gateway_status") or "").strip().lower()
+    if unit_active != "active":
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "failed",
+                "reason": "unit not active after restart",
+                "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "post_status": post_status,
+            },
+        )
+    if "gateway is not running" in gateway_text or "gateway is running" not in gateway_text:
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "failed",
+                "reason": "gateway not running after restart",
                 "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "post_status": post_status,
             },
@@ -472,7 +497,7 @@ def process_spool(
     regenerate: Callable[[], None],
     restart: Callable[[], None],
     verify: Callable[[Mapping[str, Any]], None],
-    verify_restart: Callable[[Mapping[str, Any]], None] | None = None,
+    verify_restart: Callable[[Mapping[str, Any]], None],
     restart_cmd: Callable[[str], None] | None = None,
     is_active: Callable[[str], str] | None = None,
     gateway_status: Callable[[], str] | None = None,
@@ -489,7 +514,7 @@ def process_spool(
             results.append(
                 apply_restart_request(
                     request,
-                    verify=verify_restart or (lambda _payload: None),
+                    verify=verify_restart,
                     restart_cmd=restart_cmd,
                     is_active=is_active,
                     gateway_status=gateway_status,

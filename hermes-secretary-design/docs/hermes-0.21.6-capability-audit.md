@@ -13,7 +13,7 @@
 | Peer | `hermes peer` による machine/gateway boundary | 到達先、認証、監査、egress policy | gateway boundary policy | Intra-OCI Profile RPC には使わず、Hermes peer を機械境界に限定 | No |
 | `delegate_task` | Hermes の短時間・fresh-context delegation | classification ceiling、caller capability、監査 | General の短い specialist 作業 | Hermes native `delegate_task`（`discussion_moa` には使用しない） | No |
 | Worker profile | Hermes Profile としての orchestrator | Worker の capability ceiling、business credential deny、承認 | Worker routing と policy | Hermes Worker Profile を実行、oci-hermes は routing/governance | No |
-| Kanban | Hermes Kanban DB/toolset による durable multi-agent | queue policy、approval、restart/recovery、監査 | 長期 task 状態管理 | Hermes Kanban (`~/.hermes/kanban.db`) を正本 | No |
+| Kanban | Hermes Kanban DB/toolset による durable multi-agent | disposition policy、approval、restart/recovery、監査 | 長期 task 状態管理 | Hermes Kanban (`~/.hermes/kanban.db`) を正本 | No |
 | Cron | Hermes cron engine/scheduler | target、classification、delivery policy、approval | job registration/delivery | Hermes cron を正本。独自 scheduler は削除 | Yes |
 | Multiplex isolation | 単一 Gateway の profile routes と profile-scoped sessions | route allow/deny、drift 検知、least privilege、fail-closed | route/config validation | Hermes Multiplex Gateway、oci-hermes policy wrapper | No |
 | MCP per profile | Hermes profile toolset に紐づく MCP | source/egress/secret の承認、capability inventory | tool allowlist | Hermes の profile-scoped MCP、policy は導入を審査 | No |
@@ -29,12 +29,21 @@
 | Smart approvals | `approvals.mode: smart`、`approvals.smart_policy`、`approvals.deny`、`cron_mode` / `unattended_mode`、reviewer は `auxiliary.approval` | Gmail 送信・秘密情報・OCI 変更の approval token、`post_approval_response` の audit 記録 | 危険コマンド審査 | 危険コマンドの LLM 審査は Hermes に委譲。高リスク業務操作は oci-hermes の human approval を維持 | No |
 | Bot Desktop / Screen | `bot_desktop`（`min_free_memory_mb`、`idle_stop_minutes`）、`hermes computer-use screen start/stop/status`、Hermes Desktop の Take over / Hand back | Discord 入口の bot_admin 認可、監査 | 画面配信・操作権 | VNC・画面配信・lease は Hermes。oci-hermes は control-plane の `screen` 操作だけ | No |
 | Memory provider | Supermemory plugin（`memory.provider: supermemory`、`supermemory.json`） | 共有 container と profile 固有 container の分離、auto_capture の制限、保存前の秘密値ガード | 長期記憶 | 独自 Memory Engine は作らない。Shared Reference は resource identity 専用のまま | No |
-| Webhook / Cron | `hermes webhook subscribe`、`platforms.webhook`、`hermes cron` | reviewer profile の権限、対象 repository の allowlist | PR 自動レビュー | Hermes webhook または cron polling と skill | No |
+| Webhook / Cron | `hermes webhook subscribe`、`platforms.webhook`、`hermes cron` | reviewer profile の権限、対象 repository の allowlist、`discord_route` → `discord:<chat_id>` 解決 | PR 自動レビュー | Hermes webhook または cron polling と skill。delivery は `config/discord-routes.yml` の numeric chat_id に限る | No |
 
 ## 判定
 
 - Hermes が session、memory、Bot Chat、delegation、Kanban、Cron、Gateway、peer を所有する。
-- oci-hermes は Policy / Governance / Approval / Domain tools / Cross-Bot Resource Identity / Audit / Security に限定する。
+- oci-hermes は Policy / Governance / Disposition / Domain tools / Cross-Bot Resource Identity / Audit / Security に限定する。
 - persistent specialist（Calendar、Mail）は Bot Chat continuity を使用する。Discord からの delivery は `message_specialist` が official CLI を一度だけ呼び出す。
 - `discussion_moa` は isolated Hermes profile とし、`delegate_task`、`message_agent`、`message_specialist`、業務 credential、shared-reference write を持たない。
 - `state.db` は Hermes の所有物であり、oci-hermes の plugin・sidecar・policy layer は書き込みを行わない。
+
+## Known risk（accepted）: reviewer `terminal` / `gh`
+
+`secretary_github_cli` は固定コマンドの `gh` wrapper だが、Hermes 上は terminal 実行経路として露出する。
+merge / push / approve / request-changes / 任意 shell の拒否は skill 指示と least-privilege `GH_TOKEN`
+（Contents: Read、Pull requests: Read and write）で担保し、tool 層の hard deny は置かない。
+Pull requests: write は API 上 approve / merge-queue も可能なので、allowlist 全リポジトリで
+branch protection と必須 human review を維持する。詳細は `deployment/runbook.md` の
+Automatic GitHub PR review 節を正とする。

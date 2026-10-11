@@ -87,16 +87,26 @@ def test_bad_schedule_rejected(schedule: str) -> None:
         validate_github_review_config(doc)
 
 
-def test_cron_argv_is_fixed_and_lists_only_allowlisted_repos() -> None:
+def test_cron_argv_is_fixed_and_lists_only_allowlisted_repos(tmp_path: Path) -> None:
+    routes = tmp_path / "discord-routes.yml"
+    routes.write_text(
+        "schema_version: \"3.0.0\"\n"
+        "routes:\n"
+        "  - name: reviewer-channel\n"
+        "    chat_id: \"123456789012345678\"\n"
+        "    profile: reviewer\n"
+        "    enabled: true\n",
+        encoding="utf-8",
+    )
     config = validate_github_review_config(_valid())
-    argv = build_cron_argv(config)
+    argv = build_cron_argv(config, routes_path=routes)
     assert argv[:5] == ["hermes", "-p", "reviewer", "cron", "create"]
     assert argv[5] == "*/15 * * * *"
     assert argv[7:] == [
         "--name",
         "github-pr-review",
         "--deliver",
-        "discord",
+        "discord:123456789012345678",
         "--skill",
         "github-pr-review",
         "--script",
@@ -110,6 +120,24 @@ def test_cron_argv_is_fixed_and_lists_only_allowlisted_repos() -> None:
     assert found == set(config["repositories"])
 
 
+def test_cron_argv_fails_closed_when_discord_route_unresolved(tmp_path: Path) -> None:
+    routes = tmp_path / "discord-routes.yml"
+    routes.write_text("schema_version: \"3.0.0\"\nroutes: []\n", encoding="utf-8")
+    config = validate_github_review_config(_valid())
+    with pytest.raises(ValueError, match="discord_route"):
+        build_cron_argv(config, routes_path=routes)
+
+
+def test_cron_argv_log_deliver_skips_route_resolution(tmp_path: Path) -> None:
+    routes = tmp_path / "discord-routes.yml"
+    routes.write_text("schema_version: \"3.0.0\"\nroutes: []\n", encoding="utf-8")
+    doc = _valid()
+    doc["deliver"] = "log"
+    config = validate_github_review_config(doc)
+    argv = build_cron_argv(config, routes_path=routes)
+    assert argv[argv.index("--deliver") + 1] == "log"
+
+
 def test_cron_pre_run_shim_delegates_to_deterministic_dedupe() -> None:
     shim = ROOT / "services" / "scripts" / "github_review_pending.py"
     text = shim.read_text(encoding="utf-8")
@@ -120,25 +148,51 @@ def test_cron_pre_run_shim_delegates_to_deterministic_dedupe() -> None:
     assert "github_review_pending.py" in install
 
 
-def test_webhook_argv_documented_shape() -> None:
+def test_webhook_argv_documented_shape(tmp_path: Path) -> None:
+    routes = tmp_path / "discord-routes.yml"
+    routes.write_text(
+        "schema_version: \"3.0.0\"\n"
+        "routes:\n"
+        "  - name: reviewer-channel\n"
+        "    chat_id: \"123456789012345678\"\n"
+        "    profile: reviewer\n"
+        "    enabled: true\n",
+        encoding="utf-8",
+    )
     doc = _valid()
     doc["mode"] = "webhook"
-    argv = build_webhook_subscribe_argv(validate_github_review_config(doc))
+    argv = build_webhook_subscribe_argv(
+        validate_github_review_config(doc), routes_path=routes
+    )
     assert argv[:4] == ["hermes", "webhook", "subscribe", "github-pr-review"]
     for flag, value in (
         ("--events", "pull_request"),
         ("--skills", "github-pr-review"),
-        ("--deliver", "discord"),
+        ("--deliver", "discord:123456789012345678"),
+        ("--deliver-chat-id", "123456789012345678"),
         ("--route-profile", "reviewer"),
     ):
         assert argv[argv.index(flag) + 1] == value
     assert not TOKEN_RE.search(" ".join(argv))
 
 
-def test_rendered_outputs_never_contain_token_values() -> None:
+def test_rendered_outputs_never_contain_token_values(tmp_path: Path) -> None:
+    routes = tmp_path / "discord-routes.yml"
+    routes.write_text(
+        "schema_version: \"3.0.0\"\n"
+        "routes:\n"
+        "  - name: reviewer-channel\n"
+        "    chat_id: \"123456789012345678\"\n"
+        "    profile: reviewer\n"
+        "    enabled: true\n",
+        encoding="utf-8",
+    )
     config = validate_github_review_config(_valid())
     rendered = json.dumps(
-        [build_cron_argv(config), build_webhook_subscribe_argv(config)]
+        [
+            build_cron_argv(config, routes_path=routes),
+            build_webhook_subscribe_argv(config, routes_path=routes),
+        ]
     )
     assert not TOKEN_RE.search(rendered)
     assert "GH_TOKEN" not in rendered
@@ -210,7 +264,10 @@ def test_reviewer_profile_renders_terminal_only_for_reviewer(tmp_path: Path) -> 
             assert "terminal" not in config["toolsets"], profile_id
 
 
-def test_reviewer_excluded_from_supermemory_auto_capture() -> None:
+def test_reviewer_excluded_from_supermemory_auto_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
     memory = _yaml("config/memory.yml")
     assert "reviewer" in memory["auto_capture_denied_profiles"]
     from runtime.config import load_profiles_doc, supermemory_profile_settings

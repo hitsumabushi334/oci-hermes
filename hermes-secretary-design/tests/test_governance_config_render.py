@@ -115,7 +115,10 @@ def test_memory_doc_pins_supermemory_plugin_in_versions_lock() -> None:
         assert forbidden in instructions
 
 
-def test_memory_enabled_profiles_render_provider_and_plugin() -> None:
+def test_memory_enabled_profiles_render_provider_and_plugin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
     profiles = render_profile_configs(_settings())
 
     general = profiles["general"]
@@ -128,8 +131,10 @@ def test_memory_enabled_profiles_render_provider_and_plugin() -> None:
 
 
 def test_supermemory_json_policy_derives_auto_capture_from_classification(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
     write_configs(tmp_path, _settings())
 
     def sm(profile_id: str) -> dict:
@@ -160,7 +165,10 @@ def test_supermemory_json_policy_derives_auto_capture_from_classification(
             assert "api_key" not in path.read_text(encoding="utf-8").lower()
 
 
-def test_unknown_ceiling_is_treated_as_above_internal() -> None:
+def test_unknown_ceiling_is_treated_as_above_internal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
     policy = runtime_config.supermemory_profile_settings(
         "dynamic", load_memory_doc(), {"profiles": {"dynamic": {}}}
     )
@@ -225,6 +233,26 @@ def test_install_script_installs_pinned_supermemory_only_on_opt_in() -> None:
     assert '--ref "${SUPERMEMORY_COMMIT}" --force --yes-deps --no-enable' in text
     assert "SUPERMEMORY_API_KEY=" not in text
     assert text.index("plugins install") < text.index("-m runtime.config --output")
+
+
+def test_renderer_enables_supermemory_only_when_opted_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default install skips supermemory; renderer must not enable it unless opted in."""
+    monkeypatch.delenv("SECRETARY_INSTALL_SUPERMEMORY", raising=False)
+    gateway = render_gateway_config(_settings())
+    profiles = render_profile_configs(_settings())
+
+    assert SUPERMEMORY_PLUGIN not in gateway["plugins"]["enabled"]
+    assert "memory" not in gateway or not gateway.get("memory", {}).get("provider")
+    for profile_id, config in profiles.items():
+        assert SUPERMEMORY_PLUGIN not in config["plugins"]["enabled"], profile_id
+        assert "memory" not in config or not config.get("memory", {}).get("provider"), profile_id
+
+    monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
+    opted_in = render_profile_configs(_settings())
+    assert opted_in["general"]["memory"]["provider"] == "supermemory"
+    assert SUPERMEMORY_PLUGIN in opted_in["general"]["plugins"]["enabled"]
 
 
 def test_runtime_settings_drop_unused_transport_fields() -> None:

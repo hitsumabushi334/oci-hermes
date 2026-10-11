@@ -281,8 +281,8 @@ def _apply(plane: ControlPlane, approval: ApprovalService, operation: str, candi
         ("profile", {"profile_id": "general", "action": "delete"}, "protected"),
         ("profile", {"profile_id": "ops", "action": "disable"}, "protected"),
         ("profile", {"profile_id": "ghost", "action": "enable"}, "policy/profiles.yml"),
-        ("profile", {"profile_id": "ghost", "action": "delete"}, "policy/profiles.yml"),
         ("profile", {"profile_id": "default", "action": "enable"}, "default"),
+        ("profile", {"profile_id": "default", "action": "delete"}, "default"),
         ("profile", {"profile_id": "librarian", "action": "use"}, "unsupported profile action"),
         ("model", {"profile_id": "ghost", "model": "gpt-5"}, "policy/profiles.yml"),
         ("cron", {"name": "x", "action": "pause", "target_profile": "ghost"}, "policy/profiles.yml"),
@@ -302,6 +302,16 @@ def test_preview_rejects_targets_outside_policy(tmp_path: Path, operation: str, 
     plane, _ = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
     with pytest.raises(ControlPlaneError, match=message):
         plane.preview(operation, candidate)
+
+
+def test_preview_allows_orphan_profile_delete(tmp_path: Path) -> None:
+    """Non-protected ids absent from policy/profiles.yml may be deleted (Hermes checks existence)."""
+    plane, _ = _configured_plane(tmp_path, lambda *_: pytest.fail("must not run"))
+    preview = plane.preview("profile", {"profile_id": "ghost", "action": "delete"})
+    assert preview["success"] is True
+    assert preview["status"] == "preview"
+    assert preview["operation"] == "profile"
+    assert preview["plan_id"].startswith("plan_")
 
 
 def test_tool_install_preview_binds_the_allowlisted_pin_into_the_plan(tmp_path: Path) -> None:

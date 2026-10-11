@@ -280,3 +280,151 @@ def test_apply_request_rejects_a_request_that_fails_verification(root: Path, tmp
     assert result["status"] == "rejected"
     assert (root / "config/profiles.yml").read_text(encoding="utf-8") == before
     assert hooks.restarted == 0
+
+
+# --- restart request post-status / fail-closed verification ---------------------
+
+
+def _restart_request(tmp_path: Path) -> Path:
+    from runtime.registry_applier import DEFAULT_RESTART_UNIT, enqueue_restart_request
+
+    return enqueue_restart_request(
+        tmp_path / "spool",
+        unit=DEFAULT_RESTART_UNIT,
+        approval=APPROVAL,
+    )
+
+
+def test_apply_restart_request_fails_when_unit_inactive(tmp_path: Path) -> None:
+    from runtime.registry_applier import apply_restart_request
+
+    request = _restart_request(tmp_path)
+    result = apply_restart_request(
+        request,
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "inactive",
+        gateway_status=lambda: "Gateway is running",
+    )
+
+    assert result["status"] == "failed"
+    assert result["post_status"]["unit_active"] == "inactive"
+    assert "Gateway is running" in result["post_status"]["gateway_status"]
+
+
+def test_apply_restart_request_fails_when_gateway_reports_down(tmp_path: Path) -> None:
+    from runtime.registry_applier import apply_restart_request
+
+    request = _restart_request(tmp_path)
+    result = apply_restart_request(
+        request,
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "active",
+        gateway_status=lambda: "Gateway is not running",
+    )
+
+    assert result["status"] == "failed"
+    assert result["post_status"]["unit_active"] == "active"
+    assert "not running" in result["post_status"]["gateway_status"].lower()
+
+
+def test_apply_restart_request_applied_only_when_unit_active_and_gateway_up(
+    tmp_path: Path,
+) -> None:
+    from runtime.registry_applier import apply_restart_request
+
+    request = _restart_request(tmp_path)
+    result = apply_restart_request(
+        request,
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "active",
+        gateway_status=lambda: "Gateway is running",
+    )
+
+    assert result["status"] == "applied"
+    assert result["post_status"] == {
+        "unit_active": "active",
+        "gateway_status": "Gateway is running",
+    }
+
+
+def test_gateway_status_probe_uses_hermes_bin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from runtime import registry_applier
+
+    monkeypatch.setenv("HERMES_BIN", "/opt/hermes/venv/bin/hermes")
+    seen: list[list[str]] = []
+
+    def fake_run(argv, **kwargs):
+        seen.append(list(argv))
+
+        class _Completed:
+            returncode = 0
+            stdout = "Gateway is running"
+            stderr = ""
+
+        return _Completed()
+
+    monkeypatch.setattr(registry_applier.subprocess, "run", fake_run)
+    request = _restart_request(tmp_path)
+    result = registry_applier.apply_restart_request(
+        request,
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "active",
+    )
+
+    assert result["status"] == "applied"
+    assert seen
+    assert seen[-1][:3] == ["/opt/hermes/venv/bin/hermes", "gateway", "status"]
+
+
+def test_process_spool_requires_verify_restart(root: Path, tmp_path: Path) -> None:
+    from runtime.registry_applier import process_spool
+
+    with pytest.raises(TypeError):
+        process_spool(
+            tmp_path / "spool",
+            root=root,
+            discord=_Discord(),
+            regenerate=lambda: None,
+            restart=lambda: None,
+            verify=lambda _payload: None,
+        )
+
+
+def test_process_spool_rejects_restart_when_verify_restart_denies(
+    root: Path, tmp_path: Path
+) -> None:
+    from runtime.registry_applier import RequestRejected, process_spool
+
+    request = _restart_request(tmp_path)
+    restarted: list[str] = []
+
+    def deny(_payload):
+        raise RequestRejected("restart not approved")
+
+    results = process_spool(
+        tmp_path / "spool",
+        root=root,
+        discord=_Discord(),
+        regenerate=lambda: None,
+        restart=lambda: None,
+        verify=lambda _payload: None,
+        verify_restart=deny,
+        restart_cmd=lambda unit: restarted.append(unit),
+        is_active=lambda _unit: "active",
+        gateway_status=lambda: "Gateway is running",
+    )
+
+    assert results == [
+        {
+            "request_id": request.stem,
+            "status": "rejected",
+            "reason": "restart not approved",
+            "finished_at": results[0]["finished_at"],
+            "post_status": {},
+        }
+    ]
+    assert restarted == []

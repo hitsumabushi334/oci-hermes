@@ -108,6 +108,38 @@ def test_logs_are_redacted_through_plugin(monkeypatch, tmp_path) -> None:
     assert result["entries"] == ["token=[REDACTED] ok"]
 
 
+def test_logs_redact_bearer_and_token_formats(monkeypatch, tmp_path) -> None:
+    plugin = _load(monkeypatch)
+    observer, home = _observer(tmp_path)
+    jwt = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+        "signaturepart0123456789abcdefghijklmnopqrstuvwxyz"
+    )
+    lines = [
+        "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345",
+        "standalone ghp_abcdefghijklmnopqrstuvwxyz012345",
+        f"jwt {jwt}",
+        "clone https://user:ghp_abcdefghijklmnopqrstuvwxyz012345@github.com/org/repo.git",
+        "xoxb-1234567890-abcdefghijklmnop",
+    ]
+    (home / "logs" / "gateway.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setattr(plugin, "_default_observer", lambda: observer)
+    context = Context()
+    plugin.register(context)
+    result = json.loads(context.entries["ops_logs"]["handler"]({"limit": 10}))
+    blob = "\n".join(result["entries"])
+    assert "sk-abcdefghijklmnopqrstuvwxyz012345" not in blob
+    assert "ghp_abcdefghijklmnopqrstuvwxyz012345" not in blob
+    assert jwt not in blob
+    assert "user:ghp_" not in blob
+    assert "xoxb-1234567890-abcdefghijklmnop" not in blob
+    assert blob.count("[REDACTED]") >= 4
+    # Authorization: Bearer <cred> must not leave the credential after REDACTED.
+    assert "Authorization: [REDACTED] sk-" not in blob
+    assert "Authorization: Bearer [REDACTED]" in blob or "Authorization: [REDACTED]" in blob
+
+
 def test_hermes_gateway_status_parses_fixed_cli_output() -> None:
     from runtime.ops_observer import GATEWAY_STATUS_ARGV, hermes_gateway_status
 

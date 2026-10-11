@@ -9,11 +9,12 @@ systemd integration, and restarts go through the control-plane approval.
 """
 
 import os
-import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
 from tools.registry import tool_error, tool_result
+
+from runtime.redact import redact_value
 
 _COMMON = {"type": "object", "additionalProperties": False}
 SCHEMAS: dict[str, dict[str, Any]] = {
@@ -61,9 +62,6 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
-_REDACTION = re.compile(
-    r"(?i)(authorization|cookie|token|secret|password|api[_-]?key)(\s*[:=]\s*)[^\s,;]+"
-)
 _STATUS_PROVIDER: Callable[[str, dict[str, Any]], Mapping[str, Any]] | None = None
 
 
@@ -74,13 +72,7 @@ def set_status_provider(provider: Callable[[str, dict[str, Any]], Mapping[str, A
 
 
 def _redact(value: Any) -> Any:
-    if isinstance(value, str):
-        return _REDACTION.sub(r"\1\2[REDACTED]", value)
-    if isinstance(value, Mapping):
-        return {str(key): _redact(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_redact(item) for item in value[:100]]
-    return value
+    return redact_value(value)
 
 
 def _default_observer() -> Callable[[str, dict[str, Any]], Mapping[str, Any]]:

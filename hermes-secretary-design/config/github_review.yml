@@ -10,6 +10,7 @@ repositories:
 mode: poll
 poll_schedule: "*/15 * * * *"
 deliver: discord
-# Placeholder label for the Discord destination of the summary. The real chat id
-# is resolved by Hermes delivery (home channel / --deliver-chat-id), not stored here.
+# Route name from config/discord-routes.yml. build_cron_argv resolves it to
+# --deliver discord:<chat_id> and fails closed when the route is missing,
+# disabled, or still a ${created:...} placeholder. Env defaults are not used.
 discord_route: reviewer-channel

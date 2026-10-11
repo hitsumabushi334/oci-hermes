@@ -13,11 +13,61 @@ from typing import Any, Iterator
 
 from tools.registry import tool_error, tool_result
 
+from runtime.redact import redact_text
+
 _LOCK_NAME = ".librarian.lock"
 _LOCK_STALE_SECONDS = 120
 _GIT_TIMEOUT = 60
 _MAX_MESSAGE_LEN = 200
 _UNMERGED_CODES = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_ulong()
+            if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) == 0:
+                return False
+            return int(exit_code.value) == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _read_lock_owner(lock_path: Path) -> int | None:
+    try:
+        raw = lock_path.read_text(encoding="ascii", errors="ignore").strip()
+    except OSError:
+        return None
+    if not raw.isdigit():
+        return None
+    return int(raw)
+
+
+def _remove_own_lock(lock_path: Path, owner_pid: int) -> None:
+    current = _read_lock_owner(lock_path)
+    if current is not None and current != owner_pid:
+        return
+    try:
+        lock_path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 _COMMON = {"type": "object", "additionalProperties": False}
 SCHEMAS: dict[str, dict[str, Any]] = {
@@ -146,36 +196,32 @@ def _atomic_write(path: Path, content: str) -> None:
 @contextmanager
 def _vault_lock(vault: Path) -> Iterator[None]:
     lock_path = vault / _LOCK_NAME
+    owner_pid = os.getpid()
     deadline = time.time() + _LOCK_STALE_SECONDS
     while True:
         try:
             fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             try:
-                os.write(fd, str(os.getpid()).encode("ascii", errors="ignore"))
+                os.write(fd, str(owner_pid).encode("ascii", errors="ignore"))
             finally:
                 os.close(fd)
             break
         except FileExistsError:
-            try:
-                age = time.time() - lock_path.stat().st_mtime
-            except OSError:
-                age = 0
-            if age >= _LOCK_STALE_SECONDS or time.time() >= deadline:
-                try:
-                    lock_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                if time.time() >= deadline:
-                    raise TimeoutError("vault lock timed out")
-            else:
-                time.sleep(0.05)
+            if time.time() >= deadline:
+                raise TimeoutError("vault lock timed out")
+            owner = _read_lock_owner(lock_path)
+            # Never steal a live owner's lock. Only reclaim a dead/unreadable token.
+            if owner is None or not _pid_alive(owner):
+                _remove_own_lock(lock_path, owner if owner is not None else -1)
+                # If still present after reclaim attempt and deadline not hit, wait.
+                if lock_path.exists() and (owner is None or _pid_alive(owner)):
+                    time.sleep(0.05)
+                continue
+            time.sleep(0.05)
     try:
         yield
     finally:
-        try:
-            lock_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        _remove_own_lock(lock_path, owner_pid)
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -234,8 +280,22 @@ def _ensure_paths_inside_vault(root: Path) -> None:
 
 
 def _is_git_repo(root: Path) -> bool:
-    result = _git(root, "rev-parse", "--is-inside-work-tree")
-    return result.returncode == 0 and (result.stdout or "").strip().lower() == "true"
+    inside = _git(root, "rev-parse", "--is-inside-work-tree")
+    if inside.returncode != 0 or (inside.stdout or "").strip().lower() != "true":
+        return False
+    toplevel = _git(root, "rev-parse", "--show-toplevel")
+    if toplevel.returncode != 0:
+        return False
+    try:
+        resolved_root = root.resolve(strict=False)
+        resolved_top = Path((toplevel.stdout or "").strip()).resolve(strict=False)
+    except OSError:
+        return False
+    return os.path.normcase(str(resolved_root)) == os.path.normcase(str(resolved_top))
+
+
+def _git_output(text: str | None) -> str:
+    return redact_text((text or "").strip())
 
 
 def _pull(root: Path) -> dict[str, Any] | None:
@@ -254,8 +314,8 @@ def _pull(root: Path) -> dict[str, Any] | None:
     return {
         "ok": False,
         "error": "pull_failed",
-        "stderr": stderr.strip(),
-        "stdout": (result.stdout or "").strip(),
+        "stderr": _git_output(stderr),
+        "stdout": _git_output(result.stdout),
     }
 
 
@@ -266,20 +326,20 @@ def _push(root: Path, message: str) -> dict[str, Any] | None:
     _ensure_paths_inside_vault(root)
     add = _git(root, "add", "-A", "--", ".")
     if add.returncode != 0:
-        return {"ok": False, "error": "add_failed", "stderr": (add.stderr or "").strip()}
+        return {"ok": False, "error": "add_failed", "stderr": _git_output(add.stderr)}
     status = _git(root, "status", "--porcelain")
     if (status.stdout or "").strip():
         commit = _git(root, "commit", "-m", message)
         if commit.returncode != 0:
             err = (commit.stderr or commit.stdout or "").strip()
             if "nothing to commit" not in err.lower():
-                return {"ok": False, "error": "commit_failed", "stderr": err}
+                return {"ok": False, "error": "commit_failed", "stderr": _git_output(err)}
     push = _git(root, "push")
     if push.returncode != 0:
         conflicts = _list_conflicts(root)
         if conflicts:
             return {"ok": False, "error": "sync_conflict", "conflicts": conflicts}
-        return {"ok": False, "error": "push_failed", "stderr": (push.stderr or "").strip()}
+        return {"ok": False, "error": "push_failed", "stderr": _git_output(push.stderr)}
     return None
 
 

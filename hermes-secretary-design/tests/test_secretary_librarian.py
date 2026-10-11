@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 
@@ -120,6 +123,8 @@ def test_librarian_sync_passes_message_as_single_git_argument(monkeypatch, tmp_p
         calls.append(list(argv))
         if argv[-2:] == ["rev-parse", "--is-inside-work-tree"]:
             return Result("true\n")
+        if argv[-2:] == ["rev-parse", "--show-toplevel"]:
+            return Result(str(tmp_path.resolve()) + "\n")
         if "status" in argv and "--porcelain" in argv:
             # After add, report a staged change so commit runs with the message argv.
             if any("add" in call for call in calls):
@@ -226,3 +231,88 @@ def test_librarian_sync_divergent_histories_returns_conflict(monkeypatch, tmp_pa
     # ensure no merge commit was created in vault
     parents = _git(vault, "rev-list", "--parents", "-n", "1", "HEAD").stdout.strip().split()
     assert len(parents) == 2  # sha + one parent => not a merge
+
+
+def test_vault_lock_does_not_steal_live_owner_lock(monkeypatch, tmp_path: Path) -> None:
+    """A waiter must time out without unlinking a live owner's lock file."""
+    plugin = _load(monkeypatch, tmp_path)
+    monkeypatch.setattr(plugin, "_LOCK_STALE_SECONDS", 0.2)
+    lock_path = tmp_path / plugin._LOCK_NAME
+    lock_path.write_text(str(os.getpid()), encoding="ascii")
+    # Make the lock look stale by age while the PID is still alive.
+    past = time.time() - 10_000
+    os.utime(lock_path, (past, past))
+    with pytest.raises(TimeoutError):
+        with plugin._vault_lock(tmp_path):
+            pass
+    assert lock_path.exists()
+    assert lock_path.read_text(encoding="ascii") == str(os.getpid())
+
+
+def test_vault_lock_owner_only_removes_own_lock(monkeypatch, tmp_path: Path) -> None:
+    plugin = _load(monkeypatch, tmp_path)
+    lock_path = tmp_path / plugin._LOCK_NAME
+    entered = threading.Event()
+    release = threading.Event()
+
+    def holder() -> None:
+        with plugin._vault_lock(tmp_path):
+            entered.set()
+            release.wait(timeout=5)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    assert entered.wait(timeout=2)
+    # Simulate another writer replacing the lock token while the first holder is inside.
+    foreign_token = "999999"
+    lock_path.write_text(foreign_token, encoding="ascii")
+    release.set()
+    thread.join(timeout=5)
+    assert lock_path.exists()
+    assert lock_path.read_text(encoding="ascii") == foreign_token
+
+
+@pytest.mark.skipif(not _HAVE_GIT, reason="git not on PATH")
+def test_is_git_repo_rejects_subdirectory_of_larger_worktree(monkeypatch, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    nested = repo / "vault"
+    nested.mkdir(parents=True)
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    plugin = _load(monkeypatch, nested)
+    assert plugin._is_git_repo(nested.resolve()) is False
+    assert plugin._is_git_repo(repo.resolve()) is True
+
+
+def test_sync_redacts_credentials_from_git_stderr(monkeypatch, tmp_path: Path) -> None:
+    plugin = _load(monkeypatch, tmp_path)
+
+    class Result:
+        def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 0) -> None:
+            self.returncode = returncode
+            self.stdout = stdout
+            self.stderr = stderr
+
+    def runner(argv: list[str]):
+        if argv[-2:] == ["rev-parse", "--is-inside-work-tree"]:
+            return Result("true\n")
+        if argv[-2:] == ["rev-parse", "--show-toplevel"]:
+            return Result(str(tmp_path.resolve()) + "\n")
+        if "pull" in argv:
+            return Result(
+                stderr=(
+                    "fatal: Authentication failed for "
+                    "'https://user:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/org/repo.git'\n"
+                    "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345\n"
+                ),
+                returncode=1,
+            )
+        return Result("")
+
+    plugin._run = runner
+    result = json.loads(plugin._sync({"direction": "pull"}))
+    assert result.get("ok") is False
+    blob = json.dumps(result)
+    assert "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in blob
+    assert "sk-abcdefghijklmnopqrstuvwxyz012345" not in blob
+    assert "user:" not in blob or "[REDACTED]" in blob
+    assert "[REDACTED]" in blob

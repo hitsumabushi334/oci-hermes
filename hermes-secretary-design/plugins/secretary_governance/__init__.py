@@ -29,7 +29,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_AUDIT_DIR = "/var/lib/hermes-secretary/audit"
+# Must stay under ProtectSystem-writable state (install.sh + unit ReadWritePaths).
+DEFAULT_AUDIT_DIR = "/var/lib/hermes-secretary/control-plane/audit"
 AUDIT_FILE_NAME = "approvals.jsonl"
 # Kebab-case names are registered by hermes-supermemory; snake_case are aliases.
 MEMORY_WRITE_TOOLS = frozenset({"supermemory-save", "supermemory_store"})
@@ -60,6 +61,8 @@ _TOKEN_PATTERNS = (
 )
 _ALLOW_CHOICES = frozenset({"once", "session", "always", "approve", "approved", "smart_approve"})
 _CANCELLED_CHOICES = frozenset({"cancelled", "canceled"})
+# Upstream system-generated outcomes (not a human click).
+_SYSTEM_CHOICES = frozenset({"timeout", "cancelled", "canceled", "notify_failed"})
 _write_lock = threading.Lock()
 
 
@@ -129,7 +132,11 @@ def _build_event(kwargs: dict[str, Any]) -> dict[str, Any]:
         or _text(kwargs.get("session_key"))
         or event_id
     )
-    automated = decided_by == "aux_llm" or choice.startswith("smart_")
+    automated = (
+        decided_by == "aux_llm"
+        or choice.startswith("smart_")
+        or choice.strip().lower() in _SYSTEM_CHOICES
+    )
     return {
         "event_id": event_id,
         "event_version": 1,
@@ -137,7 +144,7 @@ def _build_event(kwargs: dict[str, Any]) -> dict[str, Any]:
         "request_id": request_id,
         "actor": {
             "type": "system" if automated else "user",
-            "id": decided_by or ("aux_llm" if automated else "human"),
+            "id": decided_by or (choice.strip().lower() if automated else "human") or "system",
         },
         "action": "APPROVAL_RESPONSE",
         "target": f"approval:{_text(kwargs.get('pattern_key')) or 'unknown'}",
