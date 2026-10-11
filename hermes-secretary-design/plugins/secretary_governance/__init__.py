@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from runtime.redact import contains_secret_text
+from runtime.redact import contains_secret_text, redact_text
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,8 @@ def redact(text: str) -> str:
         value = redact_sensitive_text(value, force=True)
     except Exception as exc:  # noqa: BLE001 - upstream redactor is optional here
         logger.debug("secretary_governance: upstream redactor unavailable: %s", exc)
+    # The shared redactor always runs, so audits never depend on the upstream one.
+    value = redact_text(value)
     for pattern in _TOKEN_PATTERNS:
         value = pattern.sub("[REDACTED]", value)
     return _ASSIGNMENT.sub(r"\1[REDACTED]", value)

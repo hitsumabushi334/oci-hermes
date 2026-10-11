@@ -266,6 +266,10 @@ cp -a "${DESIGN_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
 # memory.provider, so the CLI install leaves the plugin disabled here.
 # SUPERMEMORY_API_KEY must already be in the secret env file; it is never rendered.
 if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then
+  if [[ -z "${SUPERMEMORY_API_KEY:-}" ]]; then
+    echo "SECRETARY_INSTALL_SUPERMEMORY=1 requires a non-empty SUPERMEMORY_API_KEY in ${ENV_FILE}" >&2
+    exit 1
+  fi
   SUPERMEMORY_PIN="$(
     "${PYTHON_BIN}" - "${DESIGN_ROOT}" <<'PY'
 import sys

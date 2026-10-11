@@ -233,3 +233,14 @@ def test_shared_secret_detector_matches_redactor() -> None:
                  "api_key=abcdef123456", "https://user:password@example.com"):
         assert detector(text) is True
     assert detector("ordinary project notes") is False
+
+
+@pytest.mark.parametrize("scheme", ["Basic", "Bot"])
+def test_approval_audit_redaction_uses_shared_authorization_redactor(scheme: str) -> None:
+    # Without the optional upstream redactor the local fallback must still mask
+    # the whole credential before it reaches approvals.jsonl.
+    plugin = _load()
+    command = f"curl -H 'Authorization: {scheme} {_FAKE_TOKEN}' https://x"
+    redacted = plugin.redact(command)
+    assert _FAKE_TOKEN not in redacted
+    assert "[REDACTED]" in redacted

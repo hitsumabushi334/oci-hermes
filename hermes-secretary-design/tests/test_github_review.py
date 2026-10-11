@@ -409,6 +409,8 @@ def test_review_post_uses_fixed_argv_stdin_and_registers_tool(monkeypatch) -> No
 @pytest.mark.parametrize("override", [
     {"repo": "untrusted/repo"}, {"number": 0}, {"number": True}, {"number": "7"},
     {"head_sha": "bad"}, {"head_sha": "g" * 40}, {"body": None}, {"approve": True},
+    # Marker-only posts would mark the head SHA reviewed with no review text.
+    {"body": ""}, {"body": "  \n"}, {"body": "<!-- oci-hermes-review sha=" + "a" * 40 + " -->"},
 ])
 def test_review_post_rejects_invalid_inputs_before_subprocess(monkeypatch, override) -> None:
     plugin = _load_review_plugin(monkeypatch)

@@ -71,6 +71,15 @@ def test_install_script_bot_desktop_install_is_opt_in() -> None:
     assert block.split("\nfi\n", 1)[0].count("computer-use screen install -y") == 1
 
 
+def test_install_script_requires_supermemory_key_when_opted_in() -> None:
+    text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    opt_in = text.index('if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then')
+    block = text[opt_in : text.index("\nfi\n", opt_in)]
+    # Fail before installing/enabling the provider without its credential.
+    assert '-z "${SUPERMEMORY_API_KEY:-}"' in block
+    assert block.index("SUPERMEMORY_API_KEY") < block.index("SUPERMEMORY_PIN=")
+
+
 def test_install_script_deploys_secretary_bridge_not_legacy_invoke() -> None:
     text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
     assert "secretary_bridge" in text

@@ -11,6 +11,8 @@ from tools.registry import tool_error, tool_result
 from runtime.github_review import build_review_body, load_github_review_config, validate_github_review_config
 from runtime.redact import redact_text
 
+_MARKER_RE = re.compile(r"<!--\s*oci-hermes-review\s+sha=[0-9a-fA-F]*\s*-->")
+
 SCHEMA = {
     "name": "github_review_post",
     "description": "Post a comment-only review to an allowlisted PR after rechecking its head SHA.",
@@ -50,6 +52,9 @@ def github_review_post(args: dict[str, Any], **kwargs: Any) -> str:
         sha = sha.lower()
         if not isinstance(body, str):
             raise ValueError("body must be text")
+        # A marker-only post would mark this head reviewed with no review text.
+        if not _MARKER_RE.sub("", body).strip():
+            raise ValueError("body must contain review text")
         current = subprocess.run(
             ["gh", "pr", "view", str(number), "--repo", repo, "--json", "headRefOid"],
             capture_output=True, text=True, timeout=60, shell=False,
