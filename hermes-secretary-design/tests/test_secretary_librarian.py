@@ -89,6 +89,30 @@ def test_librarian_rejects_path_escape_and_git_metadata(monkeypatch, tmp_path: P
     assert not (tmp_path.parent / "outside.md").exists()
 
 
+def test_librarian_rejects_symlinks_into_git_metadata(monkeypatch, tmp_path: Path) -> None:
+    plugin = _load(monkeypatch, tmp_path)
+    context = Context()
+    plugin.register(context)
+    (tmp_path / ".git").mkdir()
+    config = tmp_path / ".git" / "config"
+    config.write_text("secret", encoding="utf-8")
+    (tmp_path / "notes").mkdir()
+    try:
+        os.symlink(config, tmp_path / "notes" / "link.md")
+        os.symlink(tmp_path / ".git", tmp_path / "notes" / "gitdir", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not available on this host")
+    for path in ("notes/link.md", "notes/gitdir/config"):
+        for name, args in (
+            ("librarian_note_read", {"path": path}),
+            ("librarian_note_update", {"path": path, "content": "pwned"}),
+            ("librarian_note_delete", {"path": path}),
+        ):
+            result = json.loads(context.entries[name]["handler"](args))
+            assert result["status"] == "denied", (name, path, result)
+    assert config.read_text(encoding="utf-8") == "secret"
+
+
 def test_librarian_sync_non_git_vault_returns_structured_error(monkeypatch, tmp_path: Path) -> None:
     plugin = _load(monkeypatch, tmp_path)
     result = json.loads(plugin._sync({}))

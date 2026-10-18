@@ -200,6 +200,8 @@ for data_dir in calendar mail shared artifacts obsidian-vault pi; do
   install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/data/${data_dir}"
   install -d -o hermes -g hermes -m 0750 "/var/lib/hermes-secretary/${data_dir}"
 done
+# github-pr-review pending ledger (pre-run script writes, review posting consumes).
+install -d -o hermes -g hermes -m 0750 /var/lib/hermes-secretary/github-review
 install -d -o hermes -g hermes -m 0750 \
   "${HERMES_HOME}/data/pi/repo" "${HERMES_HOME}/data/pi/worktrees" \
   "/var/lib/hermes-secretary/pi" "${PI_WORKTREE_ROOT}" \

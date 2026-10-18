@@ -10,8 +10,10 @@ rendered or embedded: ``GH_TOKEN`` lives only in the secret store.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,10 @@ SKILL_NAME = "github-pr-review"
 JOB_NAME = "github-pr-review"
 # Relative to the reviewer profile's scripts/ dir (Hermes rejects other paths).
 PENDING_SCRIPT = "github_review_pending.py"
+# The pre-run script records the PRs it listed here; github_review_post only
+# posts to (and then consumes) an entry of this ledger.
+PENDING_LEDGER_ENV = "SECRETARY_GITHUB_REVIEW_LEDGER"
+DEFAULT_PENDING_LEDGER = Path("/var/lib/hermes-secretary/github-review/pending.json")
 MODES = frozenset({"poll", "webhook"})
 DELIVER_TARGETS = frozenset({"discord", "log"})
 ALLOWED_KEYS = frozenset(
@@ -371,13 +377,69 @@ def list_pending_reviews(
     return result
 
 
+def _pending_ledger_path() -> Path:
+    raw = os.environ.get(PENDING_LEDGER_ENV, "").strip()
+    return Path(raw) if raw else DEFAULT_PENDING_LEDGER
+
+
+def _ledger_key(repository: Any, number: Any, head_sha: Any) -> tuple[str, int, str]:
+    return (str(repository), int(number), str(head_sha).lower())
+
+
+def _read_pending_ledger() -> set[tuple[str, int, str]]:
+    try:
+        entries = json.loads(_pending_ledger_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(entries, list):
+        return set()
+    keys = set()
+    for entry in entries:
+        if isinstance(entry, Mapping) and type(entry.get("number")) is int:
+            keys.add(_ledger_key(entry.get("repository"), entry["number"], entry.get("head_sha")))
+    return keys
+
+
+def write_pending_ledger(pending: list[Mapping[str, Any]]) -> None:
+    """Atomically replace the ledger with this run's pending PRs."""
+    path = _pending_ledger_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entries = [
+        {"repository": repo, "number": number, "head_sha": sha}
+        for repo, number, sha in sorted(
+            _ledger_key(item["repository"], item["number"], item["head_sha"]) for item in pending
+        )
+    ]
+    fd, tmp = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(entries, handle)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def pending_ledger_contains(repository: str, number: int, head_sha: str) -> bool:
+    return _ledger_key(repository, number, head_sha) in _read_pending_ledger()
+
+
+def consume_pending_entry(repository: str, number: int, head_sha: str) -> None:
+    remaining = _read_pending_ledger() - {_ledger_key(repository, number, head_sha)}
+    write_pending_ledger(
+        [{"repository": repo, "number": n, "head_sha": sha} for repo, n, sha in remaining]
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Cron pre-run entrypoint: print pending PRs as JSON for the reviewer prompt."""
     import sys
 
     args = list(sys.argv[1:] if argv is None else argv)
     config = load_github_review_config(args[0] if args else None)
-    print(json.dumps({"pending": list_pending_reviews(config)}, ensure_ascii=False))
+    pending = list_pending_reviews(config)
+    write_pending_ledger(pending)
+    print(json.dumps({"pending": pending}, ensure_ascii=False))
     return 0
 
 

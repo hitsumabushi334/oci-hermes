@@ -373,9 +373,10 @@ def test_review_post_plugin_is_enabled_only_for_reviewer() -> None:
     assert "secretary_github_review" not in render_gateway_config(settings)["plugins"]["enabled"]
 
 
-def _load_review_plugin(monkeypatch):
+def _load_review_plugin(monkeypatch, pending=None):
     import importlib.util
     import sys
+    import tempfile
     import types
 
     registry = types.ModuleType("tools.registry")
@@ -385,6 +386,17 @@ def _load_review_plugin(monkeypatch):
     tools.__path__ = []
     monkeypatch.setitem(sys.modules, "tools", tools)
     monkeypatch.setitem(sys.modules, "tools.registry", registry)
+    # The pre-run script's pending ledger; by default PRs 1 and 7 at head "a"*40.
+    from runtime.github_review import PENDING_LEDGER_ENV, write_pending_ledger
+
+    ledger = Path(tempfile.mkdtemp()) / "pending.json"
+    monkeypatch.setenv(PENDING_LEDGER_ENV, str(ledger))
+    if pending is None:
+        pending = [
+            {"repository": "octo/hello.world", "number": number, "head_sha": "a" * 40}
+            for number in (1, 7)
+        ]
+    write_pending_ledger(pending)
     path = ROOT / "plugins/secretary_github_review/__init__.py"
     assert path.is_file(), "reviewer needs a fixed non-shell posting plugin"
     spec = importlib.util.spec_from_file_location("review_post_test", path)
@@ -434,6 +446,9 @@ def test_review_post_uses_fixed_argv_stdin_and_registers_tool(monkeypatch) -> No
         assert kwargs.get("shell", False) is False
         assert kwargs["timeout"] > 0
     calls.clear()
+    from runtime.github_review import write_pending_ledger
+
+    write_pending_ledger([{"repository": "octo/hello.world", "number": 7, "head_sha": sha}])
     handler({"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": body + "\n\n<!-- oci-hermes-review sha=" + sha + " -->"})
     assert calls[2][1]["input"].count("<!-- oci-hermes-review") == 1
 
@@ -472,6 +487,42 @@ def test_review_post_ignores_markers_from_untrusted_logins(monkeypatch) -> None:
     monkeypatch.setattr(plugin.subprocess, "run", runner)
     args = {"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": "review"}
     assert json.loads(plugin.github_review_post(args))["status"] == "posted"
+
+
+def test_review_post_only_targets_prs_from_this_runs_pending_ledger(monkeypatch) -> None:
+    # Prompt-injected PR text could steer findings to another open, unreviewed
+    # PR; posts are bound to what the pre-run script actually listed.
+    plugin = _load_review_plugin(
+        monkeypatch, pending=[{"repository": "octo/hello.world", "number": 7, "head_sha": "a" * 40}]
+    )
+    runner, calls = _fake_gh("a" * 40)
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    for number, sha in ((8, "a" * 40), (7, "b" * 40)):
+        args = {"repo": "octo/hello.world", "number": number, "head_sha": sha, "body": "review"}
+        assert json.loads(plugin.github_review_post(args)) == {"status": "skipped", "reason": "not_pending"}
+    assert calls == []
+
+
+def test_review_post_consumes_its_pending_entry(monkeypatch) -> None:
+    plugin = _load_review_plugin(monkeypatch)
+    runner, _calls = _fake_gh("a" * 40)
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    args = {"repo": "octo/hello.world", "number": 7, "head_sha": "a" * 40, "body": "review"}
+    assert json.loads(plugin.github_review_post(args))["status"] == "posted"
+    assert json.loads(plugin.github_review_post(args)) == {"status": "skipped", "reason": "not_pending"}
+
+
+def test_pre_run_main_writes_the_pending_ledger(monkeypatch, tmp_path: Path, capsys) -> None:
+    from runtime import github_review
+
+    ledger = tmp_path / "pending.json"
+    monkeypatch.setenv(github_review.PENDING_LEDGER_ENV, str(ledger))
+    item = {"repository": "octo/hello.world", "number": 7, "head_sha": "a" * 40, "title": "t"}
+    monkeypatch.setattr(github_review, "list_pending_reviews", lambda _config: [item])
+    monkeypatch.setattr(github_review, "load_github_review_config", lambda _path=None: _valid())
+    assert github_review.main([]) == 0
+    assert json.loads(capsys.readouterr().out) == {"pending": [item]}
+    assert github_review.pending_ledger_contains("octo/hello.world", 7, "a" * 40)
 
 
 @pytest.mark.parametrize("override", [

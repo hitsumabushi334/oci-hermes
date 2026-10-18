@@ -145,9 +145,12 @@ def _safe_path(raw: Any, *, must_exist: bool = False) -> Path:
     vault = _vault()
     candidate = (vault / Path(value)).resolve(strict=False)
     try:
-        candidate.relative_to(vault)
+        resolved = candidate.relative_to(vault)
     except ValueError as exc:
         raise ValueError("note path escapes OBSIDIAN_VAULT") from exc
+    # A symlink inside the vault can point at .git or the lock; recheck the target.
+    if _is_forbidden_relative(PurePosixPath(resolved.as_posix())):
+        raise ValueError("note path targets a protected vault path")
     if must_exist and (not candidate.exists() or not candidate.is_file()):
         raise ValueError("note does not exist")
     return candidate

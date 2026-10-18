@@ -11,8 +11,10 @@ from tools.registry import tool_error, tool_result
 from runtime.github_review import (
     gh_json,
     build_review_body,
+    consume_pending_entry,
     has_review_marker,
     load_github_review_config,
+    pending_ledger_contains,
     validate_github_review_config,
 )
 from runtime.redact import redact_text
@@ -80,8 +82,11 @@ def github_review_post(args: dict[str, Any], **kwargs: Any) -> str:
         # A marker-only post would mark this head reviewed with no review text.
         if not _MARKER_RE.sub("", body).strip():
             raise ValueError("body must contain review text")
-        # Re-apply the pending-set rules here: prompt-injected PR text can steer
-        # the reviewer at another PR, and overlapping runs can race.
+        # Prompt-injected PR text can steer the reviewer at another PR: only post
+        # to what this run's pre-run script listed, then re-apply its rules
+        # (overlapping runs can race).
+        if not pending_ledger_contains(repo, number, sha):
+            return tool_result({"status": "skipped", "reason": "not_pending"})
         current = _gh_read(["gh", "pr", "view", str(number), "--repo", repo, "--json", "headRefOid,state,isDraft"])
         if current.returncode:
             return tool_error(_safe_error(current.stderr), status="error", success=False)
@@ -112,6 +117,7 @@ def github_review_post(args: dict[str, Any], **kwargs: Any) -> str:
         )
         if posted.returncode:
             return tool_error(_safe_error(posted.stderr), status="error", success=False)
+        consume_pending_entry(repo, number, sha)
         return tool_result({"status": "posted"})
     except (ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
         # Never stringify subprocess exceptions: they can contain input or secrets.

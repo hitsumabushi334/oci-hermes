@@ -18,6 +18,8 @@ from runtime.redact import contains_secret_text, redact_text  # noqa: E402
         "Cookie: session=abcdef123456; csrf=uvwxyz123456",
         "set-cookie: sid=abcdef123456; Path=/; HttpOnly, refresh=uvwxyz123456",
         '{"Cookie": "session=abcdef123456; csrf=uvwxyz123456", "status": 200}',
+        'Set-Cookie: sid="abcdef123456"; Path=/; other="uvwxyz123456"',
+        "Cookie: a='abcdef123456'; b=uvwxyz123456",
     ],
 )
 def test_every_cookie_in_a_cookie_header_is_redacted(line: str) -> None:

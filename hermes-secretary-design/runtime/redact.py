@@ -24,7 +24,11 @@ _AUTHORIZATION = re.compile(
     r'''((?:[a-z][a-z0-9_-]*\s*=\s*(?:\\".*?\\"|"[^"]*"|'[^']*'|[^\s,"'{}]+)(?:,\s*)?)+|[^\s"',;{}]+)'''
 )
 # A Cookie header carries several name=value credentials; mask its whole value.
-_COOKIE_HEADER = re.compile(r'''(?i)(\b(?:set-)?cookie["']?\s*:\s*["']?)([^\r\n"'=]+=[^\r\n"']+)''')
+# A JSON-quoted header value ends at its closing quote; a raw header runs to the
+# end of the line, including quoted cookie values.
+_COOKIE_HEADER = re.compile(
+    r'''(?i)(\b(?:set-)?cookie["']?\s*:\s*)("[^"\r\n]*=[^"\r\n]*"|'[^'\r\n]*=[^'\r\n]*'|[^\r\n"'=]+=[^\r\n]+)'''
+)
 _TOKEN_PATTERNS = (
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
