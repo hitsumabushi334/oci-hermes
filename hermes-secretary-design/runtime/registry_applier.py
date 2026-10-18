@@ -535,6 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--hermes-home", default=os.environ.get("HERMES_HOME", "/var/lib/hermes"))
     parser.add_argument("--gateway-unit", default="hermes-secretary-minimal.service")
+    parser.add_argument("--gateway-user", default="hermes")
     parser.add_argument("--nonce-db", type=Path, default=DEFAULT_NONCE_DB)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
@@ -545,11 +546,15 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     def regenerate() -> None:
+        # HERMES_HOME is writable by the gateway user, so write it with that
+        # user's privileges: as root, a planted symlink would redirect the write.
         subprocess.run(
             [sys.executable, "-m", "runtime.config", "--output", args.hermes_home],
             cwd=args.root,
             check=True,
             timeout=300,
+            user=args.gateway_user,
+            group=args.gateway_user,
         )
 
     def restart() -> None:

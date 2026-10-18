@@ -394,6 +394,35 @@ def test_process_spool_requires_verify_restart(root: Path, tmp_path: Path) -> No
         )
 
 
+def test_main_regenerates_config_as_unprivileged_gateway_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The applier runs as root, but HERMES_HOME is writable by the gateway user;
+    # regenerating as root would follow symlinks planted there.
+    from runtime import registry_applier
+
+    calls: list[tuple[list[str], dict]] = []
+    monkeypatch.setenv("DISCORD_BOT_TOKEN", "token")
+    monkeypatch.setenv("DISCORD_GUILD_ID", "1")
+    monkeypatch.setattr(
+        registry_applier.subprocess, "run", lambda argv, **kw: calls.append((argv, kw))
+    )
+
+    def fake_process_spool(_spool, *, regenerate, **_kw):
+        regenerate()
+        return []
+
+    monkeypatch.setattr(registry_applier, "process_spool", fake_process_spool)
+    registry_applier.main(
+        ["--spool", str(tmp_path / "spool"), "--nonce-db", str(tmp_path / "nonce.db")]
+    )
+
+    (argv, kwargs), = calls
+    assert "runtime.config" in argv
+    assert kwargs.get("user") == "hermes"
+    assert kwargs.get("group") == "hermes"
+
+
 def test_process_spool_rejects_restart_when_verify_restart_denies(
     root: Path, tmp_path: Path
 ) -> None:
