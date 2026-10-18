@@ -779,6 +779,24 @@ def _preserve_allowlisted_plugins(
     return config
 
 
+def _preserve_profile_config_updates(config: dict[str, Any], path: Path) -> dict[str, Any]:
+    """Carry over keys Bot Admin set with ``hermes config set`` (official_ops)."""
+    from runtime.official_ops import PROFILE_CONFIG_KEYS
+
+    if not path.is_file():
+        return config
+    existing = _load_yaml_document(path.name, path.parent)
+    for dotted, pattern in PROFILE_CONFIG_KEYS.items():
+        section, key = dotted.split(".", 1)
+        current = existing.get(section)
+        value = current.get(key) if isinstance(current, Mapping) else None
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            continue
+        if pattern.fullmatch(str(value)):
+            config.setdefault(section, {})[key] = value
+    return config
+
+
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     root = Path(output_root)
     profiles_doc = load_profiles_doc()
@@ -792,6 +810,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     gateway_config = _preserve_allowlisted_plugins(
         render_gateway_config(settings), root / "config.yaml", allowlist
     )
+    gateway_config = _preserve_profile_config_updates(gateway_config, root / "config.yaml")
     (root / "config.yaml").write_text(
         yaml.safe_dump(gateway_config, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
@@ -803,6 +822,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         profile_dir = root / "profiles" / profile_id
         profile_dir.mkdir(parents=True, exist_ok=True)
         config = _preserve_allowlisted_plugins(config, profile_dir / "config.yaml", allowlist)
+        config = _preserve_profile_config_updates(config, profile_dir / "config.yaml")
         (profile_dir / "config.yaml").write_text(
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
             encoding="utf-8",

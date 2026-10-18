@@ -305,11 +305,53 @@ def test_apply_restart_request_fails_when_unit_inactive(tmp_path: Path) -> None:
         restart_cmd=lambda _unit: None,
         is_active=lambda _unit: "inactive",
         gateway_status=lambda: "Gateway is running",
+        ready_timeout=0,
     )
 
     assert result["status"] == "failed"
     assert result["post_status"]["unit_active"] == "inactive"
     assert "Gateway is running" in result["post_status"]["gateway_status"]
+
+
+def test_apply_restart_request_waits_for_gateway_readiness(tmp_path: Path) -> None:
+    # Type=simple units report active before Hermes finishes loading; a slow but
+    # healthy start must not be recorded as a failed (approval-consuming) restart.
+    from runtime.registry_applier import apply_restart_request
+
+    now = [0.0]
+    units = iter(["activating", "active", "active"])
+    gateways = iter(["Gateway is not running", "Gateway is running"])
+    result = apply_restart_request(
+        _restart_request(tmp_path),
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: next(units),
+        gateway_status=lambda: next(gateways),
+        ready_timeout=30,
+        clock=lambda: now[0],
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+    )
+
+    assert result["status"] == "applied"
+
+
+def test_apply_restart_request_gives_up_after_the_readiness_timeout(tmp_path: Path) -> None:
+    from runtime.registry_applier import apply_restart_request
+
+    now = [0.0]
+    result = apply_restart_request(
+        _restart_request(tmp_path),
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "active",
+        gateway_status=lambda: "Gateway is not running",
+        ready_timeout=30,
+        clock=lambda: now[0],
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+    )
+
+    assert result["status"] == "failed"
+    assert 30 <= now[0] < 40
 
 
 def test_apply_restart_request_fails_when_gateway_reports_down(tmp_path: Path) -> None:
@@ -322,6 +364,7 @@ def test_apply_restart_request_fails_when_gateway_reports_down(tmp_path: Path) -
         restart_cmd=lambda _unit: None,
         is_active=lambda _unit: "active",
         gateway_status=lambda: "Gateway is not running",
+        ready_timeout=0,
     )
 
     assert result["status"] == "failed"
@@ -341,6 +384,7 @@ def test_apply_restart_request_applied_only_when_unit_active_and_gateway_up(
         restart_cmd=lambda _unit: None,
         is_active=lambda _unit: "active",
         gateway_status=lambda: "Gateway is running",
+        ready_timeout=0,
     )
 
     assert result["status"] == "applied"

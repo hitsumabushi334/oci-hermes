@@ -340,6 +340,47 @@ def test_tool_install_preview_binds_the_allowlisted_pin_into_the_plan(tmp_path: 
     }
 
 
+def test_tool_enable_reinstalls_the_allowlisted_pin_before_enabling(tmp_path: Path) -> None:
+    # An installed plugin with the allowlisted name may come from another source
+    # or revision; enabling must first replace it with the pinned install.
+    hermes = FakeHermes()
+    plane, approval = _configured_plane(tmp_path, hermes)
+    candidate = {"profile_id": "researcher", "plugin": "chrome_profiles", "action": "enable"}
+    preview = plane.preview("tool", candidate)
+    stored = plane.plans[preview["plan_id"]]["candidate"]
+    assert stored["identifier"] == "anpicasso/hermes-plugin-chrome-profiles"
+    assert stored["ref"] == PIN
+    token = approval.issue(preview["plan_id"], preview["candidate_hash"], approver="ops-lead")
+    plane.apply("tool", preview["plan_id"], approval_id=token)
+    assert hermes.calls[0] == [
+        "hermes", "-p", "researcher", "plugins", "install",
+        "anpicasso/hermes-plugin-chrome-profiles", "--ref", PIN, "--no-deps", "--no-enable", "--force",
+    ]
+    assert hermes.calls[1] == [
+        "hermes", "-p", "researcher", "plugins", "enable", "chrome_profiles", "--no-allow-tool-override",
+    ]
+
+
+def test_tool_enable_rejects_a_foreign_identifier_or_ref(tmp_path: Path) -> None:
+    plane, _approval = _configured_plane(tmp_path, FakeHermes())
+    base = {"profile_id": "researcher", "plugin": "chrome_profiles", "action": "enable"}
+    for override in ({"identifier": "evil/fork"}, {"ref": "f" * 40}):
+        with pytest.raises(ControlPlaneError, match="allowlist"):
+            plane.preview("tool", {**base, **override})
+
+
+def test_tool_enable_is_not_run_when_the_pinned_reinstall_fails(tmp_path: Path) -> None:
+    install = (
+        "-p researcher plugins install anpicasso/hermes-plugin-chrome-profiles "
+        f"--ref {PIN} --no-deps --no-enable --force"
+    )
+    hermes = FakeHermes({install: (1, "", "clone failed")})
+    plane, approval = _configured_plane(tmp_path, hermes)
+    result = _apply(plane, approval, "tool", {"profile_id": "researcher", "plugin": "chrome_profiles", "action": "enable"})
+    assert result["official"]["status"] == "failed"
+    assert all("enable" not in call for call in hermes.calls)
+
+
 PROFILE_LIST = """
  Profile          Model                        Gateway      Alias        Distribution
  ────    ────    ────

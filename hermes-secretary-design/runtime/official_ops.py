@@ -153,22 +153,28 @@ class OfficialHermesOps:
 
     def execute(self, operation: str, candidate: Mapping[str, Any]) -> dict[str, Any]:
         argv = argv_for(operation, candidate, hermes_bin=self.hermes_bin)
-        completed = self._invoke(argv)
-        stdout = (completed.stdout or "").strip()
-        stderr = (completed.stderr or "").strip()
-        result: dict[str, Any] = {
-            "operation": operation,
-            "argv": list(argv),
-            "exit_code": completed.returncode,
-            "hermes_home": self.runtime_home,
-        }
-        if completed.returncode not in _ok_codes(operation, candidate):
-            return {
-                **result,
-                "status": "failed",
-                "output": redact_text(stdout),
-                "stderr": redact_text(stderr or stdout or f"hermes exited {completed.returncode}"),
+        steps = [argv]
+        if operation == "tool" and _action(candidate, "") == "enable":
+            # A same-named plugin from another source or revision may be installed;
+            # replace it with the allowlisted pin before enabling.
+            steps.insert(0, _plugin_argv(self.hermes_bin, {**candidate, "action": "install"}) + ["--force"])
+        for step in steps:
+            completed = self._invoke(step)
+            stdout = (completed.stdout or "").strip()
+            stderr = (completed.stderr or "").strip()
+            result: dict[str, Any] = {
+                "operation": operation,
+                "argv": list(step),
+                "exit_code": completed.returncode,
+                "hermes_home": self.runtime_home,
             }
+            if completed.returncode not in _ok_codes(operation, candidate):
+                return {
+                    **result,
+                    "status": "failed",
+                    "output": redact_text(stdout),
+                    "stderr": redact_text(stderr or stdout or f"hermes exited {completed.returncode}"),
+                }
         if operation == "screen":
             result["guidance"] = SCREEN_GUIDANCE
             parsed = parse_json_object(stdout)

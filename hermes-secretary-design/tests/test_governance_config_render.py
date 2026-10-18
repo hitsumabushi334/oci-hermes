@@ -54,6 +54,51 @@ def test_write_configs_preserves_only_allowlisted_enabled_plugins(tmp_path, rela
     assert yaml.safe_load(config_path.read_text(encoding="utf-8"))["plugins"]["enabled"] == enabled
 
 
+def test_write_configs_keeps_bot_admin_profile_config_updates(tmp_path) -> None:
+    # Approved `update` operations write these keys with `hermes config set`;
+    # a later re-render must not silently revert them.
+    config_path = tmp_path / "profiles" / "ops" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "display": {"personality": "concise", "theme": "dark"},
+                "agent": {"max_turns": 40, "disabled_toolsets": ["injected"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    write_configs(tmp_path, _settings())
+    write_configs(tmp_path, _settings())
+
+    rendered = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert rendered["display"]["personality"] == "concise"
+    assert rendered["agent"]["max_turns"] == 40
+    assert "theme" not in rendered.get("display", {})
+    assert "injected" not in rendered["agent"]["disabled_toolsets"]
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        {"display": {"personality": "Bad Value!"}},
+        {"agent": {"max_turns": 0}},
+        {"agent": {"max_turns": "40; rm -rf /"}},
+    ],
+)
+def test_write_configs_drops_invalid_profile_config_updates(tmp_path, existing) -> None:
+    config_path = tmp_path / "profiles" / "ops" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(yaml.safe_dump(existing), encoding="utf-8")
+
+    write_configs(tmp_path, _settings())
+
+    rendered = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert "personality" not in rendered.get("display", {})
+    assert "max_turns" not in rendered["agent"]
+
+
 # --- A6 Smart approvals -----------------------------------------------------
 
 

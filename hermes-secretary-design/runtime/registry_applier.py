@@ -251,8 +251,15 @@ def apply_restart_request(
     restart_cmd: Callable[[str], None] | None = None,
     is_active: Callable[[str], str] | None = None,
     gateway_status: Callable[[], str] | None = None,
+    ready_timeout: float = 90.0,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Restart an allowlisted unit and record the post-status result."""
+    """Restart an allowlisted unit and record the post-status result.
+
+    The unit is Type=simple, so systemd reports it active before Hermes has
+    loaded; readiness is polled until ``ready_timeout`` before failing.
+    """
     request = Path(request)
     finished = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
@@ -333,10 +340,27 @@ def apply_restart_request(
     active_fn = is_active or _active
     status_fn = gateway_status or _gateway
     post_status: dict[str, Any] = {}
-    try:
-        restart_fn(unit)
+    def _ready() -> tuple[str, str]:
         post_status["unit_active"] = active_fn(unit)
         post_status["gateway_status"] = status_fn()
+        unit_state = str(post_status["unit_active"] or "").strip().lower()
+        gateway_state = str(post_status["gateway_status"] or "").strip().lower()
+        return unit_state, gateway_state
+
+    def _healthy(unit_state: str, gateway_state: str) -> bool:
+        return (
+            unit_state == "active"
+            and "gateway is running" in gateway_state
+            and "gateway is not running" not in gateway_state
+        )
+
+    try:
+        restart_fn(unit)
+        deadline = clock() + ready_timeout
+        unit_active, gateway_text = _ready()
+        while not _healthy(unit_active, gateway_text) and clock() < deadline:
+            sleep(2.0)
+            unit_active, gateway_text = _ready()
     except Exception as exc:
         return _write_result(
             request,
@@ -348,8 +372,6 @@ def apply_restart_request(
                 "post_status": post_status,
             },
         )
-    unit_active = str(post_status.get("unit_active") or "").strip().lower()
-    gateway_text = str(post_status.get("gateway_status") or "").strip().lower()
     if unit_active != "active":
         return _write_result(
             request,

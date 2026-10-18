@@ -23,6 +23,8 @@ _AUTHORIZATION = re.compile(
     r'''(?i)(\bauthorization["']?\s*[:=]\s*["']?[a-z][a-z0-9_-]*\s+)'''
     r'''((?:[a-z][a-z0-9_-]*\s*=\s*(?:\\".*?\\"|"[^"]*"|'[^']*'|[^\s,"'{}]+)(?:,\s*)?)+|[^\s"',;{}]+)'''
 )
+# A Cookie header carries several name=value credentials; mask its whole value.
+_COOKIE_HEADER = re.compile(r'''(?i)(\b(?:set-)?cookie["']?\s*:\s*["']?)([^\r\n"'=]+=[^\r\n"']+)''')
 _TOKEN_PATTERNS = (
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
@@ -45,6 +47,7 @@ def contains_secret_text(text: str) -> bool:
         return False
     return bool(
         _AUTHORIZATION.search(text)
+        or _COOKIE_HEADER.search(text)
         or _URL_USERINFO.search(text)
         or _ASSIGNMENT.search(text)
         or any(pattern.search(text) for pattern in _TOKEN_PATTERNS)
@@ -55,6 +58,7 @@ def redact_text(value: str) -> str:
     """Mask credential-shaped substrings in a single text blob."""
     text = str(value or "")
     text = _AUTHORIZATION.sub(r"\1[REDACTED]", text)
+    text = _COOKIE_HEADER.sub(r"\1[REDACTED]", text)
     text = _URL_USERINFO.sub(r"\1[REDACTED]@", text)
     for pattern in _TOKEN_PATTERNS:
         text = pattern.sub("[REDACTED]", text)

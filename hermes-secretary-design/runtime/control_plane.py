@@ -563,7 +563,8 @@ class ControlPlane:
             if not GIT_SHA_RE.fullmatch(pin["ref"]):
                 raise ControlPlaneError(f"plugin {plugin!r} is not pinned to a 40-character commit SHA")
             action = str(normalized.get("action") or "").strip().lower()
-            if action == "install":
+            # enable reinstalls the pin first (official_ops), so bind it too.
+            if action in {"install", "enable"}:
                 if "identifier" in normalized and normalized["identifier"] != pin["identifier"]:
                     raise ControlPlaneError("plugin identifier is not on the allowlist")
                 if "ref" in normalized and normalized["ref"] != pin["ref"]:

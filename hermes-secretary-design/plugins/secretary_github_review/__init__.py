@@ -8,7 +8,13 @@ import subprocess
 from typing import Any
 
 from tools.registry import tool_error, tool_result
-from runtime.github_review import build_review_body, load_github_review_config, validate_github_review_config
+from runtime.github_review import (
+    gh_json,
+    build_review_body,
+    has_review_marker,
+    load_github_review_config,
+    validate_github_review_config,
+)
 from runtime.redact import redact_text
 
 _MARKER_RE = re.compile(r"<!--\s*oci-hermes-review\s+sha=[0-9a-fA-F]*\s*-->")
@@ -74,10 +80,9 @@ def github_review_post(args: dict[str, Any], **kwargs: Any) -> str:
         # A marker-only post would mark this head reviewed with no review text.
         if not _MARKER_RE.sub("", body).strip():
             raise ValueError("body must contain review text")
-        current = subprocess.run(
-            ["gh", "pr", "view", str(number), "--repo", repo, "--json", "headRefOid"],
-            capture_output=True, text=True, timeout=60, shell=False,
-        )
+        # Re-apply the pending-set rules here: prompt-injected PR text can steer
+        # the reviewer at another PR, and overlapping runs can race.
+        current = _gh_read(["gh", "pr", "view", str(number), "--repo", repo, "--json", "headRefOid,state,isDraft"])
         if current.returncode:
             return tool_error(_safe_error(current.stderr), status="error", success=False)
         document = json.loads(current.stdout)
@@ -86,8 +91,20 @@ def github_review_post(args: dict[str, Any], **kwargs: Any) -> str:
         head = document.get("headRefOid")
         if not isinstance(head, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", head):
             raise ValueError("gh returned invalid head SHA")
+        if not isinstance(document.get("state"), str) or not isinstance(document.get("isDraft"), bool):
+            raise ValueError("gh returned invalid pull request state")
+        if document["state"] != "OPEN":
+            return tool_result({"status": "skipped", "reason": "not_open"})
+        if document["isDraft"]:
+            return tool_result({"status": "skipped", "reason": "draft"})
         if head.lower() != sha.lower():
             return tool_result({"status": "skipped", "reason": "head_changed"})
+        listed = _gh_read(["gh", "api", "--paginate", f"repos/{repo}/pulls/{number}/reviews?per_page=100"])
+        if listed.returncode:
+            return tool_error(_safe_error(listed.stderr), status="error", success=False)
+        reviews = gh_json(lambda _argv: listed.stdout, [])
+        if has_review_marker(reviews, sha, reviewer_login=config["reviewer_login"]):
+            return tool_result({"status": "skipped", "reason": "already_reviewed"})
         posted = subprocess.run(
             ["gh", "pr", "review", str(number), "--repo", repo, "--comment", "--body-file", "-"],
             input=build_review_body(body, sha), capture_output=True, text=True,

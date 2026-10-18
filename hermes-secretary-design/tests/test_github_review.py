@@ -144,6 +144,23 @@ def test_cron_argv_fails_closed_when_discord_route_unresolved(tmp_path: Path) ->
         build_cron_argv(config, routes_path=routes)
 
 
+def test_cron_argv_rejects_a_route_bound_to_another_profile(tmp_path: Path) -> None:
+    # Review output carries attacker-controlled PR text; it must never land in a
+    # business or admin channel because of a typo or stale route name.
+    routes = tmp_path / "discord-routes.yml"
+    routes.write_text(
+        "schema_version: \"3.0.0\"\n"
+        "routes:\n"
+        "  - name: reviewer-channel\n"
+        "    chat_id: \"123456789012345678\"\n"
+        "    profile: bot_admin\n",
+        encoding="utf-8",
+    )
+    config = validate_github_review_config(_valid())
+    with pytest.raises(ValueError, match="reviewer"):
+        build_cron_argv(config, routes_path=routes)
+
+
 def test_cron_argv_log_deliver_skips_route_resolution(tmp_path: Path) -> None:
     routes = tmp_path / "discord-routes.yml"
     routes.write_text("schema_version: \"3.0.0\"\nroutes: []\n", encoding="utf-8")
@@ -377,18 +394,30 @@ def _load_review_plugin(monkeypatch):
     return module
 
 
+def _fake_gh(head: str, *, state: str = "OPEN", draft: bool = False, reviews=(), post_rc: int = 0, post_stderr: str = ""):
+    from types import SimpleNamespace
+
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if argv[1:3] == ["pr", "view"]:
+            out = json.dumps({"headRefOid": head, "state": state, "isDraft": draft})
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if argv[1] == "api":
+            return SimpleNamespace(returncode=0, stdout=json.dumps(list(reviews)), stderr="")
+        return SimpleNamespace(returncode=post_rc, stdout="", stderr=post_stderr)
+
+    return runner, calls
+
+
 def test_review_post_uses_fixed_argv_stdin_and_registers_tool(monkeypatch) -> None:
     from types import SimpleNamespace
 
     plugin = _load_review_plugin(monkeypatch)
-    calls = []
     sha = "a" * 40
     body = "Review $(touch /tmp/unsafe)\n```sh\nexit\n```"
-
-    def runner(argv, **kwargs):
-        calls.append((argv, kwargs))
-        return SimpleNamespace(returncode=0, stdout=json.dumps({"headRefOid": sha}), stderr="")
-
+    runner, calls = _fake_gh(sha)
     monkeypatch.setattr(plugin.subprocess, "run", runner)
     registered = []
     plugin.register(SimpleNamespace(register_tool=lambda **kwargs: registered.append(kwargs)))
@@ -397,15 +426,52 @@ def test_review_post_uses_fixed_argv_stdin_and_registers_tool(monkeypatch) -> No
     handler = next(entry["handler"] for entry in registered if entry["name"] == "github_review_post")
     result = json.loads(handler({"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": body}))
     assert result["status"] == "posted"
-    assert calls[0][0] == ["gh", "pr", "view", "7", "--repo", "octo/hello.world", "--json", "headRefOid"]
-    assert calls[1][0] == ["gh", "pr", "review", "7", "--repo", "octo/hello.world", "--comment", "--body-file", "-"]
-    assert calls[1][1]["input"] == body + "\n\n<!-- oci-hermes-review sha=" + sha + " -->"
+    assert calls[0][0] == ["gh", "pr", "view", "7", "--repo", "octo/hello.world", "--json", "headRefOid,state,isDraft"]
+    assert calls[1][0] == ["gh", "api", "--paginate", "repos/octo/hello.world/pulls/7/reviews?per_page=100"]
+    assert calls[2][0] == ["gh", "pr", "review", "7", "--repo", "octo/hello.world", "--comment", "--body-file", "-"]
+    assert calls[2][1]["input"] == body + "\n\n<!-- oci-hermes-review sha=" + sha + " -->"
     for _, kwargs in calls:
         assert kwargs.get("shell", False) is False
         assert kwargs["timeout"] > 0
     calls.clear()
     handler({"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": body + "\n\n<!-- oci-hermes-review sha=" + sha + " -->"})
-    assert calls[1][1]["input"].count("<!-- oci-hermes-review") == 1
+    assert calls[2][1]["input"].count("<!-- oci-hermes-review") == 1
+
+
+@pytest.mark.parametrize(
+    ("view", "reason"),
+    [({"state": "CLOSED"}, "not_open"), ({"state": "MERGED"}, "not_open"), ({"draft": True}, "draft")],
+)
+def test_review_post_skips_ineligible_pull_requests(monkeypatch, view, reason) -> None:
+    # A prompt-injected PR can steer the reviewer at another PR; the posting
+    # boundary re-applies the pending-set rules itself.
+    plugin = _load_review_plugin(monkeypatch)
+    runner, calls = _fake_gh("a" * 40, **view)
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    args = {"repo": "octo/hello.world", "number": 7, "head_sha": "a" * 40, "body": "review"}
+    assert json.loads(plugin.github_review_post(args)) == {"status": "skipped", "reason": reason}
+    assert all(argv[1:3] != ["pr", "review"] for argv, _ in calls)
+
+
+def test_review_post_skips_a_head_already_reviewed_by_the_trusted_login(monkeypatch) -> None:
+    plugin = _load_review_plugin(monkeypatch)
+    sha = "a" * 40
+    marker = "<!-- oci-hermes-review sha=" + sha + " -->"
+    runner, calls = _fake_gh(sha, reviews=[{"user": {"login": "oci-hermes-bot"}, "body": "old\n" + marker}])
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    args = {"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": "review"}
+    assert json.loads(plugin.github_review_post(args)) == {"status": "skipped", "reason": "already_reviewed"}
+    assert all(argv[1:3] != ["pr", "review"] for argv, _ in calls)
+
+
+def test_review_post_ignores_markers_from_untrusted_logins(monkeypatch) -> None:
+    plugin = _load_review_plugin(monkeypatch)
+    sha = "a" * 40
+    marker = "<!-- oci-hermes-review sha=" + sha + " -->"
+    runner, _calls = _fake_gh(sha, reviews=[{"user": {"login": "attacker"}, "body": marker}])
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    args = {"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": "review"}
+    assert json.loads(plugin.github_review_post(args))["status"] == "posted"
 
 
 @pytest.mark.parametrize("override", [
@@ -431,7 +497,8 @@ def test_review_post_skips_changed_head_and_redacts_errors(monkeypatch) -> None:
 
     def changed(argv, **kwargs):
         calls.append(argv)
-        return SimpleNamespace(returncode=0, stdout=json.dumps({"headRefOid": "b" * 40}), stderr="")
+        out = json.dumps({"headRefOid": "b" * 40, "state": "OPEN", "isDraft": False})
+        return SimpleNamespace(returncode=0, stdout=out, stderr="")
 
     monkeypatch.setattr(plugin.subprocess, "run", changed)
     assert json.loads(plugin.github_review_post(args))["status"] == "skipped"
@@ -450,18 +517,11 @@ def test_review_post_normalizes_hex_sha_and_redacts_post_failures(monkeypatch) -
     plugin = _load_review_plugin(monkeypatch)
     token = "opaque-token-from-environment"
     monkeypatch.setenv("GH_TOKEN", token)
-    calls = []
-
-    def runner(argv, **kwargs):
-        calls.append((argv, kwargs))
-        if argv[2] == "view":
-            return SimpleNamespace(returncode=0, stdout=json.dumps({"headRefOid": "a" * 40}), stderr="")
-        return SimpleNamespace(returncode=1, stdout="", stderr="failed " + token)
-
+    runner, calls = _fake_gh("a" * 40, post_rc=1, post_stderr="failed " + token)
     monkeypatch.setattr(plugin.subprocess, "run", runner)
     result = plugin.github_review_post({"repo": "octo/hello.world", "number": 1, "head_sha": "A" * 40, "body": "review"})
-    assert len(calls) == 2
-    assert "sha=" + "a" * 40 in calls[1][1]["input"]
+    assert len(calls) == 3
+    assert "sha=" + "a" * 40 in calls[2][1]["input"]
     assert "error" in json.loads(result)
     assert token not in result
 

@@ -148,6 +148,10 @@ def _resolve_discord_chat_id(
             continue
         if entry.get("enabled", True) is False:
             raise ValueError(f"discord_route {route_name!r} is disabled in discord-routes.yml")
+        if entry.get("profile") != REVIEWER_PROFILE:
+            raise ValueError(
+                f"discord_route {route_name!r} is not bound to the {REVIEWER_PROFILE} profile"
+            )
         chat_id = entry.get("chat_id")
         if not isinstance(chat_id, str) or not CHANNEL_ID_RE.fullmatch(chat_id):
             raise ValueError(
@@ -294,7 +298,7 @@ def select_pending_pull_requests(
     return pending
 
 
-def _gh_json(runner: Any, argv: list[str]) -> list[Any]:
+def gh_json(runner: Any, argv: list[str]) -> list[Any]:
     """Parse one JSON array, or the concatenated per-page arrays of ``--paginate``."""
     text = runner(argv)
     if not isinstance(text, str):
@@ -336,7 +340,7 @@ def list_pending_reviews(
     validated = validate_github_review_config(config)
     result: list[dict[str, Any]] = []
     for repo in validated["repositories"]:
-        pages = _gh_json(
+        pages = gh_json(
             run,
             ["gh", "api", "--paginate", f"repos/{repo}/pulls?state=open&per_page=100"],
         )
@@ -356,7 +360,7 @@ def list_pending_reviews(
                     raise ValueError("pull request number must be an integer")
                 # Reviews are listed oldest first; read every page so the newest
                 # marker is never missed (a miss would re-post every run).
-                reviews[number] = _gh_json(
+                reviews[number] = gh_json(
                     run,
                     ["gh", "api", "--paginate", f"repos/{repo}/pulls/{number}/reviews?per_page=100"],
                 )
