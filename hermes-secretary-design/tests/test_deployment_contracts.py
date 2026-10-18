@@ -61,14 +61,24 @@ def test_opencodex_unit_is_part_of_primary_systemd_set() -> None:
     assert "opencodex-gateway" not in opencodex
 
 
-def test_install_script_bot_desktop_install_is_opt_in() -> None:
+def test_install_script_provisions_bot_desktop_for_enabled_profiles() -> None:
+    # config/bot_desktop.yml enables profiles by default, so a default install
+    # must provision their packages; INSTALL_BOT_DESKTOP=0 is the explicit opt-out.
     text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
-    guard = 'if [[ "${INSTALL_BOT_DESKTOP:-0}" == "1" ]]; then'
+    probe = 'BOT_DESKTOP_PROFILE_COUNT="$('
+    guard = (
+        'if [[ "${INSTALL_BOT_DESKTOP:-auto}" == "1" || '
+        '( "${INSTALL_BOT_DESKTOP:-auto}" == "auto" && "${BOT_DESKTOP_PROFILE_COUNT}" != "0" ) ]]; then'
+    )
+    assert text.count(probe) == 1
+    probe_block = text[text.index(probe) : text.index(guard)]
+    assert "bot_desktop.yml" in probe_block and "enabled_profiles" in probe_block
     assert text.count(guard) == 1
     assert text.count("computer-use screen install") == 1
-    assert text.index(guard) < text.index("computer-use screen install -y")
     block = text[text.index(guard) :]
     assert block.split("\nfi\n", 1)[0].count("computer-use screen install -y") == 1
+    env_example = (ROOT / "deployment" / "oci" / "gateway.env.example").read_text(encoding="utf-8")
+    assert "INSTALL_BOT_DESKTOP" in env_example
 
 
 def test_install_script_requires_supermemory_key_when_opted_in() -> None:

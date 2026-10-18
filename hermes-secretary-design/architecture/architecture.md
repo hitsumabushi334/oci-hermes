@@ -154,7 +154,7 @@ System Prompt、Tool の一覧と順序、MCP、Skill、Profile の Toolset、mo
 | Handoff | 切り替え時だけ送る上限付きの受け渡し文脈 |
 | Shared Reference Registry | Cross-Bot Resource Identity 専用。会話履歴は保存しない |
 
-Routing State と transcript（Jev の判定と handoff に使う直近ターン）は、Router プロセスのメモリにだけ置く（最大 512 スレッド、古いものから忘れる）。Hermes 0.21.6 には、このフックから安全に書ける session metadata の公開 API がない。`hermes send` は投稿を General の session へ mirror しない。`gateway.mirror.mirror_to_session` は state.db の SQLite へ直接書く内部関数である。このため Hermes の state.db には書かない。再起動すると担当の固定と handoff 用の直近ターンは消え、次の投稿は担当なしから始まる。
+Routing State と transcript（Jev の判定と handoff に使う直近ターン）は、Router プロセスのメモリに置く（最大 512 スレッド、古いものから忘れる）。Hermes 0.21.6 には、このフックから安全に書ける session metadata の公開 API がない。`hermes send` は投稿を General の session へ mirror しない。`gateway.mirror.mirror_to_session` は state.db の SQLite へ直接書く内部関数である。このため Hermes の state.db には書かない。代わりに Routing State（担当メタデータだけ。本文は含めない）を Router 専用の SQLite `$HERMES_HOME/secretary_router/state.db`（`SECRETARY_ROUTER_STATE_DB` で変更可、gateway ユーザー所有）へ書き込み、再起動後も `state_ttl_seconds`（既定 7 日、最大 4096 スレッド）の間は担当の固定を復元する。読めない・スキーマが違うファイルは `state.db.corrupt-<ts>` へ退避して作り直す。ファイルを消すと全スレッドの担当がリセットされる。handoff 用の直近ターンは再起動で消える。`HERMES_HOME` が無い・DB が使えない場合はプロセス内だけで保持する。
 
 ## Persona
 

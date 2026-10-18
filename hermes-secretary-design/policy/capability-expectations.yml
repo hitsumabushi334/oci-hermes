@@ -144,7 +144,7 @@ profiles:
   reviewer:
     expected_tools:
       time: true
-      terminal: true
+      terminal: false
       calendar: false
       gmail: false
       browser: false

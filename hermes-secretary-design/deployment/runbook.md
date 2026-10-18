@@ -245,16 +245,14 @@ profile. Hermes ships no dedicated code-review skill; the bundled
    `<!-- oci-hermes-review sha=<head_sha> -->`; the pre-run script excludes a
    PR whose current head SHA already carries the marker (state lives on GitHub).
 
-Posting uses reviewer-only `github_review_post`, a non-shell tool with fixed
-comment-only argv, repository validation and a current-head check. Cron's
-`cron_mode: deny` and empty command allowlist are unchanged; no shell approval
-bypass is needed. Known risk (accepted): read commands in `secretary_github_cli`
-still use Hermes terminal; the alias is not a hard fixed-command wrapper. The fixed-command contract (no merge, push, approve,
-request-changes, or file edits) is therefore enforced by skill instructions
-plus the least-privilege token, not by a hard tool-level deny of arbitrary
-shell. Pull requests: write can still technically approve or merge-queue
-through the API; keep branch protection and required human review on every
-allowlisted repository.
+The reviewer has no terminal. It reads PRs with `github_pr_view` and
+`github_pr_diff` and posts with `github_review_post`: reviewer-only non-shell
+tools with fixed argv, repository allowlist validation, integer PR numbers and
+(for posting) a current-head check. Prompt-injected PR text therefore cannot run
+other commands or read `GH_TOKEN`. Cron's `cron_mode: deny` and empty command
+allowlist are unchanged; no shell approval bypass is needed. Pull requests:
+write can still technically approve or merge-queue through the API; keep
+branch protection and required human review on every allowlisted repository.
 
 ## Verification
 

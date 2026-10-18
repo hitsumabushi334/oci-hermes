@@ -676,9 +676,6 @@ def _render_toolset_name(
             return "secretary_time"
         if plugin == "secretary_bridge":
             return "secretary_bridge"
-        render_as = str(catalog_entry.get("render_as", "")).strip()
-        if render_as:
-            return render_as
     return toolset_id
 
 

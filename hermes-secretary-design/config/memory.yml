@@ -42,5 +42,8 @@ auto_capture_denied_profiles:
   - ops
   - reviewer
 # Profiles fully isolated from shared memory (no provider rendered).
+# reviewer reads attacker-controlled PR text and posts publicly, so provider
+# auto-recall must not hand it shared facts.
 excluded_profiles:
   - discussion_moa
+  - reviewer

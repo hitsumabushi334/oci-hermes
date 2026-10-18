@@ -240,8 +240,9 @@ def test_reviewer_policy_has_no_business_or_write_capabilities() -> None:
 def test_reviewer_toolsets_are_minimal() -> None:
     toolsets = _yaml("config/toolsets.yml")
     policy = toolsets["profile_toolsets"]["reviewer"]
-    assert set(policy["allow"]) <= {"secretary_current_datetime", "secretary_github_cli", "secretary_github_review"}
+    assert set(policy["allow"]) <= {"secretary_current_datetime", "secretary_github_review"}
     assert "terminal" not in toolsets["toolset_catalog"]
+    assert "secretary_github_cli" not in toolsets["toolset_catalog"]
     assert "terminal" not in policy["allow"]
     for forbidden in (
         "secretary_bridge",
@@ -263,7 +264,9 @@ def test_reviewer_toolsets_are_minimal() -> None:
     assert "shared-reference" not in " ".join(policy["credential_scopes"])
 
 
-def test_reviewer_profile_renders_terminal_only_for_reviewer(tmp_path: Path) -> None:
+def test_no_profile_renders_the_generic_terminal(tmp_path: Path) -> None:
+    # PR text is attacker-controlled; the reviewer reads PRs through fixed-argv
+    # tools only, so no profile (reviewer included) gets a shell.
     from runtime.config import RuntimeSettings, render_profile_configs
 
     rendered = render_profile_configs(
@@ -273,23 +276,21 @@ def test_reviewer_profile_renders_terminal_only_for_reviewer(tmp_path: Path) -> 
             calendar_channel_id="calendar-1",
         )
     )
-    assert "terminal" in rendered["reviewer"]["toolsets"]
-    assert "secretary_github_cli" not in rendered["reviewer"]["toolsets"]
+    assert "secretary_github_review" in rendered["reviewer"]["toolsets"]
     for profile_id, config in rendered.items():
-        if profile_id != "reviewer":
-            assert "terminal" not in config["toolsets"], profile_id
+        assert "terminal" not in config["toolsets"], profile_id
 
 
-def test_reviewer_excluded_from_supermemory_auto_capture(
+def test_reviewer_is_isolated_from_shared_memory_recall(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The reviewer reads attacker-controlled PR text and posts publicly, so
+    # provider auto-recall must not feed it shared-memory facts.
     monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
     memory = _yaml("config/memory.yml")
-    assert "reviewer" in memory["auto_capture_denied_profiles"]
     from runtime.config import load_profiles_doc, supermemory_profile_settings
 
-    settings = supermemory_profile_settings("reviewer", memory, load_profiles_doc())
-    assert settings is not None and settings["auto_capture"] is False
+    assert supermemory_profile_settings("reviewer", memory, load_profiles_doc()) is None
 
 
 def test_reviewer_permissions_deny_merge_and_approve() -> None:
@@ -311,14 +312,14 @@ def test_skill_declares_marker_contract_and_forbids_writes() -> None:
     assert text.startswith("---\n")
     assert "name: github-pr-review" in text
     assert "<!-- oci-hermes-review sha=<head_sha> -->" in text
-    for command in (
-        'gh api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100"',
-        "gh pr view",
-        "gh pr diff",
-        'gh api --paginate "repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100"',
+    for tool in (
+        "github_pr_view(repo, number)",
+        "github_pr_diff(repo, number)",
         "github_review_post(repo, number, head_sha, body)",
     ):
-        assert command in text
+        assert tool in text
+    # The reviewer has no shell, so the skill must not instruct shell `gh` reads.
+    assert "gh api --paginate" not in text
     # Cron denies heredocs: posting must use the fixed plugin, not terminal.
     assert "HERMES_REVIEW_EOF" not in text
     assert "<temp-path>" not in text
@@ -391,8 +392,9 @@ def test_review_post_uses_fixed_argv_stdin_and_registers_tool(monkeypatch) -> No
     monkeypatch.setattr(plugin.subprocess, "run", runner)
     registered = []
     plugin.register(SimpleNamespace(register_tool=lambda **kwargs: registered.append(kwargs)))
-    assert [entry["name"] for entry in registered] == ["github_review_post"]
-    handler = registered[0]["handler"]
+    assert {entry["name"] for entry in registered} == {"github_review_post", "github_pr_view", "github_pr_diff"}
+    assert {entry["toolset"] for entry in registered} == {"secretary_github_review"}
+    handler = next(entry["handler"] for entry in registered if entry["name"] == "github_review_post")
     result = json.loads(handler({"repo": "octo/hello.world", "number": 7, "head_sha": sha, "body": body}))
     assert result["status"] == "posted"
     assert calls[0][0] == ["gh", "pr", "view", "7", "--repo", "octo/hello.world", "--json", "headRefOid"]
@@ -491,3 +493,65 @@ def test_review_post_timeout_never_echoes_subprocess_exception(monkeypatch) -> N
     result = plugin.github_review_post({"repo": "octo/hello.world", "number": 1, "head_sha": "a" * 40, "body": "review"})
     assert "error" in json.loads(result)
     assert "secret-error-output" not in result
+
+
+def test_pr_read_tools_use_fixed_argv(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    plugin = _load_review_plugin(monkeypatch)
+    calls = []
+    view = {"number": 7, "title": "t", "body": "b", "headRefOid": "a" * 40,
+            "baseRefName": "main", "author": {"login": "x"}}
+
+    def runner(argv, **kwargs):
+        calls.append((argv, kwargs))
+        out = json.dumps(view) if argv[2] == "view" else "diff --git a/x b/x\n"
+        return SimpleNamespace(returncode=0, stdout=out, stderr="")
+
+    monkeypatch.setattr(plugin.subprocess, "run", runner)
+    args = {"repo": "octo/hello.world", "number": 7}
+    assert json.loads(plugin.github_pr_view(args)) == view
+    assert json.loads(plugin.github_pr_diff(args)) == {"diff": "diff --git a/x b/x\n", "truncated": False}
+    assert calls[0][0] == [
+        "gh", "pr", "view", "7", "--repo", "octo/hello.world",
+        "--json", "number,title,body,headRefOid,baseRefName,author",
+    ]
+    assert calls[1][0] == ["gh", "pr", "diff", "7", "--repo", "octo/hello.world"]
+    for _, kwargs in calls:
+        assert kwargs.get("shell", False) is False
+        assert kwargs["timeout"] > 0
+
+
+def test_pr_read_tools_reject_unlisted_repos_and_extra_args(monkeypatch) -> None:
+    plugin = _load_review_plugin(monkeypatch)
+    calls = []
+    monkeypatch.setattr(plugin.subprocess, "run", lambda *a, **k: calls.append(a))
+    for tool in (plugin.github_pr_view, plugin.github_pr_diff):
+        for bad in (
+            {"repo": "evil/repo", "number": 7},
+            {"repo": "octo/hello.world", "number": "7"},
+            {"repo": "octo/hello.world", "number": 0},
+            {"repo": "octo/hello.world", "number": 7, "extra": "--method=POST"},
+        ):
+            assert "error" in json.loads(tool(bad))
+    assert calls == []
+
+
+def test_pr_diff_is_size_capped_and_errors_are_redacted(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    plugin = _load_review_plugin(monkeypatch)
+    monkeypatch.setenv("GH_TOKEN", "ghp_secretvalue123")
+    big = "x" * (plugin.MAX_DIFF_CHARS + 10)
+    monkeypatch.setattr(
+        plugin.subprocess, "run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout=big, stderr=""),
+    )
+    result = json.loads(plugin.github_pr_diff({"repo": "octo/hello.world", "number": 7}))
+    assert result["truncated"] is True and len(result["diff"]) == plugin.MAX_DIFF_CHARS
+    monkeypatch.setattr(
+        plugin.subprocess, "run",
+        lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="bad ghp_secretvalue123"),
+    )
+    error = plugin.github_pr_view({"repo": "octo/hello.world", "number": 7})
+    assert "ghp_secretvalue123" not in error and "error" in json.loads(error)

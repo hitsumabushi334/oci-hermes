@@ -555,6 +555,7 @@ def main(argv: list[str] | None = None) -> int:
             timeout=300,
             user=args.gateway_user,
             group=args.gateway_user,
+            extra_groups=[],
         )
 
     def restart() -> None:

@@ -39,11 +39,11 @@
 - `discussion_moa` は isolated Hermes profile とし、`delegate_task`、`message_agent`、`message_specialist`、業務 credential、shared-reference write を持たない。
 - `state.db` は Hermes の所有物であり、oci-hermes の plugin・sidecar・policy layer は書き込みを行わない。
 
-## Known risk（accepted）: reviewer `terminal` / `gh`
+## reviewer の `gh` 実行経路
 
-`secretary_github_cli` は固定コマンドの `gh` wrapper だが、Hermes 上は terminal 実行経路として露出する。
-merge / push / approve / request-changes / 任意 shell の拒否は skill 指示と least-privilege `GH_TOKEN`
-（Contents: Read、Pull requests: Read and write）で担保し、tool 層の hard deny は置かない。
+reviewer は terminal を持たない。PR の読み取りは `github_pr_view` / `github_pr_diff`、投稿は
+`github_review_post` だけで行う。いずれも固定 argv・allowlist 検証付きの非シェル tool なので、
+PR 本文や差分によるプロンプトインジェクションでも任意コマンドの実行や `GH_TOKEN` の読み出しはできない。
 Pull requests: write は API 上 approve / merge-queue も可能なので、allowlist 全リポジトリで
 branch protection と必須 human review を維持する。詳細は `deployment/runbook.md` の
 Automatic GitHub PR review 節を正とする。

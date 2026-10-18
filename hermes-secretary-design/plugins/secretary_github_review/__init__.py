@@ -1,4 +1,4 @@
-"""Reviewer-only, fixed-argv GitHub comment review posting."""
+"""Reviewer-only, fixed-argv GitHub PR reads and comment review posting."""
 from __future__ import annotations
 
 import json
@@ -27,6 +27,25 @@ SCHEMA = {
         "required": ["repo", "number", "head_sha", "body"],
         "additionalProperties": False,
     },
+}
+
+MAX_DIFF_CHARS = 200_000
+_VIEW_FIELDS = "number,title,body,headRefOid,baseRefName,author"
+_PR_PARAMETERS = {
+    "type": "object",
+    "properties": {"repo": {"type": "string"}, "number": {"type": "integer", "minimum": 1}},
+    "required": ["repo", "number"],
+    "additionalProperties": False,
+}
+VIEW_SCHEMA = {
+    "name": "github_pr_view",
+    "description": "Read the metadata (title, body, head SHA, base, author) of an allowlisted PR.",
+    "parameters": _PR_PARAMETERS,
+}
+DIFF_SCHEMA = {
+    "name": "github_pr_diff",
+    "description": "Read the unified diff of an allowlisted PR (size-capped).",
+    "parameters": _PR_PARAMETERS,
 }
 
 
@@ -82,5 +101,49 @@ def github_review_post(args: dict[str, Any], **kwargs: Any) -> str:
         return tool_error("review posting failed: " + type(exc).__name__, status="error", success=False)
 
 
+def _pr_target(args: Any) -> tuple[str, int]:
+    if not isinstance(args, dict) or set(args) != {"repo", "number"}:
+        raise ValueError("only repo and number are allowed")
+    config = validate_github_review_config(load_github_review_config())
+    repo, number = args["repo"], args["number"]
+    if not isinstance(repo, str) or repo not in config["repositories"]:
+        raise ValueError("repository is not allowlisted")
+    if type(number) is not int or number <= 0:
+        raise ValueError("number must be a positive integer")
+    return repo, number
+
+
+def _gh_read(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=60, shell=False)
+
+
+def github_pr_view(args: dict[str, Any], **kwargs: Any) -> str:
+    try:
+        repo, number = _pr_target(args)
+        result = _gh_read(["gh", "pr", "view", str(number), "--repo", repo, "--json", _VIEW_FIELDS])
+        if result.returncode:
+            return tool_error(_safe_error(result.stderr), status="error", success=False)
+        document = json.loads(result.stdout)
+        if not isinstance(document, dict):
+            raise ValueError("gh returned invalid view response")
+        return tool_result(document)
+    except (ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
+        return tool_error("pr view failed: " + type(exc).__name__, status="error", success=False)
+
+
+def github_pr_diff(args: dict[str, Any], **kwargs: Any) -> str:
+    try:
+        repo, number = _pr_target(args)
+        result = _gh_read(["gh", "pr", "diff", str(number), "--repo", repo])
+        if result.returncode:
+            return tool_error(_safe_error(result.stderr), status="error", success=False)
+        diff = result.stdout
+        return tool_result({"diff": diff[:MAX_DIFF_CHARS], "truncated": len(diff) > MAX_DIFF_CHARS})
+    except (ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
+        return tool_error("pr diff failed: " + type(exc).__name__, status="error", success=False)
+
+
 def register(ctx) -> None:
     ctx.register_tool(name="github_review_post", toolset="secretary_github_review", schema=SCHEMA, handler=github_review_post)
+    ctx.register_tool(name="github_pr_view", toolset="secretary_github_review", schema=VIEW_SCHEMA, handler=github_pr_view)
+    ctx.register_tool(name="github_pr_diff", toolset="secretary_github_review", schema=DIFF_SCHEMA, handler=github_pr_diff)

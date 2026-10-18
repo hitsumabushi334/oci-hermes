@@ -22,52 +22,31 @@ _MAX_MESSAGE_LEN = 200
 _UNMERGED_CODES = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        STILL_ACTIVE = 259
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not handle:
-            return False
-        try:
-            exit_code = ctypes.c_ulong()
-            if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) == 0:
-                return False
-            return int(exit_code.value) == STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
+def _try_lock(fd: int) -> bool:
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         return False
-    except PermissionError:
-        return True
     return True
 
 
-def _read_lock_owner(lock_path: Path) -> int | None:
-    try:
-        raw = lock_path.read_text(encoding="ascii", errors="ignore").strip()
-    except OSError:
-        return None
-    if not raw.isdigit():
-        return None
-    return int(raw)
+def _unlock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
 
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
 
-def _remove_own_lock(lock_path: Path, owner_pid: int) -> None:
-    current = _read_lock_owner(lock_path)
-    if current is not None and current != owner_pid:
-        return
-    try:
-        lock_path.unlink(missing_ok=True)
-    except OSError:
-        pass
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 _COMMON = {"type": "object", "additionalProperties": False}
 SCHEMAS: dict[str, dict[str, Any]] = {
@@ -215,34 +194,22 @@ def _lock_dir(vault: Path) -> Path:
 @contextmanager
 def _vault_lock(vault: Path) -> Iterator[None]:
     # Inside the Git dir the lock is invisible to `git status`/`git add`, so a
-    # sync never commits or pushes it.
+    # sync never commits or pushes it. An OS lock dies with its holder, so a
+    # crashed gateway never leaves a lock behind (a recorded PID could be reused).
     lock_path = _lock_dir(vault) / _LOCK_NAME
-    owner_pid = os.getpid()
-    deadline = time.time() + _LOCK_STALE_SECONDS
-    while True:
-        try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            try:
-                os.write(fd, str(owner_pid).encode("ascii", errors="ignore"))
-            finally:
-                os.close(fd)
-            break
-        except FileExistsError:
-            if time.time() >= deadline:
-                raise TimeoutError("vault lock timed out")
-            owner = _read_lock_owner(lock_path)
-            # Never steal a live owner's lock. Only reclaim a dead/unreadable token.
-            if owner is None or not _pid_alive(owner):
-                _remove_own_lock(lock_path, owner if owner is not None else -1)
-                # If still present after reclaim attempt and deadline not hit, wait.
-                if lock_path.exists() and (owner is None or _pid_alive(owner)):
-                    time.sleep(0.05)
-                continue
-            time.sleep(0.05)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        yield
+        deadline = time.monotonic() + _LOCK_STALE_SECONDS
+        while not _try_lock(fd):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("vault lock timed out")
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _unlock(fd)
     finally:
-        _remove_own_lock(lock_path, owner_pid)
+        os.close(fd)
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:

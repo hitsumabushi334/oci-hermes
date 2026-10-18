@@ -273,9 +273,8 @@ profiles:
     discord_bindings: []
   # Automatic GitHub PR review (Hermes Cron + github-pr-review Skill). Read-only
   # except review comments; no business credentials, no shared-reference write,
-  # no delegation, never a target of other profiles. Risk: `gh` needs the
-  # `terminal` toolset, so the fixed-command contract is enforced by the Skill
-  # and a least-privilege fine-grained GH_TOKEN, not by a tool-level allowlist.
+  # no delegation, never a target of other profiles. No terminal: PR reads and
+  # posts go through the fixed-argv secretary_github_review tools only.
   reviewer:
     display_name: PR Reviewer
     role: specialist

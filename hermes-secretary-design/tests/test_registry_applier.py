@@ -421,6 +421,7 @@ def test_main_regenerates_config_as_unprivileged_gateway_user(
     assert "runtime.config" in argv
     assert kwargs.get("user") == "hermes"
     assert kwargs.get("group") == "hermes"
+    assert kwargs.get("extra_groups") == []
 
 
 def test_process_spool_rejects_restart_when_verify_restart_denies(

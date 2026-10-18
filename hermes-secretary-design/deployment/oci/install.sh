@@ -298,11 +298,23 @@ PY
   fi
 fi
 
-# Opt-in (default off): install the Bot Desktop system packages (TigerVNC + Xfce
-# core) for profiles listed in config/bot_desktop.yml. Runs as the installing
-# (root) user because the package manager needs privileges; it only installs
-# packages, no profile state is created. Starting screens stays a runtime concern.
-if [[ "${INSTALL_BOT_DESKTOP:-0}" == "1" ]]; then
+# Install the Bot Desktop system packages (TigerVNC + Xfce core) whenever
+# config/bot_desktop.yml enables a profile (INSTALL_BOT_DESKTOP=auto, default);
+# INSTALL_BOT_DESKTOP=0 skips and =1 forces. Runs as the installing (root) user
+# because the package manager needs privileges; it only installs packages, no
+# profile state is created. Starting screens stays a runtime concern.
+BOT_DESKTOP_PROFILE_COUNT="$(
+  "${PYTHON_BIN}" - "${DESIGN_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+doc = yaml.safe_load((Path(sys.argv[1]) / "config" / "bot_desktop.yml").read_text(encoding="utf-8")) or {}
+print(len(doc.get("enabled_profiles") or []))
+PY
+)"
+if [[ "${INSTALL_BOT_DESKTOP:-auto}" == "1" || ( "${INSTALL_BOT_DESKTOP:-auto}" == "auto" && "${BOT_DESKTOP_PROFILE_COUNT}" != "0" ) ]]; then
   HERMES_HOME="${HERMES_HOME}" "${HERMES_BIN}" computer-use screen install -y
 fi
 

@@ -276,25 +276,21 @@ def test_librarian_sync_divergent_histories_returns_conflict(monkeypatch, tmp_pa
     assert len(parents) == 2  # sha + one parent => not a merge
 
 
-def test_vault_lock_does_not_steal_live_owner_lock(monkeypatch, tmp_path: Path) -> None:
-    """A waiter must time out without unlinking a live owner's lock file."""
+def test_vault_lock_reclaims_crash_leftover_even_if_its_pid_is_reused(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A lock left by a crashed gateway must not block forever once its PID is reused."""
     plugin = _load(monkeypatch, tmp_path)
-    monkeypatch.setattr(plugin, "_LOCK_STALE_SECONDS", 0.2)
-    lock_path = tmp_path / plugin._LOCK_NAME
-    lock_path.write_text(str(os.getpid()), encoding="ascii")
-    # Make the lock look stale by age while the PID is still alive.
-    past = time.time() - 10_000
-    os.utime(lock_path, (past, past))
-    with pytest.raises(TimeoutError):
-        with plugin._vault_lock(tmp_path):
-            pass
-    assert lock_path.exists()
-    assert lock_path.read_text(encoding="ascii") == str(os.getpid())
+    monkeypatch.setattr(plugin, "_LOCK_STALE_SECONDS", 0.5)
+    # The recorded PID is alive (this process), but nobody holds the lock.
+    (tmp_path / plugin._LOCK_NAME).write_text(str(os.getpid()), encoding="ascii")
+    with plugin._vault_lock(tmp_path):
+        pass
 
 
-def test_vault_lock_owner_only_removes_own_lock(monkeypatch, tmp_path: Path) -> None:
+def test_vault_lock_waits_for_a_live_holder(monkeypatch, tmp_path: Path) -> None:
     plugin = _load(monkeypatch, tmp_path)
-    lock_path = tmp_path / plugin._LOCK_NAME
+    monkeypatch.setattr(plugin, "_LOCK_STALE_SECONDS", 0.3)
     entered = threading.Event()
     release = threading.Event()
 
@@ -306,13 +302,13 @@ def test_vault_lock_owner_only_removes_own_lock(monkeypatch, tmp_path: Path) -> 
     thread = threading.Thread(target=holder)
     thread.start()
     assert entered.wait(timeout=2)
-    # Simulate another writer replacing the lock token while the first holder is inside.
-    foreign_token = "999999"
-    lock_path.write_text(foreign_token, encoding="ascii")
+    with pytest.raises(TimeoutError):
+        with plugin._vault_lock(tmp_path):
+            pass
     release.set()
     thread.join(timeout=5)
-    assert lock_path.exists()
-    assert lock_path.read_text(encoding="ascii") == foreign_token
+    with plugin._vault_lock(tmp_path):
+        pass
 
 
 @pytest.mark.skipif(not _HAVE_GIT, reason="git not on PATH")
