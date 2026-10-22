@@ -827,8 +827,12 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
             encoding="utf-8",
         )
-        _write_supermemory_json(
-            profile_dir, supermemory_profile_settings(profile_id, memory_doc, profiles_doc)
+        memory_settings = supermemory_profile_settings(profile_id, memory_doc, profiles_doc)
+        _write_supermemory_json(profile_dir, memory_settings)
+        _sync_profile_env_secret(
+            profile_dir,
+            "SUPERMEMORY_API_KEY",
+            os.environ.get("SUPERMEMORY_API_KEY", "").strip() if memory_settings else None,
         )
 
 
@@ -841,6 +845,34 @@ def _write_supermemory_json(home: Path, settings: Mapping[str, Any] | None) -> N
     path.write_text(
         json.dumps(dict(settings), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+
+
+def _sync_profile_env_secret(home: Path, name: str, value: str | None) -> None:
+    """Set (or drop) ``name`` in ``<home>/.env`` and keep every other line.
+
+    A multiplexed gateway resolves a routed profile's ``get_secret()`` from that
+    profile's ``.env`` only, never from the gateway ``EnvironmentFile``.
+    """
+    if value is not None and ("\n" in value or "\r" in value):
+        raise ValueError(f"invalid newline in {name}")
+    path = home / ".env"
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.exists() else []
+    prefix = f"{name}="
+    kept = [
+        line
+        for line in lines
+        if not line.lstrip().removeprefix("export ").lstrip().startswith(prefix)
+    ]
+    if value:
+        if kept and not kept[-1].endswith("\n"):
+            kept[-1] += "\n"
+        kept.append(f"{prefix}{value}\n")
+    if kept == lines:
+        return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write("".join(kept))
+    os.chmod(path, 0o600)
 
 
 def main() -> int:

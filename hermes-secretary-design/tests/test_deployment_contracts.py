@@ -180,6 +180,27 @@ def test_governance_audit_path_is_created_and_writable() -> None:
         line.startswith("ReadWritePaths=") and f"/var/lib/hermes-secretary/{top}" in line
         for line in minimal.splitlines()
     )
+def test_github_review_ledger_is_created_and_writable() -> None:
+    """The reviewer cron pre-run script writes the ledger inside the gateway sandbox."""
+    from runtime.github_review import DEFAULT_PENDING_LEDGER
+
+    ledger_dir = DEFAULT_PENDING_LEDGER.parent.as_posix()
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    assert ledger_dir in install
+    assert any(
+        line.startswith("ReadWritePaths=") and ledger_dir in line.split("=", 1)[1].split()
+        for line in OCI_UNIT.read_text(encoding="utf-8").splitlines()
+    )
+
+
+def test_runbook_state_backup_is_owner_only() -> None:
+    runbook = (ROOT / "deployment" / "runbook.md").read_text(encoding="utf-8")
+    backup = runbook[runbook.index("1. Before upgrading") : runbook.index("2. Upgrade Hermes")]
+    # tar creates the archive with the caller's umask; root's 022 makes it world-readable.
+    assert "sudo sh -c 'umask 077 && tar -czf" in backup
+    assert "sudo tar -czf" not in backup
+
+
 def test_smoke_test_accepts_pi_repository_from_oci_hermes_checkout() -> None:
     smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
     install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")

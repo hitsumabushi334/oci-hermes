@@ -301,9 +301,12 @@ migrated `state.db` is therefore not a rollback; restore the backup instead.
    ```bash
    sudo systemctl stop hermes-secretary-minimal.service
    sudo -u hermes "${HERMES_BIN:-hermes}" backup -l pre-upgrade-$(date +%F)
-   sudo tar -czf /var/backups/hermes-secretary-$(date +%F).tgz \
-     /var/lib/hermes-secretary /opt/hermes-secretary
+   sudo sh -c 'umask 077 && tar -czf "/var/backups/hermes-secretary-$(date +%F).tgz" \
+     /var/lib/hermes-secretary /opt/hermes-secretary'
    ```
+
+   The `umask 077` keeps the archive at mode `0600`; without it root's default
+   umask makes the copy of private state world-readable.
 
    `hermes backup` covers the Hermes home (config, `state.db`, cron, auth,
    profile homes and the router sticky-state DB under `$HERMES_HOME`). The

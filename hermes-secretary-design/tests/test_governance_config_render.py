@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -233,6 +234,51 @@ def test_supermemory_json_policy_derives_auto_capture_from_classification(
         path = profile_dir / "supermemory.json"
         if path.exists():
             assert "api_key" not in path.read_text(encoding="utf-8").lower()
+
+
+def test_supermemory_key_is_scoped_into_memory_enabled_profile_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Multiplexed routed profiles resolve get_secret() from <profile>/.env only;
+    # they never fall back to the gateway EnvironmentFile.
+    monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
+    monkeypatch.setenv("SUPERMEMORY_API_KEY", "sm-test-key")
+    reviewer_env = tmp_path / "profiles" / "reviewer" / ".env"
+    reviewer_env.parent.mkdir(parents=True)
+    reviewer_env.write_text("GH_TOKEN=operator\nSUPERMEMORY_API_KEY=stale\n", encoding="utf-8")
+    pi_env = tmp_path / "profiles" / "pi" / ".env"
+    pi_env.parent.mkdir(parents=True)
+    pi_env.write_text("# operator\nOTHER=1\nSUPERMEMORY_API_KEY=old\n", encoding="utf-8")
+
+    write_configs(tmp_path, _settings())
+
+    assert pi_env.read_text(encoding="utf-8") == (
+        "# operator\nOTHER=1\nSUPERMEMORY_API_KEY=sm-test-key\n"
+    )
+    general_env = tmp_path / "profiles" / "general" / ".env"
+    assert general_env.read_text(encoding="utf-8") == "SUPERMEMORY_API_KEY=sm-test-key\n"
+    if os.name == "posix":
+        assert general_env.stat().st_mode & 0o777 == 0o600
+    # Isolated profiles must not hold the credential; operator keys stay.
+    assert reviewer_env.read_text(encoding="utf-8") == "GH_TOKEN=operator\n"
+    assert not (tmp_path / "profiles" / "discussion_moa" / ".env").exists()
+
+
+def test_supermemory_key_is_removed_from_profiles_when_not_opted_in(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("SECRETARY_INSTALL_SUPERMEMORY", raising=False)
+    monkeypatch.setenv("SUPERMEMORY_API_KEY", "sm-test-key")
+    pi_env = tmp_path / "profiles" / "pi" / ".env"
+    pi_env.parent.mkdir(parents=True)
+    pi_env.write_text("OTHER=1\nSUPERMEMORY_API_KEY=old\n", encoding="utf-8")
+
+    write_configs(tmp_path, _settings())
+
+    assert pi_env.read_text(encoding="utf-8") == "OTHER=1\n"
+    assert not (tmp_path / "profiles" / "general" / ".env").exists()
 
 
 def test_unknown_ceiling_is_treated_as_above_internal(

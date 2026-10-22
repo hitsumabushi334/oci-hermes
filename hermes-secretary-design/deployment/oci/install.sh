@@ -266,7 +266,9 @@ cp -a "${DESIGN_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
 # Opt-in: install the pinned external Supermemory memory provider when
 # config/memory.yml selects it. runtime.config owns plugins.enabled and
 # memory.provider, so the CLI install leaves the plugin disabled here.
-# SUPERMEMORY_API_KEY must already be in the secret env file; it is never rendered.
+# SUPERMEMORY_API_KEY must already be in the secret env file; it is never
+# rendered into config. runtime.config copies it into each memory-enabled
+# profile's .env, the only secret source routed profiles read when multiplexed.
 if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then
   if [[ -z "${SUPERMEMORY_API_KEY:-}" ]]; then
     echo "SECRETARY_INSTALL_SUPERMEMORY=1 requires a non-empty SUPERMEMORY_API_KEY in ${ENV_FILE}" >&2
