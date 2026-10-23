@@ -68,9 +68,42 @@ class _Runner:
         return self.result
 
 
-def _tools(registry, runner, port=9333):
+class _Lease:
+    """tools.bot_desktop.lease: the human's Take over bumps ``epoch``; while held, agents are refused."""
+
+    class HumanHasControl(RuntimeError):
+        pass
+
+    def __init__(self, human_holds=False) -> None:
+        self.human_holds = human_holds
+        self.epoch = 1
+
+    def assert_agent_may_act(self):
+        if self.human_holds:
+            raise self.HumanHasControl("A human has control of the bot's screen.")
+        return SimpleNamespace(epoch=self.epoch)
+
+    def get(self):
+        return SimpleNamespace(epoch=self.epoch)
+
+
+class _Cdp:
+    """The Bot Desktop browser's DevTools HTTP endpoints (/json/new, /json/close)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, port, method, path):
+        assert port == 9333
+        self.calls.append((method, path))
+        return {"id": "TAB-1", "type": "page"} if path.startswith("/json/new") else None
+
+
+def _tools(registry, runner, port=9333, lease=None, cdp=None):
     plugin = _load_plugin()
-    plugin.configure(runner=runner, cdp_port=lambda: port, opencli_bin=BIN)
+    plugin.configure(
+        runner=runner, cdp_port=lambda: port, opencli_bin=BIN, lease=lease or _Lease(), cdp_json=cdp or _Cdp()
+    )
     entries: dict[str, dict] = {}
     plugin.register(SimpleNamespace(register_tool=lambda **kw: entries.setdefault(kw["name"], kw)))
     return entries
@@ -278,6 +311,49 @@ def test_failed_command_without_an_envelope_falls_back_to_bounded_stderr(registr
     error = _call(entries, "x_search", {"query": "q"})["error"]
     assert "node: bad option" in error
     assert len(error) < 1000
+
+
+@pytest.mark.parametrize(
+    "runner",
+    [_Runner(), _Runner(returncode=1), _Runner(raises=subprocess.TimeoutExpired(cmd="opencli", timeout=90))],
+    ids=["ok", "failed", "timeout"],
+)
+def test_opencli_runs_in_its_own_tab_that_is_closed_afterwards(registry, runner) -> None:
+    """The generic browser shares the logged-in cookie jar, so opencli must never leave a shared tab on X/Reddit."""
+    cdp = _Cdp()
+
+    _call(_tools(registry, runner, cdp=cdp), "x_search", {"query": "q"})
+
+    [(method, new_path), close] = cdp.calls
+    assert method == "PUT" and new_path.startswith("/json/new?about:blank#")
+    marker = new_path.split("?", 1)[1]
+    [(_argv, env, _timeout)] = runner.calls
+    # opencli prefers the target whose url/title contains OPENCLI_CDP_TARGET (src/browser/cdp.ts).
+    assert env["OPENCLI_CDP_TARGET"] == marker and len(marker) > len("about:blank#") + 8
+    assert close == ("GET", "/json/close/TAB-1")
+
+
+def test_a_human_takeover_refuses_before_touching_the_browser(registry) -> None:
+    runner, cdp = _Runner(), _Cdp()
+
+    result = _call(_tools(registry, runner, lease=_Lease(human_holds=True), cdp=cdp), "x_search", {"query": "q"})
+
+    assert "human" in result["error"].lower()
+    assert runner.calls == [] and cdp.calls == []
+
+
+def test_a_takeover_during_the_run_discards_the_result(registry) -> None:
+    lease = _Lease()
+    runner = _Runner(stdout=_ok([{"title": "seen while the human was logging in"}]))
+    real_call = runner.__call__
+
+    def take_over_mid_run(argv, *, env, timeout):
+        lease.epoch += 1
+        return real_call(argv, env=env, timeout=timeout)
+
+    result = _call(_tools(registry, take_over_mid_run, lease=lease), "x_search", {"query": "q"})
+
+    assert "results" not in result and "human" in result["error"].lower()
 
 
 def test_researcher_browser_cannot_open_the_logged_in_sites() -> None:

@@ -243,6 +243,60 @@ def test_concurrent_writes_from_separate_bots_keep_both_names(tmp_path, monkeypa
     assert "X_BEARER_TOKEN=x_bearer_token-value" in env and "REDDIT_TOKEN=reddit_token-value" in env
 
 
+def _hold_profile_env_lock_in_another_process(profile_dir: Path, tmp_path: Path):
+    """The Bot Admin renderer runs in its own subprocess, so a process-local lock cannot order it."""
+    import subprocess
+    import time
+
+    held, released = tmp_path / "held", tmp_path / "released"
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, time; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
+                "from runtime.profile_env import profile_env_lock\n"
+                "with profile_env_lock(Path(sys.argv[2])):\n"
+                "    Path(sys.argv[3]).touch(); time.sleep(1.0); Path(sys.argv[4]).touch()"
+            ),
+            str(DESIGN_ROOT), str(profile_dir), str(held), str(released),
+        ]
+    )
+    deadline = time.monotonic() + 30
+    while not held.exists():
+        assert child.poll() is None, "lock holder exited before taking the lock"
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    return child, released
+
+
+def test_secret_write_waits_for_a_profile_env_edit_in_another_process(tmp_path) -> None:
+    home = _home(tmp_path)
+    child, released = _hold_profile_env_lock_in_another_process(home / "profiles" / "researcher", tmp_path)
+
+    message = SecretService(_policy(), home).set(ADMIN, "researcher", "MY_API_KEY", VALUE)
+
+    assert released.exists(), "the secret write ran inside another process's .env transaction"
+    assert child.wait(timeout=30) == 0
+    assert "登録" in message and f"MY_API_KEY={VALUE}" in _env(home)
+
+
+def test_config_render_waits_for_a_secret_write_in_another_process(tmp_path) -> None:
+    from runtime.config import RuntimeSettings, write_configs
+
+    profile_dir = tmp_path / "profiles" / "researcher"
+    profile_dir.mkdir(parents=True)
+    child, released = _hold_profile_env_lock_in_another_process(profile_dir, tmp_path)
+
+    write_configs(
+        tmp_path,
+        RuntimeSettings(discord_guild_id="guild-1", general_channel_id="general-1", calendar_channel_id="calendar-1"),
+    )
+
+    assert released.exists(), "the renderer edited .env inside another process's transaction"
+    assert child.wait(timeout=30) == 0
+
+
 def test_unset_removes_only_that_name(tmp_path) -> None:
     home = _home(tmp_path)
     service = SecretService(_policy(), home)
@@ -897,7 +951,8 @@ def test_set_profile_env_is_atomic(tmp_path, monkeypatch) -> None:
     with pytest.raises(OSError):
         set_profile_env(tmp_path, "NEW", "2")
     assert path.read_text(encoding="utf-8") == "KEEP=1\n"
-    assert sorted(p.name for p in tmp_path.iterdir()) == [".env"]
+    # .env.lock is the persistent interprocess lock, not a leftover temp file.
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".env", ".env.lock"]
 
 
 # ── Deployment wiring ─────────────────────────────────────────────────────────

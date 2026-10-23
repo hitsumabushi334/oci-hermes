@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from runtime.profile_env import read_profile_env_names, set_profile_env
+from runtime.profile_env import (
+    profile_env_lock,
+    read_profile_env_names,
+    set_profile_env,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +47,6 @@ _FORBIDDEN_PREFIXES = (
     "HERMES_", "TERMINAL_", "GATEWAY_", "API_SERVER_", "DISCORD_", "SLACK_", "TELEGRAM_", "OPENCLI_",
 )
 _FORBIDDEN_SUFFIXES = ("_BOT_TOKEN", "_PROXY")
-# Process-wide: every multiplexed profile bot builds its own SecretService, and any of
-# them may read-modify-replace the same profile .env.
-_WRITE_LOCK = threading.Lock()
 
 
 class SecretPolicyError(ValueError):
@@ -189,13 +189,14 @@ class SecretService:
                 logger.info("secret_command action=%s profile=%s name=%s outcome=invalid_value", action, profile, name)
                 return problem
         try:
-            with _WRITE_LOCK:
+            home = profile_home(self._home, profile)
+            with profile_env_lock(home):
                 exists = name in self._names(profile)
                 if action == "set" and exists:
                     return f"{name} は {profile} に登録済みです。変更は update を使ってください。"
                 if action != "set" and not exists:
                     return f"{name} は {profile} に登録されていません。追加は set を使ってください。"
-                set_profile_env(profile_home(self._home, profile), name, None if value is None else value.strip())
+                set_profile_env(home, name, None if value is None else value.strip())
         except Exception as exc:  # noqa: BLE001
             logger.error(
                 "secret_command action=%s profile=%s name=%s outcome=failed error=%s",
