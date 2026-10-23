@@ -16,9 +16,9 @@ def test_runtime_dependency_set_is_exactly_pinned() -> None:
     )
 
     assert lock["hermes"] == {
-        "version": "0.21.6",
+        "version": "0.22.4",
         "release": "2026.9.24",
-        "commit": "818c13be1dc4fd28987e1e881a9408224afd4535",
+        "commit": "4d04303818b61bf3aa09278af48356315515965b",
         "source": "https://github.com/NousResearch/hermes-agent",
         "update_gate": "canary_contract_suite",
     }
@@ -49,7 +49,7 @@ def test_preflight_accepts_pinned_hermes_binary_and_source_commit(
         lambda *args, **kwargs: subprocess.CompletedProcess(
             args[0],
             0,
-            stdout="Hermes Agent v0.21.6 (2026.9.24)\n",
+            stdout="Hermes Agent v0.22.4 (2026.9.24)\n",
             stderr="",
         ),
     )
@@ -58,7 +58,7 @@ def test_preflight_accepts_pinned_hermes_binary_and_source_commit(
         preflight.validate_hermes_version(
             {
                 "HERMES_BIN": str(binary),
-                "HERMES_SOURCE_COMMIT": "818c13be1dc4fd28987e1e881a9408224afd4535",
+                "HERMES_SOURCE_COMMIT": "4d04303818b61bf3aa09278af48356315515965b",
             }
         )
         is None
@@ -86,7 +86,7 @@ def test_preflight_rejects_hermes_binary_version_mismatch(
         preflight.validate_hermes_version(
             {
                 "HERMES_BIN": str(binary),
-                "HERMES_SOURCE_COMMIT": "818c13be1dc4fd28987e1e881a9408224afd4535",
+                "HERMES_SOURCE_COMMIT": "4d04303818b61bf3aa09278af48356315515965b",
             }
         )
 
@@ -103,7 +103,7 @@ def test_preflight_rejects_hermes_source_commit_mismatch(
         lambda *args, **kwargs: subprocess.CompletedProcess(
             args[0],
             0,
-            stdout="Hermes Agent v0.21.6 (2026.9.24)\n",
+            stdout="Hermes Agent v0.22.4 (2026.9.24)\n",
             stderr="",
         ),
     )
@@ -185,7 +185,7 @@ def test_preflight_reads_hermes_commit_from_source_checkout(
     binary.write_text("#!/bin/sh\n", encoding="utf-8")
     source = tmp_path / "hermes-source"
     source.mkdir()
-    expected_commit = "818c13be1dc4fd28987e1e881a9408224afd4535"
+    expected_commit = "4d04303818b61bf3aa09278af48356315515965b"
 
     def fake_run(args, **kwargs):
         if args[0] == "git":
@@ -193,7 +193,7 @@ def test_preflight_reads_hermes_commit_from_source_checkout(
         return subprocess.CompletedProcess(
             args,
             0,
-            stdout="Hermes Agent v0.21.6 (2026.9.24)\n",
+            stdout="Hermes Agent v0.22.4 (2026.9.24)\n",
             stderr="",
         )
 

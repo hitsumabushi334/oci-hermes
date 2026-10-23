@@ -92,7 +92,7 @@ class DiscordChannels(Protocol):
 
 
 class DiscordChannelClient:
-    """Minimal Discord REST client for channel lifecycle (Hermes 0.21.6 has none)."""
+    """Minimal Discord REST client for channel lifecycle (Hermes 0.22.4 has none)."""
 
     def __init__(
         self,

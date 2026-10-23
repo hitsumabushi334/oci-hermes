@@ -1,8 +1,30 @@
-# Hermes 0.21.6 Capability Audit
+# Hermes 0.22.4 Capability Audit
 
 ## 判定基準
 
-本表は oci-hermes v3.0 を Hermes 0.21.6 の薄い Policy / Governance / Domain 層として運用するための境界を示す。Upstream は Hermes 0.21.6（release `2026.9.24`、commit `818c13be1dc4fd28987e1e881a9408224afd4535`）を指す。`delete?` が `Yes` の項目は旧オーバーレイ実装または二重正本を残さない。
+本表は oci-hermes v3.0 を Hermes 0.22.4 の薄い Policy / Governance / Domain 層として運用するための境界を示す。Upstream は Hermes 0.22.4（`__release_date__` `2026.9.24`、commit `4d04303818b61bf3aa09278af48356315515965b`）を指す。`delete?` が `Yes` の項目は旧オーバーレイ実装または二重正本を残さない。
+
+## 0.21.6 → 0.22.4 で見直した独自実装
+
+| 独自実装 | 0.22.4 の標準機能 | 判定 | 理由 |
+|---|---|---|---|
+| `secretary_router` の認可、Bot 判定、pause、slash command の自前判定（`pre_gateway_dispatch`） | `post_gateway_admission`。認可、Bot の受け入れ、pause、clarify、実行中 lane、slash command の後に一度だけ発火し、replay されない | 置き換えた | 認可前のフックで同じ判定を二重に持つ必要がなくなった。秘密コマンドを含む未認可の投稿を Router と Jev が見ることもなくなった |
+| Router の参加者ごとの state キー（`per_user` の自前再現） | `session_key`（Hermes の session 分離をそのまま反映） | 置き換えた | 分離規則を Hermes 一か所に寄せた。`STATE_SCHEMA_VERSION` を 2 に上げたため、既存の sticky 状態は一度だけ初期化される |
+| General へ戻るときの handoff（`rewrite`） | `pre_llm_call` の `context` 戻り値 | 置き換えた | `post_gateway_admission` は `rewrite` を持たない。handoff はそのターンのユーザー投稿に一度だけ付く |
+| Gmail connector の呼び出し経路 | `tools.connectors.gateway.bridge` / `tools.connectors.dispatch`（モジュール移動） | 追従した | 0.22 でモジュールが移動し、`connector_describe` は `ConnectorLeg` を返す |
+| `secretary_time` | 現在時刻のネイティブ tool はない | 維持 | 代替なし |
+| `secretary_ops` / `secretary_control_plane` | `hermes` の公式 CLI | 維持 | 公式 CLI を呼ぶ認可・監査の薄いラッパーのまま |
+| `secretary_pi` | `hermes worktree`（list / prune / restore のみ） | 維持 | 作成と隔離実行の機能がない |
+| `secretary_github_review` | webhook / cron は標準 | 維持 | 固定 argv の `gh` ラッパーは権限境界として必要 |
+| `secretary_librarian` / `secretary_shared_reference` | 該当なし | 維持 | ドメイン機能 |
+| Reddit の読み取り | optional skill `research/reddit-reading` | 併用可 | 公開 JSON の読み取りには使える。ログインが要る検索と X には `secretary_social_search` を使う |
+
+## 0.22.4 で追加した独自実装
+
+| 独自実装 | 標準機能で足りない点 |
+|---|---|
+| `secretary_secrets`（Discord の `/secret` モーダルから Profile の `.env` へ Secret を注入。DM でもチャンネルでも使える） | Secret source（Bitwarden、1Password、command helper）と `hermes vault` は起動時やブラウザのログインに使うもので、チャットから値を受け取り LLM に見せずに保存する経路がない |
+| `secretary_social_search`（opencli で X / Reddit を読む。`x_search`、`x_thread`、`reddit_search`、`reddit_comments`） | X の検索は標準 tool にない。opencli は Bot Desktop のブラウザに CDP で接続し、そのログイン状態を使う。詳細は [opencli-bot-desktop-feasibility.md](opencli-bot-desktop-feasibility.md) |
 
 | feature | upstream | oci-hermes | overlap | migrate-to | delete? |
 |---|---|---|---|---|---|
@@ -27,7 +49,7 @@
 | Tool Search | `tools.tool_search`（`enabled: auto\|on\|off`、bridge tools `tool_search` / `tool_describe` / `tool_call`） | toolset の allowlist / capability ceiling | tool schema の展開 | Hermes Tool Search に委譲。権限は `config/toolsets.yml` が正本（発見機能は権限制御ではない） | No |
 | Plugin CLI | `hermes plugins install/enable/disable/remove/list` | install 対象の allowlist、`--ref` pin、approval、audit | tool 導入 | Bot Admin の `tool` 操作は公式 CLI を呼ぶ thin wrapper | No |
 | Smart approvals | `approvals.mode: smart`、`approvals.smart_policy`、`approvals.deny`、`cron_mode` / `unattended_mode`、reviewer は `auxiliary.approval` | Gmail 送信・秘密情報・OCI 変更の approval token、`post_approval_response` の audit 記録 | 危険コマンド審査 | 危険コマンドの LLM 審査は Hermes に委譲。高リスク業務操作は oci-hermes の human approval を維持 | No |
-| Bot Desktop / Screen | `bot_desktop`（`min_free_memory_mb`、`idle_stop_minutes`）、`hermes computer-use screen start/stop/status`、Hermes Desktop の Take over / Hand back | Discord 入口の bot_admin 認可、監査 | 画面配信・操作権 | VNC・画面配信・lease は Hermes。oci-hermes は control-plane の `screen` 操作だけ | No |
+| Bot Desktop / Screen | `bot_desktop`（`min_free_memory_mb`、`idle_stop_minutes`）、`hermes computer-use screen start/stop/status`、Hermes Desktop の Take over / Hand back | Discord 入口の bot_admin 認可、監査 | 画面配信・操作権 | VNC・画面配信・lease は Hermes。oci-hermes は control-plane の `screen` 操作だけ。opencli が CDP で接続するため `placement: gateway` を明示する | No |
 | Memory provider | Supermemory plugin（`memory.provider: supermemory`、`supermemory.json`） | 共有 container と profile 固有 container の分離、auto_capture の制限、保存前の秘密値ガード | 長期記憶 | 独自 Memory Engine は作らない。Shared Reference は resource identity 専用のまま | No |
 | Webhook / Cron | `hermes webhook subscribe`、`platforms.webhook`、`hermes cron` | reviewer profile の権限、対象 repository の allowlist、`discord_route` → `discord:<chat_id>` 解決 | PR 自動レビュー | Hermes webhook または cron polling と skill。delivery は `config/discord-routes.yml` の numeric chat_id に限る | No |
 

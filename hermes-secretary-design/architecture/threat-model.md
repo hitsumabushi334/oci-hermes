@@ -8,7 +8,7 @@
 - Control Plane Config、Generated Routes、Snapshot、Audit
 - Evidence BundleとData Classification
 
-保護対象は v2.x から維持する。v3.0 では Hermes 0.21.6 が session、memory、Bot Chat、delegation、Kanban、Cron、Gateway、peer の実行正本となり、oci-hermes は policy と domain の境界を強制する。
+保護対象は v2.x から維持する。v3.0 では Hermes 0.22.4 が session、memory、Bot Chat、delegation、Kanban、Cron、Gateway、peer の実行正本となり、oci-hermes は policy と domain の境界を強制する。
 
 ## Trust Boundary
 
@@ -60,6 +60,8 @@ Model input、Web、Mail本文、添付ファイル、Discord content、Desktop 
 | MoA経由の情報流出 | Bundle固定、Alias分類検査、RESTRICTED拒否、内部 Profile |
 | Artifact Path Traversal | Artifact IDから解決し、モデル指定Pathを使用しない |
 | Git破壊 | Librarian Wrapperでforce/reset/history rewriteを拒否 |
+| Discord からの Secret が LLM に届く | 値はスラッシュコマンド `/secret` が開くモーダルにだけ入力する。モーダル送信は interaction でありメッセージではないため、session、履歴、編集、添付、他 plugin の hook に入らない。応答は ephemeral。送信時に利用者 ID・Profile・名前を再確認する（選択肢の値はクライアントから戻るため）。Profile は allowlist。名前は `_TOKEN` / `_KEY` / `_SECRET` / `_PASSWORD` で終わる資格情報の形に限り（認可・信頼・TLS・接続先の設定は deny list では漏れるため形で除外する）、さらに Bot Token・Hermes/Gateway/Discord 設定・ローダー・プロキシ・CA 証明書などの保護名は登録・変更・削除できず一覧にも出さない。起動 Profile（general）の `.env` は multiplex 中もプロセス環境に読み込まれるため、そこへの登録は全 Profile に影響しうる。set は新規のみ、update と unset は登録済みのみ。値と不正な名前（値の誤入力の可能性）はログにも応答にも出さず、`.env` は原子的に置換する。本文に `/secret` と打った投稿は `pre_gateway_dispatch` で本文を伏せ字にして必ず skip し、何も書き込まない。`reply_to_text` と履歴バックフィルからも該当行を伏せる。メンションで自動作成されたスレッドは本文から名付けられるため、名前を `secret (redacted)` に変え、Bot が親チャンネルに投稿した seed メッセージを削除する。値は1行で制御文字・Unicode 改行・「空白＋#」を含まないものだけ受け付け、Hermes の `.env` 解析で別キーや切り捨てが起きないようにする。全 Profile home で有効化し、`pre_gateway_dispatch` / `gateway_platform_event` を使う他 plugin を置かない（テストで強制） |
+| ログイン済み Bot Desktop ブラウザの悪用 | `x_search` / `x_thread` / `reddit_search` / `reddit_comments` は読み取り 4 コマンドの固定 argv だけ。`placement: gateway` で画面が host に出るため、検索専用の低権限アカウントを使う。Researcher の `browser` / `web` は `security.website_blocklist` で X / Reddit を拒否し、同じセッションを操作させない（docs/opencli-bot-desktop-feasibility.md） |
 | Bot Chat continuity の混線 | target/caller policy、canonical `Bot Chat` title、Profile identity 検証、別 target fallback 禁止 |
 | `delegate_task` による権限昇格 | inherited tool を capability ceiling で検証、credential と egress を親より拡大しない |
 | Worker/Kanban の重複実行 | Hermes Kanban lease、idempotency、restart reconciliation、human approval |

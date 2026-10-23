@@ -7,9 +7,9 @@ SYSTEMD = ROOT / "deployment" / "systemd"
 OCI_UNIT = ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service"
 
 HERMES_COMPATIBILITY = {
-    "hermes_version": "0.21.6",
+    "hermes_version": "0.22.4",
     "hermes_release": "2026.9.24",
-    "hermes_commit": "818c13be1dc4fd28987e1e881a9408224afd4535",
+    "hermes_commit": "4d04303818b61bf3aa09278af48356315515965b",
 }
 
 

@@ -250,7 +250,7 @@ def test_mail_plugin_gmail_provider_uses_injected_connector(monkeypatch, tmp_pat
     assert "body" not in result
 
 
-def test_default_transport_uses_hermes_0_21_2_bridge_and_dispatch(monkeypatch) -> None:
+def test_default_transport_uses_hermes_0_22_4_bridge_and_dispatch(monkeypatch) -> None:
     """Wire the production describe/execute defaults to official Hermes modules."""
     import json
     import sys
@@ -261,7 +261,8 @@ def test_default_transport_uses_hermes_0_21_2_bridge_and_dispatch(monkeypatch) -
 
     def connector_describe(names):
         described_names.append(list(names))
-        return {"tools": _schemas()}
+        # Hermes 0.22.4 tools/connectors/gateway/bridge.py returns a ConnectorLeg.
+        return types.SimpleNamespace(payload={"tools": _schemas()}, failure=None)
 
     def dispatch_connector_call(name, arguments, tool_call_id):
         executed.append((name, dict(arguments), tool_call_id))
@@ -279,16 +280,19 @@ def test_default_transport_uses_hermes_0_21_2_bridge_and_dispatch(monkeypatch) -
 
     tools = types.ModuleType("tools")
     tools.__path__ = []
-    gateway_pkg = types.ModuleType("tools.tool_gateway")
+    connectors_pkg = types.ModuleType("tools.connectors")
+    connectors_pkg.__path__ = []
+    gateway_pkg = types.ModuleType("tools.connectors.gateway")
     gateway_pkg.__path__ = []
-    bridge = types.ModuleType("tools.tool_gateway.bridge")
+    bridge = types.ModuleType("tools.connectors.gateway.bridge")
     bridge.connector_describe = connector_describe
-    connectors = types.ModuleType("model_tools_connectors")
-    connectors.dispatch_connector_call = dispatch_connector_call
+    dispatch = types.ModuleType("tools.connectors.dispatch")
+    dispatch.dispatch_connector_call = dispatch_connector_call
     monkeypatch.setitem(sys.modules, "tools", tools)
-    monkeypatch.setitem(sys.modules, "tools.tool_gateway", gateway_pkg)
-    monkeypatch.setitem(sys.modules, "tools.tool_gateway.bridge", bridge)
-    monkeypatch.setitem(sys.modules, "model_tools_connectors", connectors)
+    monkeypatch.setitem(sys.modules, "tools.connectors", connectors_pkg)
+    monkeypatch.setitem(sys.modules, "tools.connectors.gateway", gateway_pkg)
+    monkeypatch.setitem(sys.modules, "tools.connectors.gateway.bridge", bridge)
+    monkeypatch.setitem(sys.modules, "tools.connectors.dispatch", dispatch)
 
     provider = HermesGmailProvider()
     assert PINNED_CREATE in provider.available_tools()
@@ -339,15 +343,15 @@ def test_live_hermes_gmail_connector_schemas_are_described() -> None:
     if os.getenv("HERMES_E2E", "").strip().lower() in {"", "0", "false", "no", "off"}:
         pytest.skip("HERMES_E2E is unset")
     try:
-        from tools.tool_gateway.bridge import connector_describe
-        from tools.tool_gateway.names import format_connector_name as official_format
+        from tools.connectors.gateway.bridge import connector_describe
+        from tools.connectors.gateway.names import format_connector_name as official_format
     except ImportError as exc:
         pytest.fail(f"HERMES_E2E requires the pinned Hermes tool gateway: {exc}")
 
     assert official_format("gmail", "GMAIL_CREATE_EMAIL_DRAFT") == PINNED_CREATE
     assert official_format("gmail", "GMAIL_SEND_EMAIL") == PINNED_SEND
-    described = connector_describe(list(GMAIL_COMPOSED_NAMES)) or {}
-    tools = described.get("tools") if isinstance(described, dict) else None
+    described = connector_describe(list(GMAIL_COMPOSED_NAMES))
+    tools = (getattr(described, "payload", None) or {}).get("tools")
     if not isinstance(tools, dict):
         pytest.fail("Hermes connector_describe did not return tools (gateway dark or unsigned)")
     missing = [name for name in (PINNED_CREATE, PINNED_SEND) if name not in tools]

@@ -315,9 +315,7 @@ def _register(workspace: _Workspace, profile_id: str, candidate: Mapping[str, An
         raise RegistryError("purpose must be at most 1000 characters")
     workspace.extra_files[f"profiles/{profile_id}/SOUL.md"] = (
         f"# {display_name.strip()}\n\n{purpose.strip()}を担当する。出力は事実中心で簡潔に書き、"
-        "承認の案内・ID・日時・エラーは言い換えず正確に残す。\n"
-    )
-    workspace.extra_files[f"profiles/{profile_id}/system-prompt.md"] = (
+        "承認の案内・ID・日時・エラーは言い換えず正確に残す。\n\n"
         f"# {display_name.strip()} Operating Contract\n\n"
         "現在日時が関係するTurnでは、最初に secretary_current_datetime を呼び出す。\n\n"
         f"担当: {purpose.strip()}\n\n"

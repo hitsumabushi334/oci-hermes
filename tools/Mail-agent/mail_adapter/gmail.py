@@ -1,8 +1,9 @@
-"""MailProvider backed by the Hermes 0.21.2 Gmail connector.
+"""MailProvider backed by the Hermes 0.22.4 Gmail connector.
 
 This adapter does not speak Gmail API or hold OAuth tokens. It describes and
 executes ``connectors__gmail__*`` names through Hermes' tool gateway. Tests
-inject a fake transport; production uses ``tools.tool_gateway.bridge``.
+inject a fake transport; production uses ``tools.connectors.gateway.bridge``
+and ``tools.connectors.dispatch``.
 """
 
 from __future__ import annotations
@@ -32,24 +33,27 @@ ExecuteFn = Callable[[str, Mapping[str, Any]], Mapping[str, Any] | str]
 
 def _default_describe(names: list[str]) -> Mapping[str, Any]:
     try:
-        from tools.tool_gateway.bridge import connector_describe
+        from tools.connectors.gateway.bridge import connector_describe
     except ImportError as exc:
         raise HermesGmailError(
             "Hermes tool gateway is not installed; cannot describe Gmail connector tools"
         ) from exc
-    result = connector_describe(names) or {}
-    tools = result.get("tools") if isinstance(result, Mapping) else None
+    leg = connector_describe(names)
+    payload = getattr(leg, "payload", None)
+    tools = payload.get("tools") if isinstance(payload, Mapping) else None
     if not isinstance(tools, Mapping) or not tools:
+        failure = getattr(leg, "failure", None)
+        detail = f": {failure}" if failure else ""
         raise HermesGmailError(
             "Hermes Gmail connector schemas are unavailable "
-            "(gateway dark, signed out, or manage_connections missing)"
+            f"(gateway dark, signed out, or manage_connections missing){detail}"
         )
     return tools
 
 
 def _default_execute(name: str, arguments: Mapping[str, Any]) -> Mapping[str, Any] | str:
     try:
-        from model_tools_connectors import dispatch_connector_call
+        from tools.connectors.dispatch import dispatch_connector_call
     except ImportError as exc:
         raise HermesGmailError(
             "Hermes connector dispatcher is not installed; cannot execute Gmail tools"

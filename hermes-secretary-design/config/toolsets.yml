@@ -85,7 +85,15 @@ toolset_catalog:
   secretary_github_review:
     kind: hermes_plugin
     plugin: secretary_github_review
-    reviewer_only: true
+    only_profiles: [reviewer]
+  # Researcher-only read-only X / Reddit reads via opencli on the Bot Desktop browser.
+  # That browser holds the X / Reddit login, so the profile's generic browser and web
+  # tools are blocked from those sites; opencli attaches over CDP and is unaffected.
+  secretary_social_search:
+    kind: hermes_plugin
+    plugin: secretary_social_search
+    only_profiles: [researcher]
+    website_blocklist: [x.com, twitter.com, reddit.com, redd.it]
 profile_toolsets:
   general:
     allow:
@@ -175,6 +183,7 @@ profile_toolsets:
     - secretary_current_datetime
     - web
     - secretary_research_browser
+    - secretary_social_search
     - secretary_attachment_read
     - secretary_reference_read
     disabled_tools:

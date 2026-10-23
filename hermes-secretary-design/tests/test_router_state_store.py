@@ -59,7 +59,7 @@ def test_corrupt_database_is_quarantined_and_hook_continues(tmp_path, monkeypatc
     monkeypatch.setenv("SECRETARY_ROUTER_STATE_DB", str(database))
 
     harness = _Harness(_load_plugin())
-    assert harness.say("調べて", R) == {"action": "skip"}
+    assert harness.say("調べて", R) == {"action": "handled"}
     assert list(tmp_path.glob("router.sqlite.corrupt-*"))
 
 
@@ -70,7 +70,7 @@ def test_unknown_schema_version_is_quarantined_and_reset(tmp_path, monkeypatch):
     monkeypatch.setenv("SECRETARY_ROUTER_STATE_DB", str(database))
 
     harness = _Harness(_load_plugin())
-    assert harness.say("調べて", R) == {"action": "skip"}
+    assert harness.say("調べて", R) == {"action": "handled"}
     assert list(tmp_path.glob("router.sqlite.corrupt-*"))
 
 
@@ -105,5 +105,5 @@ def test_sqlite_save_failure_does_not_break_routing(tmp_path, monkeypatch):
             raise sqlite3.OperationalError("disk I/O error")
 
     plugin._STATE_STORE = BrokenStore()
-    assert harness.say("調べて", R) == {"action": "skip"}
+    assert harness.say("調べて", R) == {"action": "handled"}
     assert harness.jobs[-1].target == "researcher"

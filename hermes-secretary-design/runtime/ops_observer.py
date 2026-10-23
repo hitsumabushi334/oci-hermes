@@ -130,7 +130,7 @@ def _run_fixed(argv: list[str]) -> tuple[int, str]:
 def hermes_gateway_status(
     *, run: Callable[[list[str]], tuple[int, str]] = _run_fixed
 ) -> dict[str, str]:
-    """Map ``hermes gateway status`` output (0.21.6 wording) to a gateway state.
+    """Map ``hermes gateway status`` output (0.22.4 wording) to a gateway state.
 
     The CLI has no JSON flag; it prints ``Gateway is running`` or
     ``Gateway is not running``. Anything else is ``unknown``.

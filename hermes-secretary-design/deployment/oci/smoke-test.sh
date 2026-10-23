@@ -56,8 +56,8 @@ cd "${PREFIX}"
 
 if [[ -n "${HERMES_BIN:-}" ]]; then
   hermes_version="$("${HERMES_BIN}" --version 2>/dev/null || true)"
-  if [[ "${hermes_version}" != *"0.21.6"* ]]; then
-    echo "Hermes version mismatch: expected 0.21.6, got ${hermes_version}" >&2
+  if [[ "${hermes_version}" != *"0.22.4"* ]]; then
+    echo "Hermes version mismatch: expected 0.22.4, got ${hermes_version}" >&2
     exit 1
   fi
 fi
@@ -249,10 +249,6 @@ if [[ "${calendar_provider}" == "google" ]]; then
 fi
 
 for profile_name in "${PROFILE_NAMES[@]}"; do
-  if [[ ! -f "${HERMES_HOME}/profiles/${profile_name}/system-prompt.md" ]]; then
-    echo "missing ${HERMES_HOME}/profiles/${profile_name}/system-prompt.md" >&2
-    exit 1
-  fi
   if [[ ! -f "${HERMES_HOME}/profiles/${profile_name}/SOUL.md" ]]; then
     echo "missing ${HERMES_HOME}/profiles/${profile_name}/SOUL.md" >&2
     exit 1

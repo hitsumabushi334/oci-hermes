@@ -320,8 +320,7 @@ def test_reviewer_permissions_deny_merge_and_approve() -> None:
 
 
 def test_reviewer_prompt_layers_exist() -> None:
-    for name in ("SOUL.md", "system-prompt.md"):
-        assert (ROOT / "profiles" / "reviewer" / name).read_text(encoding="utf-8").strip()
+    assert (ROOT / "profiles" / "reviewer" / "SOUL.md").read_text(encoding="utf-8").strip()
 
 
 def test_skill_declares_marker_contract_and_forbids_writes() -> None:
