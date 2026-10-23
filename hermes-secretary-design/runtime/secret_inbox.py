@@ -104,6 +104,11 @@ def load_secret_policy(doc: Mapping[str, Any]) -> SecretPolicy:
     return SecretPolicy(frozenset(users), frozenset(profiles))
 
 
+def can_offer_profile(profile_id: str, offered: int) -> bool:
+    """Whether ``profile_id`` can join a policy that already offers ``offered`` profiles."""
+    return bool(_PROFILE_RE.fullmatch(profile_id)) and offered < MAX_PROFILES
+
+
 def profile_home(hermes_home: Path, profile_id: str) -> Path:
     # General is a named profile too: its channel routes to profiles/general, not the root gateway home.
     return hermes_home / "profiles" / profile_id
@@ -191,6 +196,9 @@ class SecretService:
                 return problem
         try:
             home = profile_home(self._home, profile)
+            if action == "set":
+                # A profile Bot Admin just registered may have no home until its first secret.
+                home.mkdir(mode=0o700, parents=True, exist_ok=True)
             with profile_env_lock(home):
                 exists = name in self._names(profile)
                 if action == "set" and exists:

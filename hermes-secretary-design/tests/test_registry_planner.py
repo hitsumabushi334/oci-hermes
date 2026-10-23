@@ -72,6 +72,46 @@ def test_register_profile_updates_every_registry_file_and_validates(root: Path) 
     assert _validate(root) == []
 
 
+def _secret_profiles(root: Path) -> list[str]:
+    from runtime.secret_inbox import load_secret_policy
+
+    doc = _yaml(root, "config/secrets.yml")
+    load_secret_policy(doc)  # the /secret plugin must still load it
+    return doc["profiles"]
+
+
+def test_register_offers_the_new_profile_to_secret_commands(root: Path) -> None:
+    (root / "config" / "secrets.yml").write_text(
+        (root / "config" / "secrets.yml").read_text(encoding="utf-8").replace(
+            "allowed_user_ids: []", "allowed_user_ids: ['111']"
+        ),
+        encoding="utf-8",
+    )
+    header = (root / "config" / "secrets.yml").read_text(encoding="utf-8").split("schema_version", 1)[0]
+
+    plan = plan_registry(root, TRAVEL)
+    _apply(root, plan)
+
+    assert _secret_profiles(root) == ["researcher", "general", "travel"]
+    assert _yaml(root, "config/secrets.yml")["allowed_user_ids"] == ["111"]
+    # The operator notes in the header survive the rewrite.
+    assert (root / "config" / "secrets.yml").read_text(encoding="utf-8").startswith(header)
+    assert _validate(root) == []
+
+    _apply(root, plan_registry(root, {"action": "unregister", "profile_id": "travel"}))
+
+    assert _secret_profiles(root) == ["researcher", "general"]
+
+
+def test_register_skips_secret_commands_for_an_id_discord_cannot_show(root: Path) -> None:
+    long_id = "travel_" + "x" * 30  # valid profile id, but over the 32 characters a Discord option holds
+    plan = plan_registry(root, {**TRAVEL, "profile_id": long_id})
+    _apply(root, plan)
+
+    assert long_id not in _secret_profiles(root)
+    assert "/secret" in plan.summary
+
+
 def test_register_without_router_description_does_not_touch_router(root: Path) -> None:
     candidate = {key: value for key, value in TRAVEL.items() if key != "router_description"}
 

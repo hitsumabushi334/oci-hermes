@@ -107,6 +107,18 @@ def test_update_replaces_only_a_registered_name(tmp_path) -> None:
     assert "OTHER_KEY=keep-me" in _env(home)
 
 
+def test_set_creates_a_missing_profile_home(tmp_path) -> None:
+    """A profile added by Bot Admin may not have its home yet when the first secret arrives."""
+    home = tmp_path / "hermes"
+    home.mkdir()
+    policy = _policy(profiles=["travel"])
+
+    message = SecretService(policy, home).set(ADMIN, "travel", "MY_API_KEY", VALUE)
+
+    assert "登録" in message
+    assert f"MY_API_KEY={VALUE}" in _env(home, "travel")
+
+
 def test_update_refuses_an_unregistered_name(tmp_path) -> None:
     home = _home(tmp_path)
     message = SecretService(_policy(), home).update(ADMIN, "researcher", "MY_API_KEY", VALUE)
