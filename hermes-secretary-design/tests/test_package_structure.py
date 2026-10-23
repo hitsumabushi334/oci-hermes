@@ -62,7 +62,9 @@ def test_every_initial_profile_has_prompt_layers() -> None:
 def test_install_copies_only_soul_and_never_overwrites_it() -> None:
     install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
     smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
-    assert "system-prompt" not in install
+    # The only mention is the cleanup of a previous release's package files.
+    cleanup = 'rm -f -- "${PREFIX}"/profiles/*/system-prompt.md'
+    assert "system-prompt" not in install.replace(cleanup, "")
     assert "system-prompt" not in smoke
     body = install[install.index("install_profile_assets() {") :].split("\n}\n", 1)[0]
     assert 'if [[ ! -f "${profile_dir}/SOUL.md"' in body, "an existing SOUL.md must never be overwritten"
