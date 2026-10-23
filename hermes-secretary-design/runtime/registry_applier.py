@@ -34,6 +34,9 @@ DEFAULT_ROOT = Path("/opt/hermes-secretary")
 # Root-only and separate from the gateway's nonce store, so the applier
 # enforces single use of an approval on its own.
 DEFAULT_NONCE_DB = Path("/var/lib/hermes-secretary/registry-applier/consumed-approvals.db")
+DEFAULT_RESTART_UNIT = "hermes-secretary-minimal.service"
+ALLOWED_RESTART_UNITS = frozenset({DEFAULT_RESTART_UNIT})
+REQUEST_ID_RE = re.compile(r"^req_[0-9]{10}_[a-f0-9]{12}$")
 DISCORD_API = "https://discord.com/api/v10"
 _SEND_MESSAGES = 1 << 11
 _REQUEST_NAME_RE = re.compile(r"^req_[0-9]{10}_[a-f0-9]{12}\.json$")
@@ -89,7 +92,7 @@ class DiscordChannels(Protocol):
 
 
 class DiscordChannelClient:
-    """Minimal Discord REST client for channel lifecycle (Hermes 0.21.2 has none)."""
+    """Minimal Discord REST client for channel lifecycle (Hermes 0.21.6 has none)."""
 
     def __init__(
         self,
@@ -175,6 +178,231 @@ def enqueue_request(
     temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     os.replace(temporary, spool / name)
     return spool / name
+
+
+def enqueue_restart_request(
+    spool: Path | str,
+    *,
+    unit: str,
+    approval: Mapping[str, Any],
+    binding: Mapping[str, Any] | None = None,
+) -> Path:
+    """Queue an allowlisted systemd unit restart for the privileged applier."""
+    if unit not in ALLOWED_RESTART_UNITS:
+        raise ValueError(f"restart unit is not allowlisted: {unit}")
+    spool = Path(spool)
+    spool.mkdir(parents=True, exist_ok=True)
+    name = f"req_{int(time.time()):010d}_{uuid.uuid4().hex[:12]}.json"
+    payload = {
+        "version": 1,
+        "kind": "restart",
+        "unit": unit,
+        "summary": f"restart {unit}",
+        "files": {},
+        "base_hashes": {},
+        "discord_actions": [],
+        "approval": dict(approval),
+        **dict(binding or {}),
+    }
+    temporary = spool / f".{name}.tmp"
+    temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(temporary, spool / name)
+    return spool / name
+
+
+def verify_restart_request(payload: Mapping[str, Any], *, approval: Any) -> None:
+    """Check that ``payload`` is an approved gateway restart_service plan."""
+    from runtime.approval_token import ApprovalValidationError
+    from runtime.control_plane import candidate_digest
+
+    if payload.get("kind") != "restart":
+        raise RequestRejected("request is not a restart")
+    unit = payload.get("unit")
+    if unit not in ALLOWED_RESTART_UNITS:
+        raise RequestRejected("restart unit is not allowlisted")
+    operation = payload.get("operation")
+    candidate = payload.get("candidate")
+    if operation != "gateway" or not isinstance(candidate, Mapping):
+        raise RequestRejected("restart request does not name a gateway operation")
+    if str(candidate.get("action") or "").strip().lower() != "restart_service":
+        raise RequestRejected("restart request action is not restart_service")
+    if candidate.get("unit") != unit:
+        raise RequestRejected("restart unit does not match the approved candidate")
+    try:
+        digest = candidate_digest(operation, candidate)
+    except Exception:
+        raise RequestRejected("candidate is not a valid control-plane candidate") from None
+    if payload.get("candidate_hash") != f"sha256:{digest}" or payload.get("plan_id") != f"plan_{digest[:32]}":
+        raise RequestRejected("candidate does not match the approved plan")
+    try:
+        approval.validate_and_consume(
+            plan_id=payload["plan_id"],
+            plan_hash=payload["candidate_hash"],
+            approval_id=payload.get("approval_token"),
+        )
+    except ApprovalValidationError as exc:
+        raise RequestRejected(f"approval rejected: {exc}") from None
+
+
+def apply_restart_request(
+    request: Path | str,
+    *,
+    verify: Callable[[Mapping[str, Any]], None],
+    restart_cmd: Callable[[str], None] | None = None,
+    is_active: Callable[[str], str] | None = None,
+    gateway_status: Callable[[], str] | None = None,
+    ready_timeout: float = 90.0,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Restart an allowlisted unit and record the post-status result.
+
+    The unit is Type=simple, so systemd reports it active before Hermes has
+    loaded; readiness is polled until ``ready_timeout`` before failing.
+    """
+    request = Path(request)
+    finished = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    try:
+        payload = json.loads(request.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "rejected",
+                "reason": f"invalid request: {type(exc).__name__}",
+                "finished_at": finished,
+                "post_status": {},
+            },
+        )
+    if payload.get("kind") != "restart":
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "rejected",
+                "reason": "not a restart request",
+                "finished_at": finished,
+                "post_status": {},
+            },
+        )
+    unit = str(payload.get("unit") or "")
+    if unit not in ALLOWED_RESTART_UNITS:
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "rejected",
+                "reason": "restart unit is not allowlisted",
+                "finished_at": finished,
+                "post_status": {},
+            },
+        )
+    try:
+        verify(payload)
+    except RequestRejected as exc:
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "rejected",
+                "reason": str(exc),
+                "finished_at": finished,
+                "post_status": {},
+            },
+        )
+
+    def _restart(target: str) -> None:
+        subprocess.run(["systemctl", "restart", target], check=True, timeout=120)
+
+    def _active(target: str) -> str:
+        completed = subprocess.run(
+            ["systemctl", "is-active", target],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return (completed.stdout or completed.stderr or "").strip() or str(completed.returncode)
+
+    def _gateway() -> str:
+        hermes_bin = str(os.environ.get("HERMES_BIN", "hermes")).strip() or "hermes"
+        completed = subprocess.run(
+            [hermes_bin, "gateway", "status"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        return (completed.stdout or completed.stderr or "").strip()
+
+    restart_fn = restart_cmd or _restart
+    active_fn = is_active or _active
+    status_fn = gateway_status or _gateway
+    post_status: dict[str, Any] = {}
+    def _ready() -> tuple[str, str]:
+        post_status["unit_active"] = active_fn(unit)
+        post_status["gateway_status"] = status_fn()
+        unit_state = str(post_status["unit_active"] or "").strip().lower()
+        gateway_state = str(post_status["gateway_status"] or "").strip().lower()
+        return unit_state, gateway_state
+
+    def _healthy(unit_state: str, gateway_state: str) -> bool:
+        return (
+            unit_state == "active"
+            and "gateway is running" in gateway_state
+            and "gateway is not running" not in gateway_state
+        )
+
+    try:
+        restart_fn(unit)
+        deadline = clock() + ready_timeout
+        unit_active, gateway_text = _ready()
+        while not _healthy(unit_active, gateway_text) and clock() < deadline:
+            sleep(2.0)
+            unit_active, gateway_text = _ready()
+    except Exception as exc:
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "failed",
+                "reason": f"restart: {type(exc).__name__}",
+                "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "post_status": post_status,
+            },
+        )
+    if unit_active != "active":
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "failed",
+                "reason": "unit not active after restart",
+                "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "post_status": post_status,
+            },
+        )
+    if "gateway is not running" in gateway_text or "gateway is running" not in gateway_text:
+        return _write_result(
+            request,
+            {
+                "request_id": request.stem,
+                "status": "failed",
+                "reason": "gateway not running after restart",
+                "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "post_status": post_status,
+            },
+        )
+    return _write_result(
+        request,
+        {
+            "request_id": request.stem,
+            "status": "applied",
+            "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "post_status": post_status,
+        },
+    )
 
 
 def _write_result(request: Path, result: dict[str, Any]) -> dict[str, Any]:
@@ -291,16 +519,35 @@ def process_spool(
     regenerate: Callable[[], None],
     restart: Callable[[], None],
     verify: Callable[[Mapping[str, Any]], None],
+    verify_restart: Callable[[Mapping[str, Any]], None],
+    restart_cmd: Callable[[str], None] | None = None,
+    is_active: Callable[[str], str] | None = None,
+    gateway_status: Callable[[], str] | None = None,
 ) -> list[dict[str, Any]]:
     results = []
     for request in sorted(spool.glob("req_*.json")):
         if not _REQUEST_NAME_RE.fullmatch(request.name) or request.with_suffix(".result.json").exists():
             continue
-        results.append(
-            apply_request(
-                request, root=root, discord=discord, regenerate=regenerate, restart=restart, verify=verify
+        try:
+            payload = json.loads(request.read_text(encoding="utf-8"))
+        except Exception:
+            payload = {}
+        if payload.get("kind") == "restart":
+            results.append(
+                apply_restart_request(
+                    request,
+                    verify=verify_restart,
+                    restart_cmd=restart_cmd,
+                    is_active=is_active,
+                    gateway_status=gateway_status,
+                )
             )
-        )
+        else:
+            results.append(
+                apply_request(
+                    request, root=root, discord=discord, regenerate=regenerate, restart=restart, verify=verify
+                )
+            )
     return results
 
 
@@ -310,6 +557,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--hermes-home", default=os.environ.get("HERMES_HOME", "/var/lib/hermes"))
     parser.add_argument("--gateway-unit", default="hermes-secretary-minimal.service")
+    parser.add_argument("--gateway-user", default="hermes")
     parser.add_argument("--nonce-db", type=Path, default=DEFAULT_NONCE_DB)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
@@ -320,11 +568,16 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     def regenerate() -> None:
+        # HERMES_HOME is writable by the gateway user, so write it with that
+        # user's privileges: as root, a planted symlink would redirect the write.
         subprocess.run(
             [sys.executable, "-m", "runtime.config", "--output", args.hermes_home],
             cwd=args.root,
             check=True,
             timeout=300,
+            user=args.gateway_user,
+            group=args.gateway_user,
+            extra_groups=[],
         )
 
     def restart() -> None:
@@ -337,8 +590,17 @@ def main(argv: list[str] | None = None) -> int:
     def verify(payload: Mapping[str, Any]) -> None:
         verify_request(payload, root=args.root, approval=approval)
 
+    def verify_restart(payload: Mapping[str, Any]) -> None:
+        verify_restart_request(payload, approval=approval)
+
     results = process_spool(
-        args.spool, root=args.root, discord=discord, regenerate=regenerate, restart=restart, verify=verify
+        args.spool,
+        root=args.root,
+        discord=discord,
+        regenerate=regenerate,
+        restart=restart,
+        verify=verify,
+        verify_restart=verify_restart,
     )
     return 0 if all(result["status"] == "applied" for result in results) else 1
 

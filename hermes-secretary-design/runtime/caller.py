@@ -1,33 +1,33 @@
-"""Resolve the calling Hermes profile from tagged 0.21.2 dispatch context.
+"""Resolve the calling Hermes profile from tagged 0.21.6 dispatch context.
 
-Evidence: ``NousResearch/hermes-agent`` tag ``v2026.9.11``
-(commit ``939e45c91d751fadd94dcd1b873ac3cb44846213``), fetched 2026-09-13.
+Evidence: ``NousResearch/hermes-agent`` tag ``v0.21.6``
+(commit ``818c13be1dc4fd28987e1e881a9408224afd4535``), fetched 2026-10-09.
 
 Handler kwargs (only these two are profile-dispatch identity):
 
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/model_tools.py#L808
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/model_tools.py#L826
   ``dispatch_kwargs = {"task_id": ids.task_id, "session_id": ids.session_id}``
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/model_tools.py#L821
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/model_tools.py#L838
   ``registry.dispatch(..., **dispatch_kwargs)``
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/tools/registry.py#L822
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/tools/registry.py#L907-L909
   ``entry.handler(args, **kwargs)``
 
 ContextVar home override (no ``os.environ``):
 
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/hermes_constants.py#L17
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/hermes_constants.py#L18
   ``_HERMES_HOME_OVERRIDE`` ContextVar
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/hermes_constants.py#L25-L28
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/hermes_constants.py#L26-L32
   ``set_hermes_home_override`` "Deliberately does not mutate os.environ"
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/hermes_constants.py#L39-L42
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/hermes_constants.py#L40-L42
   ``get_hermes_home_override`` reads that ContextVar only
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/hermes_constants.py#L209-L225
-  ``profile_name_for_home`` maps the path to a profile id
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/tools/registry.py#L244-L259
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/hermes_constants.py#L280-L300
+  ``profile_name_for_home`` maps the path to a profile id (the root home maps to ``default``)
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/tools/registry.py#L263
   ``check_fn_cache_scope`` uses the same pair as multiplex identity
 
 Rejected as authorization (os.environ fallback):
 
-* https://github.com/NousResearch/hermes-agent/blob/v2026.9.11/gateway/session_context.py#L173-L179
+* https://github.com/NousResearch/hermes-agent/blob/v0.21.6/gateway/session_context.py#L173-L179
   ``get_session_env``: ContextVar if set, else ``os.getenv``
 * ``HERMES_SESSION_PROFILE`` is in that module's var map (line 45) but is not used here.
 

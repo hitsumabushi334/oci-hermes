@@ -107,6 +107,10 @@ persist_env_value PI_WORKTREE_ROOT "${PI_WORKTREE_ROOT}"
 persist_env_value ARTIFACT_ROOT "${ARTIFACT_ROOT}"
 persist_env_value OBSIDIAN_VAULT "${OBSIDIAN_VAULT}"
 
+if ! command -v gh >/dev/null 2>&1; then
+  echo "GitHub CLI (gh) is required for PR review; install gh before running this script." >&2
+  exit 1
+fi
 if ! command -v git >/dev/null 2>&1; then
   echo "git is required to install the Pi checkout." >&2
   exit 1
@@ -196,6 +200,8 @@ for data_dir in calendar mail shared artifacts obsidian-vault pi; do
   install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/data/${data_dir}"
   install -d -o hermes -g hermes -m 0750 "/var/lib/hermes-secretary/${data_dir}"
 done
+# github-pr-review pending ledger (pre-run script writes, review posting consumes).
+install -d -o hermes -g hermes -m 0750 /var/lib/hermes-secretary/github-review
 install -d -o hermes -g hermes -m 0750 \
   "${HERMES_HOME}/data/pi/repo" "${HERMES_HOME}/data/pi/worktrees" \
   "/var/lib/hermes-secretary/pi" "${PI_WORKTREE_ROOT}" \
@@ -248,7 +254,7 @@ if ! runuser --user hermes -- git -C "${PI_REPO_ROOT}" rev-parse --git-dir >/dev
 fi
 
 rm -rf "${HERMES_HOME}/plugins/secretary_invoke"
-for plugin_name in secretary_time secretary_calendar secretary_bridge; do
+for plugin_name in secretary_time secretary_calendar secretary_bridge secretary_github_review; do
   if [[ ! -d "${DESIGN_ROOT}/plugins/${plugin_name}" ]]; then
     echo "missing bundled Hermes plugin: ${plugin_name}" >&2
     exit 1
@@ -256,6 +262,65 @@ for plugin_name in secretary_time secretary_calendar secretary_bridge; do
 done
 # Copy every bundled plugin; runtime.config bounds discovery to toolset_catalog.
 cp -a "${DESIGN_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
+
+# Opt-in: install the pinned external Supermemory memory provider when
+# config/memory.yml selects it. runtime.config owns plugins.enabled and
+# memory.provider, so the CLI install leaves the plugin disabled here.
+# SUPERMEMORY_API_KEY must already be in the secret env file; it is never
+# rendered into config. runtime.config copies it into each memory-enabled
+# profile's .env, the only secret source routed profiles read when multiplexed.
+if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then
+  if [[ -z "${SUPERMEMORY_API_KEY:-}" ]]; then
+    echo "SECRETARY_INSTALL_SUPERMEMORY=1 requires a non-empty SUPERMEMORY_API_KEY in ${ENV_FILE}" >&2
+    exit 1
+  fi
+  SUPERMEMORY_PIN="$(
+    "${PYTHON_BIN}" - "${DESIGN_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+root = Path(sys.argv[1])
+memory = yaml.safe_load((root / "config" / "memory.yml").read_text(encoding="utf-8")) or {}
+if memory.get("provider") != "supermemory":
+    sys.exit(0)
+lock = yaml.safe_load((root / "versions.lock.yml").read_text(encoding="utf-8")) or {}
+pin = lock[memory["plugin"]["lock_key"]]
+print(f"{pin['source']} {pin['commit']}")
+PY
+  )"
+  if [[ -n "${SUPERMEMORY_PIN}" ]]; then
+    read -r SUPERMEMORY_SOURCE SUPERMEMORY_COMMIT <<<"${SUPERMEMORY_PIN}"
+    if [[ ! "${SUPERMEMORY_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
+      echo "versions.lock.yml supermemory_plugin.commit must be a 40-char SHA" >&2
+      exit 1
+    fi
+    HERMES_HOME="${HERMES_HOME}" "${HERMES_BIN}" plugins install "${SUPERMEMORY_SOURCE}" \
+      --ref "${SUPERMEMORY_COMMIT}" --force --yes-deps --no-enable
+    chown -R hermes:hermes "${HERMES_HOME}/plugins/supermemory"
+  fi
+fi
+
+# Install the Bot Desktop system packages (TigerVNC + Xfce core) whenever
+# config/bot_desktop.yml enables a profile (INSTALL_BOT_DESKTOP=auto, default);
+# INSTALL_BOT_DESKTOP=0 skips and =1 forces. Runs as the installing (root) user
+# because the package manager needs privileges; it only installs packages, no
+# profile state is created. Starting screens stays a runtime concern.
+BOT_DESKTOP_PROFILE_COUNT="$(
+  "${PYTHON_BIN}" - "${DESIGN_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+doc = yaml.safe_load((Path(sys.argv[1]) / "config" / "bot_desktop.yml").read_text(encoding="utf-8")) or {}
+print(len(doc.get("enabled_profiles") or []))
+PY
+)"
+if [[ "${INSTALL_BOT_DESKTOP:-auto}" == "1" || ( "${INSTALL_BOT_DESKTOP:-auto}" == "auto" && "${BOT_DESKTOP_PROFILE_COUNT}" != "0" ) ]]; then
+  HERMES_HOME="${HERMES_HOME}" "${HERMES_BIN}" computer-use screen install -y
+fi
 
 CURSOR_PLUGIN_SRC="${DESIGN_ROOT}/cursor/provider-plugin/cursor"
 if [[ ! -d "${CURSOR_PLUGIN_SRC}" ]]; then
@@ -527,6 +592,18 @@ PY
 for profile_name in "${PROFILE_NAMES[@]}"; do
   install_profile_assets "${profile_name}"
 done
+# Hermes runs cron pre-run scripts only from the profile's scripts/ dir. The
+# github-pr-review job uses this shim for deterministic head-SHA dedupe.
+if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
+  install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review"
+  install -o hermes -g hermes -m 0640 \
+    "${DESIGN_ROOT}/services/skills/github-pr-review/SKILL.md" \
+    "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review/SKILL.md"
+  install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/scripts"
+  install -o hermes -g hermes -m 0640 \
+    "${DESIGN_ROOT}/services/scripts/github_review_pending.py" \
+    "${HERMES_HOME}/profiles/reviewer/scripts/github_review_pending.py"
+fi
 if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE}" ]]; then
   # The gateway runs as hermes; keep the credential root-owned but readable by that group.
   chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"

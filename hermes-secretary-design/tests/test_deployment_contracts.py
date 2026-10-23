@@ -4,22 +4,18 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 SYSTEMD = ROOT / "deployment" / "systemd"
+OCI_UNIT = ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service"
 
 HERMES_COMPATIBILITY = {
-    "hermes_version": "0.21.2",
-    "hermes_release": "2026.9.11",
-    "hermes_commit": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+    "hermes_version": "0.21.6",
+    "hermes_release": "2026.9.24",
+    "hermes_commit": "818c13be1dc4fd28987e1e881a9408224afd4535",
 }
 
 
 def test_all_primary_units_apply_baseline_hardening() -> None:
-    units = sorted(SYSTEMD.glob("*.service"))
-    assert {unit.name for unit in units} == {
-        "hermes-gateway.service",
-        "hermes-profile-manager.service",
-        "hermes-shared-reference.service",
-        "opencodex.service",
-    }
+    assert {unit.name for unit in SYSTEMD.glob("*.service")} == {"opencodex.service"}
+    units = sorted(SYSTEMD.glob("*.service")) + [OCI_UNIT]
     required = {
         "NoNewPrivileges=true",
         "PrivateTmp=true",
@@ -36,7 +32,7 @@ def test_all_primary_units_apply_baseline_hardening() -> None:
 
 
 def test_gateway_has_no_cursor_service_dependency() -> None:
-    gateway = (SYSTEMD / "hermes-gateway.service").read_text(encoding="utf-8")
+    gateway = OCI_UNIT.read_text(encoding="utf-8")
 
     assert "hermes-cursor-adapter" not in gateway
     assert "cursor-api-proxy" not in gateway
@@ -63,6 +59,35 @@ def test_runbook_uses_plugin_autostart_and_fail_closed_aliases() -> None:
 def test_opencodex_unit_is_part_of_primary_systemd_set() -> None:
     opencodex = (SYSTEMD / "opencodex.service").read_text(encoding="utf-8")
     assert "opencodex-gateway" not in opencodex
+
+
+def test_install_script_provisions_bot_desktop_for_enabled_profiles() -> None:
+    # config/bot_desktop.yml enables profiles by default, so a default install
+    # must provision their packages; INSTALL_BOT_DESKTOP=0 is the explicit opt-out.
+    text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    probe = 'BOT_DESKTOP_PROFILE_COUNT="$('
+    guard = (
+        'if [[ "${INSTALL_BOT_DESKTOP:-auto}" == "1" || '
+        '( "${INSTALL_BOT_DESKTOP:-auto}" == "auto" && "${BOT_DESKTOP_PROFILE_COUNT}" != "0" ) ]]; then'
+    )
+    assert text.count(probe) == 1
+    probe_block = text[text.index(probe) : text.index(guard)]
+    assert "bot_desktop.yml" in probe_block and "enabled_profiles" in probe_block
+    assert text.count(guard) == 1
+    assert text.count("computer-use screen install") == 1
+    block = text[text.index(guard) :]
+    assert block.split("\nfi\n", 1)[0].count("computer-use screen install -y") == 1
+    env_example = (ROOT / "deployment" / "oci" / "gateway.env.example").read_text(encoding="utf-8")
+    assert "INSTALL_BOT_DESKTOP" in env_example
+
+
+def test_install_script_requires_supermemory_key_when_opted_in() -> None:
+    text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    opt_in = text.index('if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then')
+    block = text[opt_in : text.index("\nfi\n", opt_in)]
+    # Fail before installing/enabling the provider without its credential.
+    assert '-z "${SUPERMEMORY_API_KEY:-}"' in block
+    assert block.index("SUPERMEMORY_API_KEY") < block.index("SUPERMEMORY_PIN=")
 
 
 def test_install_script_deploys_secretary_bridge_not_legacy_invoke() -> None:
@@ -127,6 +152,55 @@ def test_oci_minimal_unit_allows_canonical_artifact_and_vault_writes() -> None:
         "ReadWritePaths=/var/lib/hermes-secretary/artifacts "
         "/var/lib/hermes-secretary/obsidian-vault"
     ) in minimal
+
+
+def test_governance_audit_path_is_created_and_writable() -> None:
+    """Approval audit must land under an installed, ProtectSystem-writable path."""
+    import importlib.util
+
+    plugin_path = ROOT / "plugins" / "secretary_governance" / "__init__.py"
+    spec = importlib.util.spec_from_file_location("gov_audit_path", plugin_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    audit_dir = module.DEFAULT_AUDIT_DIR
+    assert audit_dir.startswith("/var/lib/hermes-secretary/")
+    assert audit_dir != "/var/lib/hermes-secretary/audit"
+
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    minimal = (ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service").read_text(
+        encoding="utf-8"
+    )
+    # Either create+allow a dedicated audit dir, or reuse an existing writable state path.
+    relative = audit_dir.removeprefix("/var/lib/hermes-secretary/").strip("/")
+    top = relative.split("/", 1)[0]
+    assert f"/var/lib/hermes-secretary/{top}" in install
+    assert any(
+        line.startswith("ReadWritePaths=") and f"/var/lib/hermes-secretary/{top}" in line
+        for line in minimal.splitlines()
+    )
+def test_github_review_ledger_is_created_and_writable() -> None:
+    """The reviewer cron pre-run script writes the ledger inside the gateway sandbox."""
+    from runtime.github_review import DEFAULT_PENDING_LEDGER
+
+    ledger_dir = DEFAULT_PENDING_LEDGER.parent.as_posix()
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    assert ledger_dir in install
+    assert any(
+        line.startswith("ReadWritePaths=") and ledger_dir in line.split("=", 1)[1].split()
+        for line in OCI_UNIT.read_text(encoding="utf-8").splitlines()
+    )
+
+
+def test_runbook_state_backup_is_owner_only() -> None:
+    runbook = (ROOT / "deployment" / "runbook.md").read_text(encoding="utf-8")
+    backup = runbook[runbook.index("1. Before upgrading") : runbook.index("2. Upgrade Hermes")]
+    # tar creates the archive with the caller's umask; root's 022 makes it world-readable.
+    assert "sudo sh -c 'umask 077 && tar -czf" in backup
+    assert "sudo tar -czf" not in backup
+
+
 def test_smoke_test_accepts_pi_repository_from_oci_hermes_checkout() -> None:
     smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
     install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
@@ -172,3 +246,17 @@ def test_oci_scripts_run_runtime_checks_from_installed_prefix() -> None:
 
     assert 'cd "${PREFIX}"' in install
     assert 'cd "${PREFIX}"' in smoke
+
+
+def test_installer_requires_gh_and_installs_reviewer_skill() -> None:
+    script = (ROOT / "deployment/oci/install.sh").read_text(encoding="utf-8")
+    assert "if ! command -v gh >/dev/null 2>&1; then" in script
+    assert "GitHub CLI (gh) is required" in script
+    assert '"${DESIGN_ROOT}/services/skills/github-pr-review/SKILL.md"' in script
+    assert '"${HERMES_HOME}/profiles/reviewer/skills/github-pr-review/SKILL.md"' in script
+    assert 'install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review"' in script
+    assert "secretary_github_review" in script
+    readme = (ROOT / "deployment/oci/README.md").read_text(encoding="utf-8")
+    assert "GitHub CLI (`gh`)" in readme
+    runbook = (ROOT / "deployment/runbook.md").read_text(encoding="utf-8")
+    assert "hermes -p reviewer skills list" in runbook

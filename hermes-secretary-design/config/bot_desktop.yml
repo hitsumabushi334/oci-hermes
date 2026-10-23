@@ -1,0 +1,14 @@
+# Hermes Bot Desktop (Bot Screen) の有効化設定。
+# 画面配信・Take over / Hand back は Hermes 本体と Hermes Desktop が担う。
+# oci-hermes は対象 profile の限定、bot_admin 認可、監査だけを担う。
+schema_version: 1
+# Screen の起動を許可する profile。ここにない profile は control plane が拒否する。
+enabled_profiles:
+  - researcher
+# Hermes `bot_desktop` へそのままレンダリングする値（enabled_profiles にだけ適用）。
+settings:
+  geometry: "1440x900"
+  auto_start: false
+  min_free_memory_mb: 1536
+  idle_stop_minutes: 30
+  placement: auto

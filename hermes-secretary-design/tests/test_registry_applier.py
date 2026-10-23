@@ -280,3 +280,225 @@ def test_apply_request_rejects_a_request_that_fails_verification(root: Path, tmp
     assert result["status"] == "rejected"
     assert (root / "config/profiles.yml").read_text(encoding="utf-8") == before
     assert hooks.restarted == 0
+
+
+# --- restart request post-status / fail-closed verification ---------------------
+
+
+def _restart_request(tmp_path: Path) -> Path:
+    from runtime.registry_applier import DEFAULT_RESTART_UNIT, enqueue_restart_request
+
+    return enqueue_restart_request(
+        tmp_path / "spool",
+        unit=DEFAULT_RESTART_UNIT,
+        approval=APPROVAL,
+    )
+
+
+def test_apply_restart_request_fails_when_unit_inactive(tmp_path: Path) -> None:
+    from runtime.registry_applier import apply_restart_request
+
+    request = _restart_request(tmp_path)
+    result = apply_restart_request(
+        request,
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "inactive",
+        gateway_status=lambda: "Gateway is running",
+        ready_timeout=0,
+    )
+
+    assert result["status"] == "failed"
+    assert result["post_status"]["unit_active"] == "inactive"
+    assert "Gateway is running" in result["post_status"]["gateway_status"]
+
+
+def test_apply_restart_request_waits_for_gateway_readiness(tmp_path: Path) -> None:
+    # Type=simple units report active before Hermes finishes loading; a slow but
+    # healthy start must not be recorded as a failed (approval-consuming) restart.
+    from runtime.registry_applier import apply_restart_request
+
+    now = [0.0]
+    units = iter(["activating", "active", "active"])
+    gateways = iter(["Gateway is not running", "Gateway is running"])
+    result = apply_restart_request(
+        _restart_request(tmp_path),
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: next(units),
+        gateway_status=lambda: next(gateways),
+        ready_timeout=30,
+        clock=lambda: now[0],
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+    )
+
+    assert result["status"] == "applied"
+
+
+def test_apply_restart_request_gives_up_after_the_readiness_timeout(tmp_path: Path) -> None:
+    from runtime.registry_applier import apply_restart_request
+
+    now = [0.0]
+    result = apply_restart_request(
+        _restart_request(tmp_path),
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "active",
+        gateway_status=lambda: "Gateway is not running",
+        ready_timeout=30,
+        clock=lambda: now[0],
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+    )
+
+    assert result["status"] == "failed"
+    assert 30 <= now[0] < 40
+
+
+def test_apply_restart_request_fails_when_gateway_reports_down(tmp_path: Path) -> None:
+    from runtime.registry_applier import apply_restart_request
+
+    request = _restart_request(tmp_path)
+    result = apply_restart_request(
+        request,
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "active",
+        gateway_status=lambda: "Gateway is not running",
+        ready_timeout=0,
+    )
+
+    assert result["status"] == "failed"
+    assert result["post_status"]["unit_active"] == "active"
+    assert "not running" in result["post_status"]["gateway_status"].lower()
+
+
+def test_apply_restart_request_applied_only_when_unit_active_and_gateway_up(
+    tmp_path: Path,
+) -> None:
+    from runtime.registry_applier import apply_restart_request
+
+    request = _restart_request(tmp_path)
+    result = apply_restart_request(
+        request,
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "active",
+        gateway_status=lambda: "Gateway is running",
+        ready_timeout=0,
+    )
+
+    assert result["status"] == "applied"
+    assert result["post_status"] == {
+        "unit_active": "active",
+        "gateway_status": "Gateway is running",
+    }
+
+
+def test_gateway_status_probe_uses_hermes_bin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from runtime import registry_applier
+
+    monkeypatch.setenv("HERMES_BIN", "/opt/hermes/venv/bin/hermes")
+    seen: list[list[str]] = []
+
+    def fake_run(argv, **kwargs):
+        seen.append(list(argv))
+
+        class _Completed:
+            returncode = 0
+            stdout = "Gateway is running"
+            stderr = ""
+
+        return _Completed()
+
+    monkeypatch.setattr(registry_applier.subprocess, "run", fake_run)
+    request = _restart_request(tmp_path)
+    result = registry_applier.apply_restart_request(
+        request,
+        verify=lambda _payload: None,
+        restart_cmd=lambda _unit: None,
+        is_active=lambda _unit: "active",
+    )
+
+    assert result["status"] == "applied"
+    assert seen
+    assert seen[-1][:3] == ["/opt/hermes/venv/bin/hermes", "gateway", "status"]
+
+
+def test_process_spool_requires_verify_restart(root: Path, tmp_path: Path) -> None:
+    from runtime.registry_applier import process_spool
+
+    with pytest.raises(TypeError):
+        process_spool(
+            tmp_path / "spool",
+            root=root,
+            discord=_Discord(),
+            regenerate=lambda: None,
+            restart=lambda: None,
+            verify=lambda _payload: None,
+        )
+
+
+def test_main_regenerates_config_as_unprivileged_gateway_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The applier runs as root, but HERMES_HOME is writable by the gateway user;
+    # regenerating as root would follow symlinks planted there.
+    from runtime import registry_applier
+
+    calls: list[tuple[list[str], dict]] = []
+    monkeypatch.setenv("DISCORD_BOT_TOKEN", "token")
+    monkeypatch.setenv("DISCORD_GUILD_ID", "1")
+    monkeypatch.setattr(
+        registry_applier.subprocess, "run", lambda argv, **kw: calls.append((argv, kw))
+    )
+
+    def fake_process_spool(_spool, *, regenerate, **_kw):
+        regenerate()
+        return []
+
+    monkeypatch.setattr(registry_applier, "process_spool", fake_process_spool)
+    registry_applier.main(
+        ["--spool", str(tmp_path / "spool"), "--nonce-db", str(tmp_path / "nonce.db")]
+    )
+
+    (argv, kwargs), = calls
+    assert "runtime.config" in argv
+    assert kwargs.get("user") == "hermes"
+    assert kwargs.get("group") == "hermes"
+    assert kwargs.get("extra_groups") == []
+
+
+def test_process_spool_rejects_restart_when_verify_restart_denies(
+    root: Path, tmp_path: Path
+) -> None:
+    from runtime.registry_applier import RequestRejected, process_spool
+
+    request = _restart_request(tmp_path)
+    restarted: list[str] = []
+
+    def deny(_payload):
+        raise RequestRejected("restart not approved")
+
+    results = process_spool(
+        tmp_path / "spool",
+        root=root,
+        discord=_Discord(),
+        regenerate=lambda: None,
+        restart=lambda: None,
+        verify=lambda _payload: None,
+        verify_restart=deny,
+        restart_cmd=lambda unit: restarted.append(unit),
+        is_active=lambda _unit: "active",
+        gateway_status=lambda: "Gateway is running",
+    )
+
+    assert results == [
+        {
+            "request_id": request.stem,
+            "status": "rejected",
+            "reason": "restart not approved",
+            "finished_at": results[0]["finished_at"],
+            "post_status": {},
+        }
+    ]
+    assert restarted == []

@@ -1,0 +1,13 @@
+name: secretary_governance
+version: 1.0.0
+description: "Audit Smart/human approval decisions and block secret-looking Supermemory writes."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "0.21.6"
+  hermes_release: "2026.9.24"
+  hermes_commit: "818c13be1dc4fd28987e1e881a9408224afd4535"
+provides_tools: []
+provides_hooks:
+  - pre_tool_call
+  - post_approval_response

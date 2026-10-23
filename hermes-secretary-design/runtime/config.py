@@ -33,12 +33,9 @@ class RuntimeSettings:
     api_key: str = ""
     model: str = ""
     timezone: str = "Asia/Tokyo"
-    gateway_base_url: str = "http://127.0.0.1:8642"
     model_provider: str = ""
     openai_base_url: str = ""
     custom_providers_json: str = ""
-    cursor_direct_host: str = "127.0.0.1"
-    cursor_direct_port: int = 8764
     # None means derive from general+calendar channel IDs.
     free_response_channel_ids: tuple[str, ...] | None = None
 
@@ -59,12 +56,9 @@ class RuntimeSettings:
             # These four values are retained solely for an explicit legacy override.
             model=os.getenv("HERMES_MODEL", ""),
             timezone=os.getenv("HERMES_TIMEZONE", "Asia/Tokyo"),
-            gateway_base_url=os.getenv("HERMES_GATEWAY_BASE_URL", "http://127.0.0.1:8642"),
             model_provider=os.getenv("HERMES_MODEL_PROVIDER", ""),
             openai_base_url=os.getenv("OPENAI_BASE_URL", ""),
             custom_providers_json=os.getenv("HERMES_CUSTOM_PROVIDERS_JSON", ""),
-            cursor_direct_host=os.getenv("HERMES_CURSOR_DIRECT_HOST", "127.0.0.1"),
-            cursor_direct_port=int(os.getenv("HERMES_CURSOR_DIRECT_PORT", "8764")),
             free_response_channel_ids=_parse_free_response_channels(
                 os.getenv("DISCORD_FREE_RESPONSE_CHANNELS")
             ),
@@ -217,11 +211,32 @@ def load_toolsets_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
     return _load_yaml_document("toolsets.yml", config_dir)
 
 
+def load_approvals_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
+    """Load the Smart approvals policy (config/approvals.yml)."""
+    return _load_yaml_document("approvals.yml", config_dir)
+
+
+def load_memory_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
+    """Load the shared-memory (Supermemory) policy (config/memory.yml)."""
+    return _load_yaml_document("memory.yml", config_dir)
+
+
+def load_bot_desktop_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
+    """Load the Bot Desktop enablement (config/bot_desktop.yml)."""
+    return _load_yaml_document("bot_desktop.yml", config_dir)
+
+
 _CORE_PLUGIN_NAMES = ("secretary_time", "secretary_calendar", "secretary_bridge")
+# Hook-only plugin (approval audit + memory secret guard); enabled for every
+# profile but never rendered as a toolset because it registers no tools.
+GOVERNANCE_PLUGIN = "secretary_governance"
+_APPROVAL_MODE_STRICTNESS = {"off": 0, "smart": 1, "manual": 2}
+_CLASSIFICATION_RANK = {"PUBLIC": 0, "INTERNAL": 1, "CONFIDENTIAL": 2, "RESTRICTED": 3}
 
 
 def _enabled_plugin_names(
     toolsets_doc: Mapping[str, Any] | None = None,
+    *, profile_id: str | None = None,
 ) -> list[str]:
     """Return only catalog-declared plugins plus the core runtime bundle."""
     document = toolsets_doc if toolsets_doc is not None else load_toolsets_doc()
@@ -230,6 +245,8 @@ def _enabled_plugin_names(
     seen = set(enabled)
     for entry in catalog.values():
         if not isinstance(entry, Mapping):
+            continue
+        if entry.get("reviewer_only") and profile_id != "reviewer":
             continue
         if entry.get("kind") != "hermes_plugin":
             continue
@@ -439,15 +456,152 @@ def parse_custom_providers(raw: str) -> list[dict[str, Any]]:
     return providers
 
 
+def _approvals_section(profile_id: str | None, approvals_doc: Mapping[str, Any]) -> dict[str, Any]:
+    """Return Hermes ``approvals``; a profile override may only tighten ``mode``."""
+    base = dict(_mapping(approvals_doc.get("approvals"), "approvals.yml approvals"))
+    base_mode = str(base.get("mode", "")).strip()
+    if base_mode not in _APPROVAL_MODE_STRICTNESS:
+        raise ValueError(f"approvals.yml approvals.mode is invalid: {base_mode!r}")
+    overrides = _mapping(
+        approvals_doc.get("profile_overrides") or {}, "approvals.yml profile_overrides"
+    )
+    override_value = overrides.get(profile_id) if profile_id is not None else None
+    if override_value is not None:
+        context = f"approvals.yml profile_overrides.{profile_id}"
+        override = _mapping(override_value, context)
+        if set(override) - {"mode"}:
+            raise ValueError(f"{context} may only set mode")
+        mode = str(override.get("mode", base_mode)).strip()
+        strictness = _APPROVAL_MODE_STRICTNESS.get(mode, -1)
+        if strictness < _APPROVAL_MODE_STRICTNESS[base_mode]:
+            raise ValueError(f"{context}.mode must be stricter than or equal to {base_mode!r}")
+        base["mode"] = mode
+    return copy.deepcopy(base)
+
+
+def _approval_reviewer_block(
+    approvals_doc: Mapping[str, Any], models_doc: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Resolve ``auxiliary.approval`` from the model registry (never an api_key)."""
+    service = str(approvals_doc.get("reviewer_service", "")).strip()
+    if not service:
+        raise ValueError("approvals.yml reviewer_service is required")
+    block = resolve_service_model_block(service, models_doc)
+    return {
+        "provider": block["provider"],
+        "model": block["default"],
+        "base_url": block["base_url"],
+        "api_mode": block["api_mode"],
+        "timeout": int(approvals_doc.get("reviewer_timeout", 30)),
+    }
+
+
+def _governance_sections(
+    profile_id: str | None,
+    approvals_doc: Mapping[str, Any],
+    models_doc: Mapping[str, Any],
+) -> dict[str, Any]:
+    return {
+        "approvals": _approvals_section(profile_id, approvals_doc),
+        # Permanent "always" approvals are never pre-seeded.
+        "command_allowlist": [],
+        "auxiliary": {"approval": _approval_reviewer_block(approvals_doc, models_doc)},
+        "security": {"redact_secrets": True},
+        # Tool Search is discovery only: it defers schemas of tools the profile
+        # already has. Authorization stays with toolsets / disabled_toolsets
+        # rendered from config/toolsets.yml.
+        "tools": {"tool_search": {"enabled": "auto"}},
+    }
+
+
+def _supermemory_install_opted_in() -> bool:
+    """Match install.sh: supermemory is enabled only when explicitly opted in."""
+    return str(os.environ.get("SECRETARY_INSTALL_SUPERMEMORY", "0")).strip() == "1"
+
+
+def supermemory_profile_settings(
+    profile_id: str,
+    memory_doc: Mapping[str, Any],
+    profiles_doc: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Return ``supermemory.json`` for a profile, or ``None`` when memory is excluded."""
+    provider = str(memory_doc.get("provider", "")).strip()
+    if provider != "supermemory":
+        return None
+    # Default install skips the external plugin; keep renderer/config in sync.
+    if not _supermemory_install_opted_in():
+        return None
+    if profile_id in set(memory_doc.get("excluded_profiles") or []):
+        return None
+    settings = dict(_mapping(memory_doc.get("defaults") or {}, "memory.yml defaults"))
+    limit = str(memory_doc.get("auto_capture_max_classification", "PUBLIC")).strip().upper()
+    if limit not in _CLASSIFICATION_RANK:
+        raise ValueError("memory.yml auto_capture_max_classification is invalid")
+    # Provider capture sends whole turns without the explicit-save secret guard.
+    # Keep it disabled for every profile until a guarded capture path exists.
+    settings["auto_capture"] = False
+    shared = memory_doc.get("shared_container")
+    if isinstance(shared, Mapping) and str(shared.get("tag", "")).strip():
+        settings["enable_custom_container_tags"] = True
+        settings["custom_containers"] = [str(shared["tag"]).strip()]
+        settings["custom_container_instructions"] = " ".join(
+            str(shared.get("instructions", "")).split()
+        )
+    return settings
+
+
+def _memory_plugin_name(memory_doc: Mapping[str, Any]) -> str:
+    plugin = memory_doc.get("plugin")
+    name = plugin.get("name") if isinstance(plugin, Mapping) else None
+    return str(name or memory_doc.get("provider", "")).strip()
+
+
+def _with_extra_plugins(
+    base: list[str], memory_settings: Mapping[str, Any] | None, memory_doc: Mapping[str, Any]
+) -> list[str]:
+    plugins = list(base)
+    extras = [GOVERNANCE_PLUGIN]
+    if memory_settings is not None:
+        extras.append(_memory_plugin_name(memory_doc))
+    for name in extras:
+        if name and name not in plugins:
+            plugins.append(name)
+    return plugins
+
+
+def _apply_memory(
+    config: dict[str, Any],
+    memory_settings: Mapping[str, Any] | None,
+    memory_doc: Mapping[str, Any],
+) -> None:
+    if memory_settings is not None:
+        config["memory"] = {"provider": str(memory_doc["provider"]).strip()}
+
+
+def validate_bot_desktop_profiles(
+    profile_ids: list[str] | tuple[str, ...], bot_desktop_doc: Mapping[str, Any]
+) -> None:
+    """Fail closed when bot_desktop.yml enables a profile that does not exist."""
+    enabled = bot_desktop_doc.get("enabled_profiles") or []
+    if not isinstance(enabled, list):
+        raise TypeError("bot_desktop.yml enabled_profiles must be a list")
+    unknown = sorted(str(item) for item in enabled if str(item) not in set(profile_ids))
+    if unknown:
+        raise ValueError(f"bot_desktop.yml enabled_profiles has unknown profiles: {unknown}")
+
+
 def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     """Render non-secret Hermes settings for one default multiplex gateway."""
     enabled_plugins = _enabled_plugin_names()
     profile_routes = _discord_profile_routes(settings)
+    memory_doc = load_memory_doc()
+    # The root home serves the general gateway, so it follows the general policy.
+    root_memory = supermemory_profile_settings("general", memory_doc, load_profiles_doc())
     config: dict[str, Any] = {
         "model": _model_block(settings, "general"),
         "toolsets": ["hermes-cli", *enabled_plugins],
         "plugins": {
-            "enabled": enabled_plugins,
+            "enabled": _with_extra_plugins(enabled_plugins, root_memory, memory_doc),
         },
         "platforms": {
             "api_server": {
@@ -495,6 +649,8 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         },
         "timezone": settings.timezone,
     }
+    config.update(_governance_sections(None, load_approvals_doc(), load_models_doc()))
+    _apply_memory(config, root_memory, memory_doc)
     # Custom providers are intentionally legacy-only and are never emitted by
     # the normal registry path.  A model/base-url/provider override explicitly
     # opts into the legacy path.
@@ -559,17 +715,39 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
     profiles_doc = load_profiles_doc()
     models_doc = load_models_doc()
     toolsets_doc = load_toolsets_doc()
+    approvals_doc = load_approvals_doc()
+    memory_doc = load_memory_doc()
+    bot_desktop_doc = load_bot_desktop_doc()
+    bot_desktop_profiles = set(bot_desktop_doc.get("enabled_profiles") or [])
+    policies = toolsets_doc.get("profile_toolsets")
     rendered: dict[str, dict[str, Any]] = {}
     for profile_id in list_profile_ids(profiles_doc):
         toolsets, disabled = _profile_toolsets(profile_id, toolsets_doc)
+        memory_settings = supermemory_profile_settings(profile_id, memory_doc, profiles_doc)
+        policy = policies.get(profile_id) if isinstance(policies, Mapping) else None
+        declared_plugins = policy.get("plugins") if isinstance(policy, Mapping) else None
+        base_plugins = (
+            [str(name) for name in declared_plugins]
+            if isinstance(declared_plugins, list)
+            else _enabled_plugin_names(toolsets_doc, profile_id=profile_id)
+        )
         profile_config: dict[str, Any] = {
             "model": apply_legacy_model_override(
                 resolve_model_block(profile_id, models_doc),
                 settings,
             ),
             "toolsets": toolsets,
+            "plugins": {
+                "enabled": _with_extra_plugins(base_plugins, memory_settings, memory_doc),
+            },
             "agent": {"disabled_toolsets": disabled},
         }
+        profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))
+        _apply_memory(profile_config, memory_settings, memory_doc)
+        if profile_id in bot_desktop_profiles:
+            profile_config["bot_desktop"] = copy.deepcopy(
+                dict(_mapping(bot_desktop_doc.get("settings") or {}, "bot_desktop.yml settings"))
+            )
         if profile_id == "general":
             profile_config["terminal"] = {
                 "backend": "docker",
@@ -584,20 +762,117 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
     return rendered
 
 
+def _preserve_allowlisted_plugins(
+    config: dict[str, Any], path: Path, allowlist: Mapping[str, Any]
+) -> dict[str, Any]:
+    if not path.is_file():
+        return config
+    existing = _load_yaml_document(path.name, path.parent)
+    plugins = existing.get("plugins", {})
+    enabled = plugins.get("enabled", []) if isinstance(plugins, Mapping) else []
+    if not isinstance(enabled, list):
+        return config
+    rendered_enabled = config["plugins"]["enabled"]
+    for name in enabled:
+        if isinstance(name, str) and name in allowlist and name not in rendered_enabled:
+            rendered_enabled.append(name)
+    return config
+
+
+def _preserve_profile_config_updates(config: dict[str, Any], path: Path) -> dict[str, Any]:
+    """Carry over keys Bot Admin set with ``hermes config set`` (official_ops)."""
+    from runtime.official_ops import PROFILE_CONFIG_KEYS
+
+    if not path.is_file():
+        return config
+    existing = _load_yaml_document(path.name, path.parent)
+    for dotted, pattern in PROFILE_CONFIG_KEYS.items():
+        section, key = dotted.split(".", 1)
+        current = existing.get(section)
+        value = current.get(key) if isinstance(current, Mapping) else None
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            continue
+        if pattern.fullmatch(str(value)):
+            config.setdefault(section, {})[key] = value
+    return config
+
+
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     root = Path(output_root)
+    profiles_doc = load_profiles_doc()
+    validate_bot_desktop_profiles(list_profile_ids(profiles_doc), load_bot_desktop_doc())
+    memory_doc = load_memory_doc()
+    allowlist = _mapping(
+        _load_yaml_document("plugins.yml", CONFIG_DIR.parent / "policy").get("plugins", {}),
+        "plugins.yml plugins",
+    )
     root.mkdir(parents=True, exist_ok=True)
+    gateway_config = _preserve_allowlisted_plugins(
+        render_gateway_config(settings), root / "config.yaml", allowlist
+    )
+    gateway_config = _preserve_profile_config_updates(gateway_config, root / "config.yaml")
     (root / "config.yaml").write_text(
-        yaml.safe_dump(render_gateway_config(settings), allow_unicode=True, sort_keys=False),
+        yaml.safe_dump(gateway_config, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
+    )
+    _write_supermemory_json(
+        root, supermemory_profile_settings("general", memory_doc, profiles_doc)
     )
     for profile_id, config in render_profile_configs(settings).items():
         profile_dir = root / "profiles" / profile_id
         profile_dir.mkdir(parents=True, exist_ok=True)
+        config = _preserve_allowlisted_plugins(config, profile_dir / "config.yaml", allowlist)
+        config = _preserve_profile_config_updates(config, profile_dir / "config.yaml")
         (profile_dir / "config.yaml").write_text(
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
             encoding="utf-8",
         )
+        memory_settings = supermemory_profile_settings(profile_id, memory_doc, profiles_doc)
+        _write_supermemory_json(profile_dir, memory_settings)
+        _sync_profile_env_secret(
+            profile_dir,
+            "SUPERMEMORY_API_KEY",
+            os.environ.get("SUPERMEMORY_API_KEY", "").strip() if memory_settings else None,
+        )
+
+
+def _write_supermemory_json(home: Path, settings: Mapping[str, Any] | None) -> None:
+    """Write (or remove) ``<home>/supermemory.json``; it never contains the API key."""
+    path = home / "supermemory.json"
+    if settings is None:
+        path.unlink(missing_ok=True)
+        return
+    path.write_text(
+        json.dumps(dict(settings), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def _sync_profile_env_secret(home: Path, name: str, value: str | None) -> None:
+    """Set (or drop) ``name`` in ``<home>/.env`` and keep every other line.
+
+    A multiplexed gateway resolves a routed profile's ``get_secret()`` from that
+    profile's ``.env`` only, never from the gateway ``EnvironmentFile``.
+    """
+    if value is not None and ("\n" in value or "\r" in value):
+        raise ValueError(f"invalid newline in {name}")
+    path = home / ".env"
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.exists() else []
+    prefix = f"{name}="
+    kept = [
+        line
+        for line in lines
+        if not line.lstrip().removeprefix("export ").lstrip().startswith(prefix)
+    ]
+    if value:
+        if kept and not kept[-1].endswith("\n"):
+            kept[-1] += "\n"
+        kept.append(f"{prefix}{value}\n")
+    if kept == lines:
+        return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write("".join(kept))
+    os.chmod(path, 0o600)
 
 
 def main() -> int:

@@ -1,0 +1,6 @@
+schema_version: 1
+plugins:
+  chrome_profiles:
+    identifier: anpicasso/hermes-plugin-chrome-profiles
+    # Upstream HEAD from https://github.com/anpicasso/hermes-plugin-chrome-profiles
+    ref: "03d24e95e7b14125c5227797a3a6682c3d890c84"

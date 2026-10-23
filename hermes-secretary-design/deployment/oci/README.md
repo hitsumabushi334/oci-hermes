@@ -1,7 +1,7 @@
 # OCI minimal deployment
 
-このディレクトリは、Hermes 0.21.2（release `2026.9.11`、commit
-`939e45c91d751fadd94dcd1b873ac3cb44846213`）と oci-hermes policy layer を
+このディレクトリは、Hermes 0.21.6（release `2026.9.24`、commit
+`818c13be1dc4fd28987e1e881a9408224afd4535`）と oci-hermes policy layer を
 OCI Linux（Ampere A1 Flex を推奨）へ配置するための実行資産です。
 
 ## v3 の境界
@@ -55,11 +55,10 @@ Discussion からの bridge target は `discussion_moa` に限定します。
 
 ## 構成
 
-- `hermes-secretary-minimal.service`（または相当する
-  `hermes-gateway.service`）: 単一 Hermes multiplex Gateway。
-- `hermes-profile-manager.service`: policy の render / approval wrapper。
-  Hermes の Profile / session の第二の正本ではありません。
-- `hermes-shared-reference.service`: Cross-Bot Resource Identity Registry。
+- `hermes-secretary-minimal.service`: 単一 Hermes multiplex Gateway
+  （`install.sh` が導入する唯一の Gateway unit）。policy の render / approval と
+  Cross-Bot Resource Identity Registry は別 unit を持たず、Hermes の Profile /
+  session の第二の正本にもなりません。
 - `opencodex.service`: OpenCodex Profile が解決されたときだけ必要。
 - `hermes-secretary-calendar-retention.timer`: calendar identity の retention。
 
@@ -76,7 +75,7 @@ business credential はありません。
 ## 前提
 
 1. OCI Ubuntu ARM64（Ampere A1 Flex 推奨）と固定 public IP。
-2. Hermes 0.21.2 を `/opt/hermes/venv` に事前インストール済みであること。
+2. Hermes 0.21.6 を `/opt/hermes/venv` に事前インストール済みであること。
    `install.sh` は Hermes 本体をインストールしません。
 3. oci-hermes の preflight と Calendar tool 用の Python 3。
 4. Cursor Profile を使う場合のみ Node.js 20.11 以上。
@@ -84,6 +83,8 @@ business credential はありません。
    service-account access。
 6. Discord Bot の View Channel、Send Messages、Read Message History、
    auto-thread 用の Create Public Threads 権限。
+7. GitHub CLI (`gh`) を事前インストール済みであること。`install.sh` は
+   `command -v gh` で確認し、未導入なら停止します。
 
 ## 設定とインストール
 
@@ -200,12 +201,31 @@ shared-reference は Profile 間の resource identity と provenance の registr
 が担当します。Calendar / Gmail の破壊的操作前には外部サービスの真実を再取得
 します。
 
+## Obsidian Vault（librarian）
+
+`install.sh` は `OBSIDIAN_VAULT` を空ディレクトリとして作るだけで、Git
+リポジトリの用意やリモート設定はしません（リモートは運用者の管理物です）。
+`librarian_sync` は Vault が Git worktree の root でないと
+`vault_not_git_repo` を返すため、librarian を使う前に hermes ユーザーで
+Vault リポジトリを用意します。
+
+```bash
+sudo -u hermes git clone <vault-remote-url> /var/lib/hermes-secretary/obsidian-vault
+# 新規に始める場合: sudo -u hermes git -C /var/lib/hermes-secretary/obsidian-vault init
+#                   sudo -u hermes git -C ... remote add origin <vault-remote-url>
+sudo -u hermes git -C /var/lib/hermes-secretary/obsidian-vault config user.name "Hermes Librarian"
+sudo -u hermes git -C /var/lib/hermes-secretary/obsidian-vault config user.email "<address>"
+```
+
+Vault を親リポジトリのサブディレクトリにしないでください（root 一致を検査して
+拒否します）。push 用の認証は SSH deploy key か credential helper を使い、
+URL にトークンを埋め込まないでください。
+
 ## Verification
 
 ```bash
 sudo hermes-secretary-design/deployment/oci/smoke-test.sh
 sudo systemctl status hermes-secretary-minimal.service
-sudo systemctl status hermes-profile-manager.service
 sudo journalctl -u hermes-secretary-minimal.service -f
 ```
 

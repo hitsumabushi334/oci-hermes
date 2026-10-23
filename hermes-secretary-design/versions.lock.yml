@@ -1,10 +1,10 @@
 lock_version: 1
-observed_on: "2026-07-26"
+observed_on: "2026-10-09"
 
 hermes:
-  version: "0.21.2"
-  release: "2026.9.11"
-  commit: 939e45c91d751fadd94dcd1b873ac3cb44846213
+  version: "0.21.6"
+  release: "2026.9.24"
+  commit: 818c13be1dc4fd28987e1e881a9408224afd4535
   source: https://github.com/NousResearch/hermes-agent
   update_gate: canary_contract_suite
 
@@ -13,6 +13,14 @@ cursor_direct_provider:
   omp_commit: 667111575ebba136dadfd6989379e7f67e0d40d9
   agent_proto_blob: 766ee0c9419776c0c2f4d3d1cca53cc198a69840
   artifact_path: cursor/provider-plugin/cursor
+  update_gate: canary_contract_suite
+
+supermemory_plugin:
+  name: supermemory
+  version: "1.0.1"
+  source: supermemoryai/hermes-supermemory
+  commit: 91405dd00fdf2a0b3515b25c25557598f6793299
+  install: hermes plugins install supermemoryai/hermes-supermemory --ref <commit>
   update_gate: canary_contract_suite
 
 opencodex:

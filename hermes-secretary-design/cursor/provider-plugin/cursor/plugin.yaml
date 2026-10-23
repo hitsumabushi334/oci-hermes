@@ -4,6 +4,6 @@ version: 2.0.0
 description: Cursor models through the direct AgentService bridge with Hermes-owned tools
 author: Hermes Secretary
 compatibility:
-  hermes_version: "0.21.2"
-  hermes_release: "2026.9.11"
-  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+  hermes_version: "0.21.6"
+  hermes_release: "2026.9.24"
+  hermes_commit: "818c13be1dc4fd28987e1e881a9408224afd4535"

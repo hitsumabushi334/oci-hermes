@@ -1,13 +1,13 @@
 # oci-hermes v3.0 cross-slice contract (LOCKED)
 
-Hermes target: **0.21.2 / v2026.9.11 / 939e45c91d751fadd94dcd1b873ac3cb44846213**
+Hermes target: **0.21.6 / 2026.9.24 / 818c13be1dc4fd28987e1e881a9408224afd4535**
 Do not pin `main`. Do not fork Hermes. Do not patch `message_agent` authorization.
 
 ## Boundary
 
 ```
 oci-hermes = Policy / Governance / Approval / Domain tools / Cross-Bot refs / Audit / Security
-Hermes 0.21.2 = Profiles=Bots, sessions/state.db, memory, toolsets/skills/MCP,
+Hermes 0.21.6 = Profiles=Bots, sessions/state.db, memory, toolsets/skills/MCP,
                 Bot Chat, delegation, Kanban, Cron, Gateway, peer
 ```
 
@@ -24,7 +24,7 @@ Specialist = Hermes Bot = Hermes Profile. No custom agent loop / memory / sessio
 
 ### Why a bridge exists
 
-Upstream `message_agent` (`tools/bot_mode_dm.py` @ v2026.9.11) injects **only** when `session title == "Bot Chat"` AND Bot-Mode-managed install. Discord General sessions are not Bot Chat. Official delivery used by Hermes itself:
+Upstream `message_agent` (`tools/bot_mode_dm.py` @ 2026.9.24) injects **only** when `session title == "Bot Chat"` AND Bot-Mode-managed install. Discord General sessions are not Bot Chat. Official delivery used by Hermes itself:
 
 ```
 hermes -p <target> chat --in ~ -c "Bot Chat" --create-if-missing -Q --query-file <file>
@@ -39,7 +39,7 @@ There is no official non-Bot-Chat toolset named `message_agent`. Do not POST `/p
 - Class: `SpecialistMessenger` in `runtime/router.py` (replace `ProfileInvoker`)
 - Duties only: target validation, caller/target policy, deliver into canonical Bot Chat via official CLI, timeout/cancel, minimal result, audit metadata
 - Policy: `policy/profiles.yml` only (`allowed_initiators` / `allowed_targets`). No `config/profiles.yml` fallback.
-- Caller: Hermes 0.21.2 `model_tools._execute_tool` passes `session_id`/`task_id` into `registry.dispatch` → handler `**kwargs`. Production identity is ContextVar `get_hermes_home_override` + `profile_name_for_home` (`hermes_constants.py` @ v2026.9.11; same pair as `tools/registry.check_fn_cache_scope`). Tests may inject a resolver of those ids. `get_session_env('HERMES_SESSION_PROFILE')` is not used (os.environ fallback). Missing ids or unresolved identity is deny.
+- Caller: Hermes 0.21.6 `model_tools._execute_tool` passes `session_id`/`task_id` into `registry.dispatch` → handler `**kwargs`. Production identity is ContextVar `get_hermes_home_override` + `profile_name_for_home` (`hermes_constants.py` @ 2026.9.24; same pair as `tools/registry.check_fn_cache_scope`). Tests may inject a resolver of those ids. `get_session_env('HERMES_SESSION_PROFILE')` is not used (os.environ fallback). Missing ids or unresolved identity is deny.
 - `HERMES_PROFILE`, `HERMES_ACTIVE_PROFILE`, and `HERMES_BOT_NAME` are **not** authorization sources.
 - Env for transport only: `HERMES_HOME`, `HERMES_BIN` (default `hermes`), timeout seconds
 - **Never** write `state.db`. Never spawn agent loop.
@@ -47,13 +47,13 @@ There is no official non-Bot-Chat toolset named `message_agent`. Do not POST `/p
 
 ### General Router (sticky routing)
 
-- `plugins/secretary_router` + `router_layer`: `pre_gateway_dispatch` runs **before** Hermes authorization at v2026.9.11 (`gateway/run_inbound.py`). The router first calls Hermes' own `_is_user_authorized_for_source`; unauthorized, bot-authored, or paused (`agent.estop`) turns get no state, no Jev call, and no dispatch.
+- `plugins/secretary_router` + `router_layer`: `pre_gateway_dispatch` runs **before** Hermes authorization at 2026.9.24 (`gateway/run_inbound.py`). The router first calls Hermes' own `_is_user_authorized_for_source`; unauthorized, bot-authored, or paused (`agent.estop`) turns get no state, no Jev call, and no dispatch.
 - Routing state per (platform, chat_id, thread_id): `current_target` (None | general | specialist). Thresholds in `config/router.yml`: `initial_threshold` 0.6 (legacy `threshold`), `switch_threshold` 0.8, `domain_change_threshold` 0.8 with `domain_change_target_threshold` 0.6 (noul question in the same System One request). Classifier failure keeps the current target; with none, General.
 - General is never a `message_specialist` target: General turns return to the normal gateway flow (a specialist → General switch uses `rewrite` to carry the handoff).
 - One per-thread `transcript` (user turns, specialist replies, General replies) is the only short-term buffer. Before recording the new turn the hook takes one deterministic, bounded snapshot of it (`handoff_max_messages` 6, `handoff_max_chars` 6000, `USER:` / `ASSISTANT via <profile>:` provenance, unfilled reply slots skipped). Jev gets `Recent conversation:` + snapshot + `Current user request:` + message; a target change hands over the same snapshot behind the `Origin:` line. The current request is never inside the snapshot. No LLM summarizer.
 - Handoff only on a target change.
 - General replies are captured from Hermes `post_llm_call` (final text after `transform_llm_output`), matched to a reserved General slot by the `user_message` General was given; ambiguous matches across lanes are dropped.
-- Routing state and the transcript are process-local and lost on restart. No conversation DB, no state.db writes, no Shared Reference Registry use.
+- The transcript is process-local and lost on restart. Only the sticky routing metadata (`current_target`, turn, last switch turn; never message text) is written through to the router's own SQLite store at `$HERMES_HOME/secretary_router/state.db` (override: `SECRETARY_ROUTER_STATE_DB`), owned by the gateway user, so a restart keeps each thread's target for `state_ttl_seconds` (default 7 days, at most 4096 threads). An unreadable or foreign-schema file is quarantined as `state.db.corrupt-<ts>`; deleting the file resets all routing. Without `HERMES_HOME` or with an unusable DB the router falls back to process-local state. No conversation DB, no writes to Hermes' own state.db, no Shared Reference Registry use.
 
 Default allow from env is NOT calendar,researcher-only; load policy file.
 
@@ -120,11 +120,11 @@ Keep. No deletion.
 
 ## Docs deliverables
 
-1. `docs/hermes-0.21.2-capability-audit.md` — matrix: feature / upstream / oci-hermes / overlap / migrate / delete
+1. `docs/hermes-0.21.6-capability-audit.md` — matrix: feature / upstream / oci-hermes / overlap / migrate / delete
 2. `docs/migration-v2.3-to-v3.0.md` — Removed, Replaced by Hermes, Retained, Changed, Security impact, Data migration, Rollback
 3. `要件定義書/hermes_secretary_requirements_v3_0.md` — full v3.0 spec (architecture boundary). v2.3 remains historical.
 4. Update architecture.md mermaid (main path + Discord bridge as auxiliary)
-5. README: Current spec = v3.0; v2.3 superseded; pin 0.21.2
+5. README: Current spec = v3.0; v2.3 superseded; pin 0.21.6
 6. extensions.md EXT-01 = message_specialist bridge; keep EXT-01..16 unique IDs
 7. traceability + requirements-index
 8. testing/acceptance.md E2E cases from the order (isolation, calendar continuity, discord dispatch, kanban, cron, state.db, runtime inventory)
@@ -132,7 +132,7 @@ Keep. No deletion.
 ## Tests
 
 - Zero remaining **current-design** references to `invoke_profile`, `ProfileInvoker`, `profile-invocation`, `profile-result` except historical v2.1/v2.3 requirements files and the migration/audit docs.
-- `test_version_pins.py` expects 0.21.2 / v2026.9.11 / 939e45c91d751fadd94dcd1b873ac3cb44846213
+- `test_version_pins.py` expects 0.21.6 / 2026.9.24 / 818c13be1dc4fd28987e1e881a9408224afd4535
 - PROFILE_IDS includes `worker`
 - package structure: require `policy/profiles.yml`, `要件定義書/hermes_secretary_requirements_v3_0.md`; schemas: add `specialist-message.schema.json`; drop requirement for profile-invocation/profile-result if deleted
 - architecture conformance: keep EXT-01..16; update non-goals to include 独自Agent Loop, 独自Kanban, state.db write, message_agent patch

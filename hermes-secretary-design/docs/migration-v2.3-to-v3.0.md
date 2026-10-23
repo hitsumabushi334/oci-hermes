@@ -2,7 +2,7 @@
 
 ## 移行の前提
 
-v3.0 は Hermes 0.21.2 native multi-agent を実行正本とし、oci-hermes を Policy / Governance / Approval / Domain 層へ縮小する。対象 pin は Hermes `0.21.2`、release `v2026.9.11`、commit `939e45c91d751fadd94dcd1b873ac3cb44846213` である。v2.3 の要件書は歴史資料として保持するが、現行仕様ではない。
+v3.0 は Hermes 0.21.6 native multi-agent を実行正本とし、oci-hermes を Policy / Governance / Approval / Domain 層へ縮小する。対象 pin は Hermes `0.21.6`、release `2026.9.24`、commit `818c13be1dc4fd28987e1e881a9408224afd4535` である。v2.3 の要件書は歴史資料として保持するが、現行仕様ではない。
 
 ## Removed
 
@@ -82,7 +82,7 @@ hermes -p TARGET chat --in ~ -c "Bot Chat" --create-if-missing -Q --query-file F
 
 ## Data migration
 
-1. Hermes 0.21.2 を指定 commit で provision し、既存 profile home をバックアップする。
+1. Hermes 0.21.6 を指定 commit で provision し、既存 profile home をバックアップする。
 2. v2.3 の Profile 定義を `policy/profiles.yml` と capability expectations に写像する。legacy `api_profile`、run path、session mode、invocation mode は移行しない。
 3. 各 Profile の Hermes-native `config.yaml`、SOUL、toolset、skills、MCP、model pin を生成し、General/Worker/Specialist の capability inventory を取得する。
 4. Calendar と Mail の既存 conversation/session は対象 Bot Chat の title と profile scope を確認してから再利用する。Bot Chat でない旧 session は自動結合せず、必要な continuity は user-approved summary として新しい Bot Chat に移す。

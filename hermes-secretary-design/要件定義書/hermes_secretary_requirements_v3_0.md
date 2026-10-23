@@ -1,5 +1,7 @@
 # Hermes常駐秘書 要件定義書 v3.0
 
+> 注記（2026-10-09）: 本書に記載の Hermes `0.21.2` は策定時点の基準版である。現行の固定版は `versions.lock.yml`（Hermes `0.21.6`）を正とする。
+
 ## Native Multi-Agent + Policy / Governance / Domain
 
 | 項目 | 内容 |

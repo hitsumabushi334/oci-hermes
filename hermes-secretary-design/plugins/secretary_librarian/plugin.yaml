@@ -1,12 +1,12 @@
 name: secretary_librarian
-version: 1.0.0
-description: "Vault-scoped typed Obsidian note operations with explicit sync hand-off."
+version: 1.1.0
+description: "Vault-scoped typed Obsidian note operations with git-based librarian_sync."
 author: Hermes Secretary
 kind: standalone
 compatibility:
-  hermes_version: "0.21.2"
-  hermes_release: "2026.9.11"
-  hermes_commit: "939e45c91d751fadd94dcd1b873ac3cb44846213"
+  hermes_version: "0.21.6"
+  hermes_release: "2026.9.24"
+  hermes_commit: "818c13be1dc4fd28987e1e881a9408224afd4535"
 provides_tools:
   - librarian_note_create
   - librarian_note_read

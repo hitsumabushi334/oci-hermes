@@ -305,8 +305,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/architecture/architecture.md": {
-    "mtime": 1791111044.7481463,
-    "ast_hash": "42c1a690dc7ec5c963a5347ff20ecd40",
+    "mtime": 1791111661.937222,
+    "ast_hash": "4ce8dd5d048776ed19c73a77b9cbef82",
     "semantic_hash": ""
   },
   "hermes-secretary-design/architecture/independent-review.md": {
@@ -995,8 +995,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/plugins/secretary_router/__init__.py": {
-    "mtime": 1791110775.3625755,
-    "ast_hash": "b180e310c64a78ee763c86ac04e6039b",
+    "mtime": 1791111649.6110504,
+    "ast_hash": "0ec2c852cbae820ab8edeff1593bbc99",
     "semantic_hash": ""
   },
   "hermes-secretary-design/plugins/secretary_shared_reference/__init__.py": {
@@ -1420,8 +1420,8 @@
     "semantic_hash": ""
   },
   "hermes-secretary-design/tests/test_router_sticky_handoff.py": {
-    "mtime": 1791110725.767062,
-    "ast_hash": "3a939e2f8d88517d6da3a8eb3deb222f",
+    "mtime": 1791111644.566103,
+    "ast_hash": "22f8399a79d05bfe9a762e7bde9d565e",
     "semantic_hash": ""
   },
   "hermes-secretary-design/tests/test_router_live_context.py": {

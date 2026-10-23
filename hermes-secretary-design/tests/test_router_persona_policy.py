@@ -29,7 +29,7 @@ def test_router_and_persona_are_not_hermes_profiles() -> None:
     assert not NON_HERMES & set(_load("config/toolsets.yml")["profile_toolsets"])
     assert not NON_HERMES & set(_load("config/models.yml").get("profile_model_overrides", {}))
     assert not NON_HERMES & set(list_profile_ids())
-    assert len(list_profile_ids()) == 13
+    assert len(list_profile_ids()) == 14
 
 
 def test_router_is_a_registered_non_hermes_caller() -> None:

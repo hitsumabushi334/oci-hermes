@@ -5,18 +5,29 @@ from __future__ import annotations
 Routing is sticky per Discord thread: the thread keeps its current agent until
 Jev gives strong evidence for another one, and only a switch carries a bounded
 handoff of the thread's recent turns.  Hermes sessions and Bot Chats stay the
-canonical conversation state; the per-thread state here is process-local
-routing metadata plus a small transport buffer, and is lost on restart.
+canonical conversation state.
+
+The sticky-routing metadata of a lane (current agent, turn counter, last switch
+turn) is persisted to SQLite when ``SECRETARY_ROUTER_STATE_DB`` or
+``HERMES_HOME`` is set, so a Gateway restart keeps each thread with its agent;
+rows expire after ``state.ttl_seconds``.  Only metadata is stored: the
+transcript buffer (Jev context and switch handoff) stays process-local and is
+lost on restart.  Without a database path all state is process-local.
 """
 
 import hashlib
 import logging
+import os
 import queue
+import re
+import shutil
+import sqlite3
 import subprocess
 import threading
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from router_layer import RoutingDecision, load_router_config
@@ -29,11 +40,212 @@ DISCORD_CHUNK_CHARS = 1900
 DISPATCH_WORKERS = 2
 DISPATCH_MAX_PENDING = 8
 MAX_TRACKED_THREADS = 512
+MAX_PERSISTED_THREADS = 4096
+STATE_PURGE_EVERY_WRITES = 100
+STATE_SCHEMA_VERSION = 1
+STATE_DB_ENV = "SECRETARY_ROUTER_STATE_DB"
+DEFAULT_STATE_TTL_SECONDS = 604800
 
 _DECIDER: Callable[..., RoutingDecision] | None = None
 _DISPATCHER: Callable[[Any], None] | None = None
 _JOB_RUNNER: Callable[[Any], None] | None = None
 _STATE_LOCK = threading.Lock()
+_PATH_FORBIDDEN = re.compile(r"(?:;|['\"]|--|/\*|\*/|\x00)")
+
+
+def _validate_state_path(value: str | Path) -> Path:
+    raw = str(value).strip()
+    if not raw or raw == ":memory:" or _PATH_FORBIDDEN.search(raw):
+        raise ValueError("router state path contains forbidden characters")
+    if "://" in raw or raw.startswith("file:"):
+        raise ValueError("router state URI paths are not allowed")
+    path = Path(raw)
+    if any(part == ".." for part in path.parts):
+        raise ValueError("router state path traversal is not allowed")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+class RouterStateStore:
+    """SQLite write-through store for per-lane sticky-routing metadata.
+
+    Never stores message or transcript text.  A database that is not SQLite or
+    carries an unknown schema version is renamed to ``<name>.corrupt-<ts>`` and
+    replaced by an empty one.  Callers hold ``_STATE_LOCK``; the store's own
+    lock only guards the shared connection.
+    """
+
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        ttl_seconds: int = DEFAULT_STATE_TTL_SECONDS,
+        max_rows: int = MAX_PERSISTED_THREADS,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.path = _validate_state_path(path)
+        self.ttl_seconds = int(ttl_seconds)
+        self.max_rows = int(max_rows)
+        self._clock = clock or time.time
+        self._lock = threading.Lock()
+        self._writes = 0
+        try:
+            self._connection = self._open()
+        except sqlite3.DatabaseError as exc:
+            logger.warning("router_state_db_quarantined error=%s", type(exc).__name__)
+            self._quarantine()
+            self._connection = self._open()
+        self.purge()
+
+    @classmethod
+    def from_environment(cls) -> RouterStateStore | None:
+        """The configured store, or ``None`` (process-local state) when unset or unusable."""
+        raw = os.environ.get(STATE_DB_ENV, "").strip()
+        if not raw:
+            home = os.environ.get("HERMES_HOME", "").strip()
+            if not home:
+                return None
+            raw = str(Path(home) / "secretary_router" / "state.db")
+        try:
+            ttl = load_router_config().state_ttl_seconds
+        except (OSError, TypeError, ValueError) as exc:
+            logger.warning("router_state_config_failed error=%s", type(exc).__name__)
+            ttl = DEFAULT_STATE_TTL_SECONDS
+        try:
+            return cls(raw, ttl_seconds=ttl)
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            logger.warning("router_state_db_unavailable error=%s", type(exc).__name__)
+            return None
+
+    def _open(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, check_same_thread=False, timeout=5)
+        try:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                tables = connection.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'"
+                ).fetchone()[0]
+                if tables:
+                    raise sqlite3.DatabaseError("unversioned router state database")
+            elif version != STATE_SCHEMA_VERSION:
+                raise sqlite3.DatabaseError(f"unknown router state schema version {version}")
+            with connection:
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS router_state ("
+                    " platform TEXT NOT NULL,"
+                    " chat_id TEXT NOT NULL,"
+                    " lane TEXT NOT NULL,"
+                    " current_target TEXT,"
+                    " turn INTEGER NOT NULL,"
+                    " last_switch_turn INTEGER,"
+                    " updated_at REAL NOT NULL,"
+                    " PRIMARY KEY (platform, chat_id, lane))"
+                )
+                connection.execute(f"PRAGMA user_version = {STATE_SCHEMA_VERSION}")
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    def _quarantine(self) -> None:
+        stamp = int(self._clock())
+        target = self.path.with_name(f"{self.path.name}.corrupt-{stamp}")
+        counter = 1
+        while target.exists():
+            target = self.path.with_name(f"{self.path.name}.corrupt-{stamp}-{counter}")
+            counter += 1
+        try:
+            self.path.replace(target)
+        except PermissionError:
+            # Windows refuses to rename a file another handle holds open: keep a
+            # copy as the quarantine and empty the original in place.
+            shutil.copyfile(self.path, target)
+            with self.path.open("r+b") as handle:
+                handle.truncate(0)
+        for suffix in ("-journal", "-wal", "-shm"):
+            sidecar = self.path.with_name(self.path.name + suffix)
+            if sidecar.exists():
+                try:
+                    sidecar.replace(target.with_name(target.name + suffix))
+                except OSError as exc:
+                    logger.warning("router_state_sidecar_quarantine_failed error=%s", type(exc).__name__)
+
+    def load(self, key: tuple[str, str, str]) -> tuple[str | None, int, int | None] | None:
+        """``(current_target, turn, last_switch_turn)`` of a lane, or ``None`` if absent or expired."""
+        cutoff = self._clock() - self.ttl_seconds
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT current_target, turn, last_switch_turn FROM router_state"
+                " WHERE platform = ? AND chat_id = ? AND lane = ? AND updated_at >= ?",
+                (*key, cutoff),
+            ).fetchone()
+        if row is None:
+            return None
+        current, turn, last_switch = row
+        if (
+            not (current is None or isinstance(current, str))
+            or not isinstance(turn, int)
+            or turn < 0
+            or not (last_switch is None or isinstance(last_switch, int))
+        ):
+            return None
+        return current, turn, last_switch
+
+    def save(
+        self,
+        key: tuple[str, str, str],
+        *,
+        current_target: str | None,
+        turn: int,
+        last_switch_turn: int | None,
+    ) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO router_state"
+                " (platform, chat_id, lane, current_target, turn, last_switch_turn, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (platform, chat_id, lane) DO UPDATE SET"
+                " current_target = excluded.current_target, turn = excluded.turn,"
+                " last_switch_turn = excluded.last_switch_turn, updated_at = excluded.updated_at",
+                (*key, current_target, int(turn), last_switch_turn, self._clock()),
+            )
+            self._writes += 1
+            due = self._writes % STATE_PURGE_EVERY_WRITES == 0
+        if due:
+            self.purge()
+
+    def purge(self) -> None:
+        """Drop expired rows, then the oldest rows beyond ``max_rows``."""
+        cutoff = self._clock() - self.ttl_seconds
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM router_state WHERE updated_at < ?", (cutoff,))
+            self._connection.execute(
+                "DELETE FROM router_state WHERE rowid NOT IN"
+                " (SELECT rowid FROM router_state ORDER BY updated_at DESC LIMIT ?)",
+                (self.max_rows,),
+            )
+
+    def clear(self) -> None:
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM router_state")
+
+    def close(self) -> None:
+        with self._lock:
+            self._connection.close()
+
+
+# A store failure never fails the hook; injected test doubles may lack methods.
+_STORE_ERRORS = (sqlite3.Error, OSError, AttributeError, TypeError, ValueError)
+_UNSET: Any = object()
+# Resolved on first use; ``None`` means process-local state only.
+_STATE_STORE: Any = _UNSET
+
+
+def _state_store() -> Any:
+    global _STATE_STORE
+    if _STATE_STORE is _UNSET:
+        _STATE_STORE = RouterStateStore.from_environment()
+    return _STATE_STORE
 
 
 class TurnEntry:
@@ -168,6 +380,12 @@ def configure(
     if reset_state:
         with _STATE_LOCK:
             _THREADS.clear()
+            store = _state_store()
+            if store is not None:
+                try:
+                    store.clear()
+                except _STORE_ERRORS as exc:
+                    logger.warning("router_state_clear_failed error=%s", type(exc).__name__)
 
 
 def _default_decider(message: str, conversation_context=None, current_target=None) -> RoutingDecision:
@@ -320,15 +538,50 @@ def _per_user(gateway: Any, source: Any) -> bool:
 
 
 def _thread_state(key: tuple[str, str, str], config: Any) -> ThreadState:
-    """Caller holds ``_STATE_LOCK``.  Least recently used threads are forgotten."""
+    """Caller holds ``_STATE_LOCK``.  Least recently used threads are forgotten.
+
+    A lane not in memory reads its persisted sticky metadata through, so a
+    restart (or LRU eviction) keeps the thread with its agent.
+    """
     state = _THREADS.get(key)
     if state is None:
         state = ThreadState(handoff_messages=config.handoff_max_messages)
+        _restore_state(key, state)
         _THREADS[key] = state
     _THREADS.move_to_end(key)
     while len(_THREADS) > MAX_TRACKED_THREADS:
         _THREADS.popitem(last=False)
     return state
+
+
+def _restore_state(key: tuple[str, str, str], state: ThreadState) -> None:
+    """Caller holds ``_STATE_LOCK``.  A store failure leaves the lane fresh."""
+    store = _state_store()
+    if store is None:
+        return
+    try:
+        row = store.load(key)
+    except _STORE_ERRORS as exc:
+        logger.warning("router_state_load_failed error=%s", type(exc).__name__)
+        return
+    if row is not None:
+        state.current_target, state.turn, state.last_switch_turn = row
+
+
+def _persist_state(key: tuple[str, str, str], state: ThreadState) -> None:
+    """Caller holds ``_STATE_LOCK``.  Write-through of the sticky metadata only."""
+    store = _state_store()
+    if store is None:
+        return
+    try:
+        store.save(
+            key,
+            current_target=state.current_target,
+            turn=state.turn,
+            last_switch_turn=state.last_switch_turn,
+        )
+    except _STORE_ERRORS as exc:
+        logger.warning("router_state_save_failed error=%s", type(exc).__name__)
 
 
 def _fill_reply(job: RouteJob, text: str) -> None:
@@ -437,6 +690,7 @@ def _stay_with_general(
             if state.current_target != config.entry_profile:
                 state.last_switch_turn = state.turn
             state.current_target = config.entry_profile
+            _persist_state(key, state)
     logger.info("router_general reason=%s handoff=%s", decision.reason, hint is not None)
     if hint is None:
         return None
@@ -466,7 +720,9 @@ def _route(
         if target == current:
             with _STATE_LOCK:
                 # The sticky agent was removed or forbidden: start the thread over.
-                _thread_state(key, config).current_target = None
+                state = _thread_state(key, config)
+                state.current_target = None
+                _persist_state(key, state)
         raise
 
     switched = target != current
@@ -492,6 +748,7 @@ def _route(
         if switched:
             state.last_switch_turn = state.turn
         state.current_target = target
+        _persist_state(key, state)
     logger.info(
         "router_dispatch target=%s reason=%s switched=%s handoff=%s",
         target,

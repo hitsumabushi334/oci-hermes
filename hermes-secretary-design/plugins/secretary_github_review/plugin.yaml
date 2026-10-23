@@ -1,0 +1,11 @@
+name: secretary_github_review
+version: 1.0.0
+description: "Reviewer-only fixed-argv comment review posting with head-SHA validation."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "0.21.6"
+  hermes_release: "2026.9.24"
+  hermes_commit: "818c13be1dc4fd28987e1e881a9408224afd4535"
+provides_tools:
+  - github_review_post

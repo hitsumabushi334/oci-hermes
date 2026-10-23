@@ -1,0 +1,52 @@
+# Shared long-term memory via the external Supermemory provider plugin.
+# runtime/config.py renders `memory.provider`, adds the plugin to
+# `plugins.enabled` and writes `<profile_home>/supermemory.json` for every
+# memory-enabled profile. SUPERMEMORY_API_KEY is set in the secret store
+# (gateway.env); it is never rendered into config, but runtime.config copies it
+# into each memory-enabled profile's `.env` (mode 0600) because the multiplexed
+# gateway resolves routed-profile secrets only from there. Excluded profiles
+# have the key removed.
+#
+# Note: Hermes exposes provider tools (supermemory-save/search/...) only to
+# profiles whose toolsets include `memory` (agent/memory_manager.py); other
+# memory-enabled profiles get recall only. Automatic capture is disabled:
+# the pinned provider sends whole user/assistant turns without secret detection,
+# bypassing the governance hook on explicit save tools. Enable capture only after
+# a guarded capture path exists; explicit saves remain governed.
+schema_version: 1
+provider: supermemory
+plugin:
+  name: supermemory
+  # Pin (source + commit) lives in versions.lock.yml under this key.
+  lock_key: supermemory_plugin
+shared_container:
+  tag: oci-hermes-shared
+  instructions: >-
+    Use oci-hermes-shared only for facts every secretary profile may reuse:
+    user preferences, stable user profile facts, and short summaries of ongoing projects.
+    Never store credentials, API keys, passwords, tokens, cookies, mail bodies,
+    calendar event details, or Discord IDs (user, channel, guild or message IDs).
+# Base supermemory.json values shared by every memory-enabled profile.
+defaults:
+  container_tag: "hermes-{identity}"
+  auto_recall: true
+  max_recall_results: 10
+  profile_frequency: 50
+  capture_mode: all
+  search_mode: hybrid
+  api_timeout: 5.0
+# Legacy policy keys are inert: the renderer always emits auto_capture: false
+# for every profile, regardless of classification ceiling or deny-list.
+auto_capture_max_classification: INTERNAL
+auto_capture_denied_profiles:
+  - mail
+  - discussion_moa
+  - bot_admin
+  - ops
+  - reviewer
+# Profiles fully isolated from shared memory (no provider rendered).
+# reviewer reads attacker-controlled PR text and posts publicly, so provider
+# auto-recall must not hand it shared facts.
+excluded_profiles:
+  - discussion_moa
+  - reviewer

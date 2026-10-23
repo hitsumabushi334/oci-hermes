@@ -187,6 +187,19 @@ profile_permissions:
       executor: external_supervisor
     host.admin:
       effect: deny
+  reviewer:
+    github.pr_read:
+      approval_required: false
+    github.pr_review_comment:
+      approval_required: false
+    github.pr_merge:
+      effect: deny
+    github.pr_approve:
+      effect: deny
+    github.push:
+      effect: deny
+    external.write:
+      effect: deny
 tool_install_policy:
   bundled_skill_create_or_update: auto
   general_authored_skill: auto

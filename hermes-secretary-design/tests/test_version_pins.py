@@ -16,9 +16,9 @@ def test_runtime_dependency_set_is_exactly_pinned() -> None:
     )
 
     assert lock["hermes"] == {
-        "version": "0.21.2",
-        "release": "2026.9.11",
-        "commit": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+        "version": "0.21.6",
+        "release": "2026.9.24",
+        "commit": "818c13be1dc4fd28987e1e881a9408224afd4535",
         "source": "https://github.com/NousResearch/hermes-agent",
         "update_gate": "canary_contract_suite",
     }
@@ -49,7 +49,7 @@ def test_preflight_accepts_pinned_hermes_binary_and_source_commit(
         lambda *args, **kwargs: subprocess.CompletedProcess(
             args[0],
             0,
-            stdout="Hermes Agent v0.21.2 (2026.9.11)\n",
+            stdout="Hermes Agent v0.21.6 (2026.9.24)\n",
             stderr="",
         ),
     )
@@ -58,7 +58,7 @@ def test_preflight_accepts_pinned_hermes_binary_and_source_commit(
         preflight.validate_hermes_version(
             {
                 "HERMES_BIN": str(binary),
-                "HERMES_SOURCE_COMMIT": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+                "HERMES_SOURCE_COMMIT": "818c13be1dc4fd28987e1e881a9408224afd4535",
             }
         )
         is None
@@ -77,7 +77,7 @@ def test_preflight_rejects_hermes_binary_version_mismatch(
         lambda *args, **kwargs: subprocess.CompletedProcess(
             args[0],
             0,
-            stdout="Hermes Agent v0.21.3 (2026.9.11)\n",
+            stdout="Hermes Agent v0.21.3 (2026.9.24)\n",
             stderr="",
         ),
     )
@@ -86,7 +86,7 @@ def test_preflight_rejects_hermes_binary_version_mismatch(
         preflight.validate_hermes_version(
             {
                 "HERMES_BIN": str(binary),
-                "HERMES_SOURCE_COMMIT": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+                "HERMES_SOURCE_COMMIT": "818c13be1dc4fd28987e1e881a9408224afd4535",
             }
         )
 
@@ -103,7 +103,7 @@ def test_preflight_rejects_hermes_source_commit_mismatch(
         lambda *args, **kwargs: subprocess.CompletedProcess(
             args[0],
             0,
-            stdout="Hermes Agent v0.21.2 (2026.9.11)\n",
+            stdout="Hermes Agent v0.21.6 (2026.9.24)\n",
             stderr="",
         ),
     )
@@ -115,6 +115,55 @@ def test_preflight_rejects_hermes_source_commit_mismatch(
                 "HERMES_SOURCE_COMMIT": "deadbeef",
             }
         )
+
+
+def test_preflight_required_cli_subcommands_pass(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binary = tmp_path / "hermes"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(
+        preflight.subprocess,
+        "run",
+        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout="", stderr=""),
+    )
+
+    assert preflight.validate_hermes_capabilities({"HERMES_BIN": str(binary)}) is None
+
+
+def test_preflight_missing_cli_subcommand_fails_and_names_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binary = tmp_path / "hermes"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def fake_run(args, **kwargs):
+        code = 2 if args[-3:] == ["computer-use", "screen", "--help"] else 0
+        return subprocess.CompletedProcess(args, code, stdout="", stderr="")
+
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+
+    with pytest.raises(preflight.PreflightError, match="computer-use screen"):
+        preflight.validate_hermes_capabilities({"HERMES_BIN": str(binary)})
+
+
+def test_preflight_missing_binary_capability_check_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        preflight.subprocess,
+        "run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(FileNotFoundError("hermes")),
+    )
+
+    with pytest.raises(preflight.PreflightError, match="capabilit"):
+        preflight.validate_hermes_capabilities({"HERMES_BIN": "/missing/hermes"})
+
+    assert preflight.validate_hermes_capabilities(
+        {"HERMES_BIN": "/missing/hermes", "HERMES_PREFLIGHT_ALLOW_MISSING": "1"}
+    ) is None
 
 
 def test_preflight_allows_missing_binary_only_with_explicit_override(
@@ -136,7 +185,7 @@ def test_preflight_reads_hermes_commit_from_source_checkout(
     binary.write_text("#!/bin/sh\n", encoding="utf-8")
     source = tmp_path / "hermes-source"
     source.mkdir()
-    expected_commit = "939e45c91d751fadd94dcd1b873ac3cb44846213"
+    expected_commit = "818c13be1dc4fd28987e1e881a9408224afd4535"
 
     def fake_run(args, **kwargs):
         if args[0] == "git":
@@ -144,7 +193,7 @@ def test_preflight_reads_hermes_commit_from_source_checkout(
         return subprocess.CompletedProcess(
             args,
             0,
-            stdout="Hermes Agent v0.21.2 (2026.9.11)\n",
+            stdout="Hermes Agent v0.21.6 (2026.9.24)\n",
             stderr="",
         )
 

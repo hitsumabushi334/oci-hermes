@@ -47,10 +47,14 @@ def test_control_plane_registers_typed_preview_and_apply_tools(monkeypatch) -> N
     plugin.register(context)
     expected = {
         "preview_bot", "apply_bot", "preview_profile", "apply_profile",
-        "preview_channel", "apply_channel", "preview_tool", "apply_tool",
+        "preview_tool", "apply_tool",
         "preview_model", "apply_model", "preview_cron", "apply_cron",
+        "preview_gateway", "apply_gateway", "preview_screen", "apply_screen",
     }
     assert expected <= set(context.entries)
+    # The placeholder `channel` op is gone; `discord_channel` is the real one.
+    assert "preview_channel" not in context.entries
+    assert "preview_discord_channel" in context.entries
     for name in expected:
         assert "command" not in context.entries[name]["schema"].get("properties", {})
 
@@ -81,7 +85,7 @@ def test_control_plane_apply_without_approval_fails_closed(monkeypatch, tmp_path
     plugin.register(context)
     preview = json.loads(
         context.entries["preview_profile"]["handler"](
-            {"profile_id": "librarian", "action": "use"},
+            {"profile_id": "shopping", "action": "create"},
             **_dispatch(),
         )
     )
@@ -103,7 +107,7 @@ def test_control_plane_apply_without_approval_fails_closed(monkeypatch, tmp_path
     )
     assert approved["status"] == "applied"
     assert approved["success"] is True
-    assert approved["official"]["argv"] == ["hermes", "profile", "use", "librarian"]
+    assert approved["official"]["argv"] == ["hermes", "profile", "create", "shopping"]
 
 
 def test_control_plane_denies_non_bot_admin_caller(monkeypatch) -> None:
@@ -188,7 +192,7 @@ def test_control_plane_apply_persists_audit_through_plugin(monkeypatch, tmp_path
     )
     assert applied["status"] == "applied"
     assert applied["verification"]["verified"] is False
-    assert applied["verification"]["reason"] == "no_runtime_verifier_configured"
+    assert applied["verification"]["reason"] == "profile_list_unparseable"
 
     with __import__("sqlite3").connect(audit_db) as conn:
         conn.row_factory = __import__("sqlite3").Row

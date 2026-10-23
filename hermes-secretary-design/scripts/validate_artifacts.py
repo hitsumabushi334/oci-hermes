@@ -31,9 +31,9 @@ CALLER_IDS: set[str] = set()
 CALLER_KINDS = frozenset({"routing_layer"})
 EXPECTED_ROLES = frozenset({"orchestrator", "specialist", "moa", "gateway", "admin", "developer"})
 EXPECTED_HERMES_PIN = {
-    "version": "0.21.2",
-    "release": "2026.9.11",
-    "commit": "939e45c91d751fadd94dcd1b873ac3cb44846213",
+    "version": "0.21.6",
+    "release": "2026.9.24",
+    "commit": "818c13be1dc4fd28987e1e881a9408224afd4535",
 }
 FORBIDDEN_PROFILE_FIELDS = frozenset(
     {

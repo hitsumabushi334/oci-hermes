@@ -16,7 +16,7 @@ Gateway Restartが必要な場合は、固定Supervisor Requestを作成する�
 2. Health、Metrics、Logsの一致・不一致を区別する。
 3. Secretや本文がredactされていることを確認する。
 4. 診断と推奨Actionを分離する。
-5. Restartは対象をallowlistと照合し、影響と理由を示してSupervisorへ要求する。
+5. Restartは対象をallowlistと照合し、影響と理由を示して `ops_restart_request` で要求する。返された正規化済み `candidate`、`plan_id`、`plan_hash` をBot Adminへ渡す。Bot Adminが `preview_gateway` に同じcandidateを渡して再プレビューし、plan_idとcandidate_hashの一致を確認してから承認・`apply_gateway`を行う。Ops側のplan_idだけを直接applyしない。
 6. Restart後のHealth確認なしに復旧と報告しない。
 
 Raw root Shell、任意Command、OCI IAM、Firewall、Credential Rotation、Config

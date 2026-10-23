@@ -23,6 +23,15 @@ _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 _ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
 _VERSIONS_LOCK_PATH = _CONFIG_DIR.parent / "versions.lock.yml"
 _HERMES_VERSION_TIMEOUT_SECONDS = 10
+REQUIRED_SUBCOMMANDS = (
+    ("profile",),
+    ("plugins",),
+    ("gateway",),
+    ("cron",),
+    ("config",),
+    ("logs",),
+    ("computer-use", "screen"),
+)
 
 
 def _lock_hermes_pin() -> tuple[str, str, str]:
@@ -143,6 +152,43 @@ def _read_hermes_source_commit(env: Mapping[str, str]) -> str:
     if not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
         raise PreflightError("git -C HERMES_SRC returned an invalid Hermes commit")
     return commit
+
+
+def validate_hermes_capabilities(env: Mapping[str, str] | None = None) -> None:
+    """Verify the configured Hermes binary exposes the required CLI commands."""
+    values = env if env is not None else os.environ
+    binary = str(values.get("HERMES_BIN", "")).strip()
+    if not binary:
+        return
+
+    binary_path = Path(binary).expanduser()
+    binary_available = binary_path.is_file() or shutil.which(binary) is not None
+    for subcommand in REQUIRED_SUBCOMMANDS:
+        command_name = " ".join(subcommand)
+        try:
+            completed = subprocess.run(
+                [binary, *subcommand, "--help"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=_HERMES_VERSION_TIMEOUT_SECONDS,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            if (
+                not binary_available
+                and str(values.get("HERMES_PREFLIGHT_ALLOW_MISSING", "")).strip() == "1"
+            ):
+                return
+            raise PreflightError(
+                f"could not execute HERMES_BIN for capability check "
+                f"({command_name}): {exc}"
+            ) from exc
+        if completed.returncode != 0:
+            output = (completed.stdout or "") + (completed.stderr or "")
+            raise PreflightError(
+                f"Hermes capability check failed for {command_name} with exit code "
+                f"{completed.returncode}: {output.strip()}"
+            )
 
 
 def validate_hermes_version(env: Mapping[str, str] | None = None) -> None:
@@ -598,6 +644,7 @@ def validate_environment(
 ) -> dict[str, str | int | bool]:
     values = env if env is not None else os.environ
     validate_hermes_version(values)
+    validate_hermes_capabilities(values)
     for name in (
         "DISCORD_BOT_TOKEN",
         "DISCORD_GUILD_ID",

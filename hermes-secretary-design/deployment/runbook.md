@@ -1,7 +1,7 @@
 # Hermes Secretary v3 deployment runbook
 
-This runbook deploys the Hermes 0.21.2 (`2026.9.11`, commit
-`939e45c91d751fadd94dcd1b873ac3cb44846213`) gateway with the oci-hermes policy
+This runbook deploys the Hermes 0.21.6 (`2026.9.24`, commit
+`818c13be1dc4fd28987e1e881a9408224afd4535`) gateway with the oci-hermes policy
 layer. Hermes owns Bot profiles, Bot Chat sessions, `state.db`, memory, tools,
 delegation, Kanban, cron, and gateway multiplexing. oci-hermes owns policy,
 governance, approvals, domain boundaries, cross-Bot identity, and audit data.
@@ -40,17 +40,17 @@ comes from policy, not from an environment allowlist or an API URL.
 
 The OCI deployment does not add a peer process for in-OCI profile delivery.
 `hermes peer` is reserved for a machine/gateway boundary. The profile manager
-unit remains a thin policy wrapper: it renders or applies policy-controlled
-configuration and approval state, but it is not a second Bot runtime or a
-second profile registry. Hermes and its `$HERMES_HOME` remain the runtime
+logic remains a thin policy layer (no separate unit): it renders or applies
+policy-controlled configuration and approval state, but it is not a second Bot
+runtime or a second profile registry. Hermes and its `$HERMES_HOME` remain the runtime
 source of truth.
 
 Required systemd units are:
 
-- `hermes-secretary-minimal.service` (or the equivalent
-  `hermes-gateway.service`) — the single Hermes multiplex gateway.
-- `hermes-profile-manager.service` — policy wrapper only.
-- `hermes-shared-reference.service` — cross-Bot resource identity registry only.
+- `hermes-secretary-minimal.service` — the single Hermes multiplex gateway
+  (installed by `deployment/oci/install.sh`). Policy rendering and the
+  shared-reference registry run in-process or via the privileged applier, not
+  as separate units.
 - `opencodex.service` — only when a resolved profile uses OpenCodex.
 - `hermes-secretary-calendar-retention.timer` — calendar reference retention.
 
@@ -62,7 +62,7 @@ Docker socket to General.
 ## Host prerequisites
 
 1. OCI Ubuntu ARM64 instance, preferably Ampere A1 Flex, with a fixed public IP.
-2. Hermes 0.21.2 installed at `/opt/hermes/venv` (the installer does not
+2. Hermes 0.21.6 installed at `/opt/hermes/venv` (the installer does not
    install the Hermes distribution).
 3. Python 3 for the oci-hermes preflight and calendar tools.
 4. Node.js 20.11 or later only when profiles resolve to Cursor. The
@@ -199,6 +199,61 @@ sudo systemctl enable --now hermes-secretary-calendar-retention.timer
 sudo systemctl list-timers hermes-secretary-calendar-retention.timer
 ```
 
+## Automatic GitHub PR review (`github-pr-review`)
+
+Uses only standard Hermes Cron plus the `github-pr-review` Skill
+(`services/skills/github-pr-review/SKILL.md`) under the read-only `reviewer`
+profile. Hermes ships no dedicated code-review skill; the bundled
+`software-development/github` skill is the reference for `gh` usage.
+
+1. Edit `config/github_review.yml`: set the `repositories` allowlist
+   (`<owner>/<repo>`), `mode` (`poll` default; `webhook` is documented only),
+   `poll_schedule`, `deliver`, and `discord_route` (a route name from
+   `config/discord-routes.yml`).
+2. Ensure `config/discord-routes.yml` lists that route with a numeric
+   `chat_id` and `enabled: true`. `build_cron_argv` / `build_webhook_subscribe_argv`
+   resolve `discord_route` → `--deliver discord:<chat_id>` and fail closed when
+   the route is missing, disabled, or still a `${created:...}` placeholder.
+   Env-based default Discord routes are not used here.
+3. Create a fine-grained personal access token limited to the allowlisted
+   repositories with exactly: Contents: Read, Pull requests: Read and write.
+   Do NOT grant repository write (Contents: Write), Administration, or Workflows,
+   even though upstream docs suggest broader scopes. Store it as `GH_TOKEN` in
+   the secret store (`gateway.env`); it is never rendered into config, cron
+   prompts, logs, or Git. Set `reviewer_login` in `config/github_review.yml`
+   to the login that owns this token (`gh api user --jq .login`): only reviews
+   from that account count as dedupe markers, so a wrong value makes every
+   tick re-review the same head SHA.
+4. `install.sh` installs the skill at
+   `$HERMES_HOME/profiles/reviewer/skills/github-pr-review/SKILL.md`.
+   Before registering the job, run `hermes -p reviewer skills list` as the
+   service user and verify `github-pr-review` is present. Register the job from
+   the argv built by `runtime.github_review.build_cron_argv` (example shape;
+   the real `--deliver` value is `discord:<chat_id>` after route resolution):
+   `hermes -p reviewer cron create "*/15 * * * *" "<prompt>" --name github-pr-review --deliver discord:<chat_id> --skill github-pr-review --script github_review_pending.py`
+   `install.sh` places the pre-run shim in
+   `$HERMES_HOME/profiles/reviewer/scripts/` (Hermes rejects cron scripts
+   outside the profile `scripts/` directory). Its stdout lists only PRs whose
+   current head SHA has no marker, computed by `runtime.github_review`, so
+   duplicate detection does not depend on the model. Unverified on OCI: whether
+   the cron script environment passes `GH_TOKEN` and `PYTHONPATH` through; if
+   not, set `HERMES_SECRETARY_PREFIX` and the token in the reviewer profile `.env`.
+5. Webhook alternative (not enabled by default):
+   `hermes webhook subscribe github-pr-review --prompt ... --events pull_request --skills github-pr-review --deliver discord:<chat_id> --deliver-chat-id <id> --route-profile reviewer --secret <secret>`;
+   Hermes de-duplicates `X-GitHub-Delivery` for 1 hour.
+6. Duplicate protection: each review body embeds
+   `<!-- oci-hermes-review sha=<head_sha> -->`; the pre-run script excludes a
+   PR whose current head SHA already carries the marker (state lives on GitHub).
+
+The reviewer has no terminal. It reads PRs with `github_pr_view` and
+`github_pr_diff` and posts with `github_review_post`: reviewer-only non-shell
+tools with fixed argv, repository allowlist validation, integer PR numbers and
+(for posting) a current-head check. Prompt-injected PR text therefore cannot run
+other commands or read `GH_TOKEN`. Cron's `cron_mode: deny` and empty command
+allowlist are unchanged; no shell approval bypass is needed. Pull requests:
+write can still technically approve or merge-queue through the API; keep
+branch protection and required human review on every allowlisted repository.
+
 ## Verification
 
 Run the package smoke test after installation:
@@ -207,11 +262,10 @@ Run the package smoke test after installation:
 sudo hermes-secretary-design/deployment/oci/smoke-test.sh
 ```
 
-Then inspect the single gateway and policy wrapper:
+Then inspect the single gateway:
 
 ```bash
 sudo systemctl status hermes-secretary-minimal.service
-sudo systemctl status hermes-profile-manager.service
 sudo journalctl -u hermes-secretary-minimal.service -f
 ```
 
@@ -232,6 +286,47 @@ Confirm the following before enabling production traffic:
   is in use.
 - No in-OCI peer process, private profile RPC endpoint, or extra profile runtime
   is enabled.
+
+Live E2E: run `tests/test_live_e2e_gate.py` on the OCI host as described in
+`testing/verification-status.md` and keep the JSONL report with the release.
+
+## Upgrade and rollback
+
+Hermes migrates `state.db` forward on start (`schema_version` table, no
+downgrade path found in the 0.21.6 source). Re-pinning an older Hermes against a
+migrated `state.db` is therefore not a rollback; restore the backup instead.
+
+1. Before upgrading, stop the gateway and take a backup as the `hermes` user:
+
+   ```bash
+   sudo systemctl stop hermes-secretary-minimal.service
+   sudo -u hermes "${HERMES_BIN:-hermes}" backup -l pre-upgrade-$(date +%F)
+   sudo sh -c 'umask 077 && tar -czf "/var/backups/hermes-secretary-$(date +%F).tgz" \
+     /var/lib/hermes-secretary /opt/hermes-secretary'
+   ```
+
+   The `umask 077` keeps the archive at mode `0600`; without it root's default
+   umask makes the copy of private state world-readable.
+
+   `hermes backup` covers the Hermes home (config, `state.db`, cron, auth,
+   profile homes and the router sticky-state DB under `$HERMES_HOME`). The
+   tarball covers oci-hermes state outside it: control-plane audit and
+   approvals, registry-applier records, domain data, and the installed package
+   with Bot Admin registry changes (`.registry-managed`). Record the current
+   `versions.lock.yml` commit of this repository.
+2. Upgrade Hermes to the pinned version, run `install.sh`, then
+   `python -m runtime.preflight` (version, release, commit and required CLI
+   subcommands must match `versions.lock.yml`) and `smoke-test.sh`.
+3. Start the gateway and run the live E2E `Ops` and `restart recovery` cases.
+4. Rollback when preflight, smoke test or E2E fails:
+   - stop the gateway;
+   - reinstall the previous Hermes version and check out the previous
+     oci-hermes commit (its `versions.lock.yml` pins that version);
+   - restore the pre-upgrade `hermes backup` archive and the tarball;
+   - run `install.sh`, preflight and `smoke-test.sh`, then start the gateway.
+
+   The router sticky-state DB may be deleted instead of restored; the router
+   quarantines an unreadable DB and starts with empty state.
 
 For Terraform provisioning, keep OCI credentials in the operator's normal OCI
 CLI configuration or secret manager. Never put Discord, Google, provider, or

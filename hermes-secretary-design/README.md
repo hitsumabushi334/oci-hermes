@@ -5,9 +5,9 @@
 ## 固定条件
 
 - Current specification: v3.0
-- Hermes Agent: `0.21.2`
-- Release: `v2026.9.11`
-- Commit: `939e45c91d751fadd94dcd1b873ac3cb44846213`
+- Hermes Agent: `0.21.6`
+- Release: `2026.9.24`
+- Commit: `818c13be1dc4fd28987e1e881a9408224afd4535`
 - Cursor Direct Provider: `2.0.0`（provider plugin は保持）
 - OMP contract: `667111575ebba136dadfd6989379e7f67e0d40d9`
 - Dependency lock: [`versions.lock.yml`](versions.lock.yml)
@@ -23,7 +23,7 @@ Hermes が Profile/Bot、session、memory、Bot Chat、`delegate_task`、Worker/
 | 現行要件 | [要件定義書/hermes_secretary_requirements_v3_0.md](要件定義書/hermes_secretary_requirements_v3_0.md) |
 | 全体構成・境界 | [architecture/architecture.md](architecture/architecture.md) |
 | 脅威と防御 | [architecture/threat-model.md](architecture/threat-model.md) |
-| Hermes capability audit | [docs/hermes-0.21.2-capability-audit.md](docs/hermes-0.21.2-capability-audit.md) |
+| Hermes capability audit | [docs/hermes-0.21.6-capability-audit.md](docs/hermes-0.21.6-capability-audit.md) |
 | v2.3 → v3.0 移行 | [docs/migration-v2.3-to-v3.0.md](docs/migration-v2.3-to-v3.0.md) |
 | Policy / config | [policy/](policy/)、[config/models.yml](config/models.yml) |
 | Profile Prompt | [profiles/](profiles/) |
@@ -35,7 +35,7 @@ Hermes が Profile/Bot、session、memory、Bot Chat、`delegate_task`、Worker/
 
 ## 運用原則
 
-1. Hermes 0.21.2 の Profile = Bot を作成し、Profile ごとの session、memory、MCP、skills、toolsets、model pin を Hermes の正本として管理する。
+1. Hermes 0.21.6 の Profile = Bot を作成し、Profile ごとの session、memory、MCP、skills、toolsets、model pin を Hermes の正本として管理する。
 2. Discord / Desktop は Hermes Multiplex Gateway の profile routes を使用する。General は軽い処理を自身で行い、短い独立作業は `delegate_task`、依存・長時間・再起動・レビュー・承認を含む作業は Worker + Kanban へ送る。
 3. Calendar と Mail の persistent context は同じ Bot Chat を再利用する。Discord の非 Bot-Chat session からは `message_specialist` が公式 CLI で canonical Bot Chat へ届ける。
 4. General、Worker、`discussion_moa` の capability ceiling を policy で fail-closed にする。Profile 分離は OS sandbox ではないため、raw shell、任意 file、business credential を許可しない。
