@@ -105,7 +105,8 @@ def load_secret_policy(doc: Mapping[str, Any]) -> SecretPolicy:
 
 
 def profile_home(hermes_home: Path, profile_id: str) -> Path:
-    return hermes_home if profile_id == "general" else hermes_home / "profiles" / profile_id
+    # General is a named profile too: its channel routes to profiles/general, not the root gateway home.
+    return hermes_home / "profiles" / profile_id
 
 
 def _name_problem(name: str) -> str | None:

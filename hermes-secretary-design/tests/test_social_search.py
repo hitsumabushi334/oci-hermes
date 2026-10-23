@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import types
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -325,12 +326,51 @@ def test_opencli_runs_in_its_own_tab_that_is_closed_afterwards(registry, runner)
     _call(_tools(registry, runner, cdp=cdp), "x_search", {"query": "q"})
 
     [(method, new_path), close] = cdp.calls
-    assert method == "PUT" and new_path.startswith("/json/new?about:blank#")
-    marker = new_path.split("?", 1)[1]
+    assert method == "PUT" and new_path.startswith("/json/new?about:blank%23")
+    marker = urllib.parse.unquote(new_path.split("?", 1)[1])
     [(_argv, env, _timeout)] = runner.calls
     # opencli prefers the target whose url/title contains OPENCLI_CDP_TARGET (src/browser/cdp.ts).
     assert env["OPENCLI_CDP_TARGET"] == marker and len(marker) > len("about:blank#") + 8
     assert close == ("GET", "/json/close/TAB-1")
+
+
+def test_the_tab_marker_reaches_the_real_devtools_endpoint(registry) -> None:
+    """An unescaped '#' would become the request's own fragment and never reach Chrome."""
+    import threading
+    import urllib.parse
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen: list[tuple[str, str]] = []
+
+    class DevTools(BaseHTTPRequestHandler):
+        def _reply(self):
+            seen.append((self.command, self.path))
+            body = json.dumps({"id": "TAB-9"} if self.path.startswith("/json/new") else "Target is closing").encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_PUT = _reply
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), DevTools)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        plugin = _load_plugin()
+        runner = _Runner()
+        plugin.configure(runner=runner, cdp_port=lambda: server.server_port, opencli_bin=BIN, lease=_Lease())
+        plugin._run_tool("x_search", {"query": "q"})
+    finally:
+        server.shutdown()
+
+    [(_argv, env, _timeout)] = runner.calls
+    [(method, new_path), close] = seen
+    # Chrome's /json/new unescapes its query into the new tab's URL.
+    assert method == "PUT" and urllib.parse.unquote(new_path.split("?", 1)[1]) == env["OPENCLI_CDP_TARGET"]
+    assert close == ("GET", "/json/close/TAB-9")
 
 
 def test_a_human_takeover_refuses_before_touching_the_browser(registry) -> None:

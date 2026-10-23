@@ -219,6 +219,14 @@ def test_install_script_deploys_canonical_policy_directory() -> None:
     assert '"${PREFIX}/policy"' in text
 
 
+def test_install_script_drops_obsolete_prompt_files_after_the_package_sync() -> None:
+    """The tar overlay never deletes files, and the validator rejects a leftover system-prompt.md."""
+    text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    sync = text.index('tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}"')
+    cleanup = text.index('rm -f -- "${PREFIX}"/profiles/*/system-prompt.md')
+    assert sync < cleanup < text.index('chown -R root:root "${PREFIX}/runtime"')
+
+
 def test_install_script_copies_mail_agent_as_top_level_packages() -> None:
     text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
 

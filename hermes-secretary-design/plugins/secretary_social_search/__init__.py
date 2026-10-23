@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable
@@ -154,7 +155,8 @@ def _run_tool(tool: str, args: dict) -> str:
         # without re-checking the website blocklist, so opencli gets its own tab, closed afterwards.
         marker = f"about:blank#opencli-{uuid.uuid4().hex}"
         cdp = _cdp_json or _devtools_json
-        tab = cdp(port, "PUT", f"/json/new?{marker}")
+        # Escaped, or the '#' would end the request URL itself; Chrome unescapes the query.
+        tab = cdp(port, "PUT", f"/json/new?{urllib.parse.quote(marker, safe=':')}")
         if not isinstance(tab, dict) or not tab.get("id"):
             return tool_error("Could not open a dedicated tab in the Bot Desktop browser for opencli.")
         env["OPENCLI_CDP_TARGET"] = marker

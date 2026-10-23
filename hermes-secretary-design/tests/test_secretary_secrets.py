@@ -52,12 +52,13 @@ def _policy(**overrides):
 
 def _home(tmp_path) -> Path:
     home = tmp_path / "hermes"
-    (home / "profiles" / "researcher").mkdir(parents=True)
+    for profile in ("researcher", "general"):
+        (home / "profiles" / profile).mkdir(parents=True)
     return home
 
 
 def _env(home: Path, profile="researcher") -> str:
-    path = (home if profile == "general" else home / "profiles" / profile) / ".env"
+    path = home / "profiles" / profile / ".env"
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
@@ -74,10 +75,12 @@ def test_set_writes_a_new_name_without_echoing_the_value(tmp_path) -> None:
         assert (home / "profiles" / "researcher" / ".env").stat().st_mode & 0o777 == 0o600
 
 
-def test_general_profile_writes_the_root_home(tmp_path) -> None:
+def test_general_profile_writes_its_named_profile_home(tmp_path) -> None:
+    """The General channel routes to the named `general` profile, which reads profiles/general/.env."""
     home = _home(tmp_path)
     SecretService(_policy(), home).set(ADMIN, "general", "NOTION_TOKEN", VALUE)
     assert f"NOTION_TOKEN={VALUE}" in _env(home, "general")
+    assert not (home / ".env").exists()
 
 
 def test_set_refuses_a_name_that_already_exists(tmp_path) -> None:

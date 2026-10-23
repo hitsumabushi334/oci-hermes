@@ -229,6 +229,8 @@ elif [[ "${REGISTRY_RESET:-0}" == "1" ]]; then
   rm -f "${REGISTRY_MANIFEST}"
 fi
 tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}" --no-same-owner -xf -
+# The overlay never deletes; prompts moved into SOUL.md and the validator rejects leftovers.
+rm -f -- "${PREFIX}"/profiles/*/system-prompt.md
 chown -R root:root "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/policy"
 install -d -o hermes -g hermes -m 0750 \
   "${CONTROL_PLANE_HERMES_HOME}/registry-requests"
