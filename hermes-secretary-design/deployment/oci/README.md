@@ -105,8 +105,9 @@ sudo hermes-secretary-design/deployment/oci/smoke-test.sh
 
 最低限、`HERMES_HOME`、`HERMES_BIN`、Discord の channel IDs、
 `HERMES_TIMEZONE` を設定します。解決された provider に応じて
-OpenCodex / Cursor の設定、Calendar provider の値を追加します。推論の
-model alias は `config/models.yml`、policy と bootstrap overlay は
+OpenCodex / Cursor の設定、Calendar provider の値を追加します。各 profile の
+推論 model（provider と model 名）と `discussion_moa` の MoA 3 枠は
+`config/models.yml` の `profile_models`、policy と bootstrap overlay は
 `policy/` および `config/` が正本です。通常運用で `HERMES_MODEL` を設定
 する必要はありません。
 

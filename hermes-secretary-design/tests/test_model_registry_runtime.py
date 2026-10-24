@@ -8,11 +8,11 @@ import pytest
 import runtime.config as runtime_config
 from runtime.config import (
     RuntimeSettings,
-    effective_model_policy,
     normalize_model_provider,
     render_gateway_config,
     render_profile_configs,
     resolve_model_block,
+    resolve_service_model_block,
 )
 
 
@@ -37,42 +37,23 @@ def _models_doc() -> dict[str, object]:
                 "api_key_env": "HERMES_CURSOR_DIRECT_KEY",
             },
         },
-        "model_aliases": {
-            "opencodex-default@1": {
-                "provider_id": "opencodex",
-                "upstream_model": "default-upstream",
-            },
-            "opencodex-reasoning@1": {
-                "provider_id": "opencodex",
-                "upstream_model": "reasoning-upstream",
-            },
-            "cursor-model-composer-2-5@1": {
-                "provider_id": "cursor",
-                "upstream_model": "cursor-upstream",
-            },
-        },
-        "profile_model_defaults": {
-            "default_alias": "opencodex-default@1",
-            "selectable_aliases": [
-                "opencodex-default@1",
-                "opencodex-reasoning@1",
-                "cursor-model-composer-2-5@1",
-            ],
-            "interactive_fallback": "explicit_user_confirmation",
-            "nested": {"default": True},
-        },
-        "profile_model_overrides": {
-            "discussion": {
-                "default_alias": "opencodex-reasoning@1",
-                "nested": {"override": True},
-            },
-            "cursor_profile": {
-                "default_alias": "cursor-model-composer-2-5@1",
+        "profile_models": {
+            "defaults": {"provider": "opencodex", "model": "default-upstream"},
+            "discussion": {"provider": "opencodex", "model": "reasoning-upstream"},
+            "cursor_profile": {"provider": "cursor", "model": "cursor-upstream"},
+            "discussion_moa": {
+                "moa": {
+                    "reference_models": [
+                        {"provider": "opencodex", "model": "ref-a"},
+                        {"provider": "cursor", "model": "ref-b"},
+                    ],
+                    "aggregator": {"provider": "opencodex", "model": "agg"},
+                },
             },
         },
         # Smart approvals guardian (config/approvals.yml reviewer_service).
         "service_models": {
-            "approval_reviewer": {"default_alias": "opencodex-default@1"},
+            "approval_reviewer": {"provider": "opencodex", "model": "default-upstream"},
         },
     }
 
@@ -141,16 +122,10 @@ def _patch_registry(
     )
 
 
-def test_new_profile_inherits_registry_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-    models = _models_doc()
-    models["profile_model_overrides"] = {}
-    _patch_registry(monkeypatch, profile_ids=("general", "new_profile"), models=models)
+def test_unlisted_profile_uses_profile_models_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_registry(monkeypatch, profile_ids=("general", "new_profile"))
 
-    policy = effective_model_policy("new_profile")
-    block = resolve_model_block("new_profile")
-
-    assert policy["default_alias"] == "opencodex-default@1"
-    assert block == {
+    assert resolve_model_block("new_profile") == {
         "default": "default-upstream",
         "provider": "opencodex",
         "base_url": "http://127.0.0.1:10100/v1",
@@ -158,19 +133,121 @@ def test_new_profile_inherits_registry_defaults(monkeypatch: pytest.MonkeyPatch)
     }
 
 
-def test_discussion_override_resolves_reasoning_upstream(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_profile_entry_sets_its_own_model(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_registry(monkeypatch)
 
     assert resolve_model_block("discussion")["default"] == "reasoning-upstream"
-    assert effective_model_policy("discussion")["nested"] == {
-        "default": True,
-        "override": True,
+
+
+def test_changing_one_profile_model_leaves_other_profiles_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    models = _models_doc()
+    models["profile_models"]["discussion"]["model"] = "brand-new-model"  # type: ignore[index]
+    _patch_registry(monkeypatch, profile_ids=("general", "discussion"), models=models)
+
+    rendered = render_profile_configs(_settings())
+
+    assert rendered["discussion"]["model"]["default"] == "brand-new-model"
+    assert rendered["general"]["model"]["default"] == "default-upstream"
+
+
+def test_profile_with_unknown_provider_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    models = _models_doc()
+    models["profile_models"]["discussion"]["provider"] = "openrouter"  # type: ignore[index]
+    _patch_registry(monkeypatch, models=models)
+
+    with pytest.raises(ValueError, match="model provider"):
+        resolve_model_block("discussion")
+
+
+def test_moa_profile_selects_the_moa_provider_with_its_own_preset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_registry(monkeypatch, profile_ids=("general", "discussion_moa"))
+
+    config = render_profile_configs(_settings())["discussion_moa"]
+
+    assert config["model"] == {"provider": "moa", "default": "discussion_moa"}
+    assert config["moa"] == {
+        "default_preset": "discussion_moa",
+        "presets": {
+            "discussion_moa": {
+                "reference_models": [
+                    {"provider": "opencodex", "model": "ref-a"},
+                    {"provider": "cursor", "model": "ref-b"},
+                ],
+                "aggregator": {"provider": "opencodex", "model": "agg"},
+            },
+        },
     }
 
 
-def test_cursor_alias_override_resolves_cursor_provider(
+@pytest.mark.parametrize(
+    "path",
+    [("reference_models", 0), ("reference_models", 1), ("aggregator", None)],
+)
+def test_each_moa_slot_is_independently_configurable(
+    monkeypatch: pytest.MonkeyPatch,
+    path: tuple[str, int | None],
+) -> None:
+    models = _models_doc()
+    moa = models["profile_models"]["discussion_moa"]["moa"]  # type: ignore[index]
+    key, index = path
+    slot = moa[key] if index is None else moa[key][index]
+    slot["model"] = "swapped"
+    _patch_registry(monkeypatch, profile_ids=("general", "discussion_moa"), models=models)
+
+    preset = render_profile_configs(_settings())["discussion_moa"]["moa"]["presets"]["discussion_moa"]
+    rendered_models = [ref["model"] for ref in preset["reference_models"]] + [preset["aggregator"]["model"]]
+
+    assert rendered_models.count("swapped") == 1
+
+
+def test_moa_slot_with_unknown_provider_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    models = _models_doc()
+    models["profile_models"]["discussion_moa"]["moa"]["aggregator"]["provider"] = "openrouter"  # type: ignore[index]
+    _patch_registry(monkeypatch, profile_ids=("general", "discussion_moa"), models=models)
+
+    with pytest.raises(ValueError, match="model provider"):
+        render_profile_configs(_settings())
+
+
+def test_moa_without_reference_models_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    models = _models_doc()
+    models["profile_models"]["discussion_moa"]["moa"]["reference_models"] = []  # type: ignore[index]
+    _patch_registry(monkeypatch, profile_ids=("general", "discussion_moa"), models=models)
+
+    with pytest.raises(ValueError, match="reference_models"):
+        render_profile_configs(_settings())
+
+
+def test_service_model_is_set_directly(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_registry(monkeypatch)
+
+    block = resolve_service_model_block("approval_reviewer")
+
+    assert block["default"] == "default-upstream"
+    assert block["provider"] == "opencodex"
+
+
+def test_checked_in_registry_renders_every_profile_from_profile_models() -> None:
+    models = runtime_config.load_models_doc()
+    entries = models["profile_models"]
+    rendered = render_profile_configs(_settings())
+
+    for profile_id, config in rendered.items():
+        entry = entries.get(profile_id, entries["defaults"])
+        if "moa" in entry:
+            preset = config["moa"]["presets"][profile_id]
+            assert preset["reference_models"] == entry["moa"]["reference_models"], profile_id
+            assert preset["aggregator"] == entry["moa"]["aggregator"], profile_id
+        else:
+            assert config["model"]["provider"] == entry["provider"], profile_id
+            assert config["model"]["default"] == entry["model"], profile_id
+
+
+def test_cursor_profile_resolves_cursor_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_registry(monkeypatch)

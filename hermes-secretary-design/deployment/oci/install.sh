@@ -647,7 +647,9 @@ for path, profile_id in paths:
         print(f"{path}: model.provider is empty or missing", file=sys.stderr)
         sys.exit(1)
     actual = str(provider).strip().lower()
-    expected = expected_override or profile_providers.get(profile_id)
+    expected = profile_providers.get(profile_id)
+    if expected != "moa":
+        expected = expected_override or expected
     if expected is None:
         print(f"{path}: profile {profile_id!r} is not in config/profiles.yml", file=sys.stderr)
         sys.exit(1)

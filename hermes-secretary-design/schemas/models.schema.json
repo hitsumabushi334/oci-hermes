@@ -7,10 +7,7 @@
   "required": [
     "schema_version",
     "providers",
-    "model_aliases",
-    "profile_model_defaults",
-    "profile_model_overrides",
-    "moa_policies"
+    "profile_models"
   ],
   "properties": {
     "schema_version": {
@@ -33,50 +30,83 @@
         }
       }
     },
-    "model_aliases": {
+    "profile_models": {
       "type": "object",
-      "minProperties": 1,
-      "propertyNames": {
-        "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$"
+      "description": "Per-profile model. Unlisted profiles use defaults.",
+      "required": [
+        "defaults"
+      ],
+      "properties": {
+        "defaults": {
+          "$ref": "#/$defs/modelSlot"
+        }
       },
       "additionalProperties": {
-        "$ref": "#/$defs/modelAlias"
-      }
-    },
-    "profile_model_defaults": {
-      "$ref": "#/$defs/profilePolicy"
-    },
-    "profile_model_overrides": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/profilePolicyOverride"
-      }
-    },
-    "moa_policies": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/moaPolicy"
+        "oneOf": [
+          {
+            "$ref": "#/$defs/modelSlot"
+          },
+          {
+            "$ref": "#/$defs/moaEntry"
+          }
+        ]
       }
     },
     "service_models": {
       "type": "object",
-      "description": "Model policies for oci-hermes services that are not Hermes Profiles/Bots.",
+      "description": "Models for oci-hermes services that are not Hermes Profiles/Bots.",
       "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "default_alias"
-        ],
-        "properties": {
-          "default_alias": {
-            "type": "string",
-            "pattern": "^[a-z0-9-]+@[1-9][0-9]*$"
-          }
-        }
+        "$ref": "#/$defs/modelSlot"
       }
     }
   },
   "$defs": {
+    "modelSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/modelProviderId"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "moaEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "moa"
+      ],
+      "properties": {
+        "moa": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reference_models",
+            "aggregator"
+          ],
+          "properties": {
+            "reference_models": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/modelSlot"
+              }
+            },
+            "aggregator": {
+              "$ref": "#/$defs/modelSlot"
+            }
+          }
+        }
+      }
+    },
     "cursorProvider": {
       "type": "object",
       "required": [
@@ -196,202 +226,6 @@
         "CONFIDENTIAL",
         "RESTRICTED"
       ]
-    },
-    "aliasName": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$"
-    },
-    "modelAlias": {
-      "type": "object",
-      "required": [
-        "provider_id",
-        "upstream_model",
-        "allowed_classifications",
-        "capabilities",
-        "certified"
-      ],
-      "properties": {
-        "provider_id": {
-          "enum": [
-            "cursor",
-            "opencodex"
-          ]
-        },
-        "upstream_model": {
-          "type": "string",
-          "minLength": 1
-        },
-        "allowed_classifications": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/classification"
-          }
-        },
-        "capabilities": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "enum": [
-              "text",
-              "tools",
-              "vision"
-            ]
-          }
-        },
-        "certified": {
-          "type": "boolean"
-        },
-        "certification_scope": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false
-    },
-    "profilePolicy": {
-      "type": "object",
-      "required": [
-        "default_alias",
-        "selectable_aliases"
-      ],
-      "properties": {
-        "default_alias": {
-          "$ref": "#/$defs/aliasName"
-        },
-        "selectable_aliases": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "oneOf": [
-              {
-                "$ref": "#/$defs/aliasName"
-              },
-              {
-                "const": "cursor-model-*"
-              }
-            ]
-          }
-        },
-        "interactive_fallback": {
-          "enum": [
-            "explicit_user_confirmation",
-            "disabled"
-          ]
-        },
-        "scheduled_fallback_chain": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/aliasName"
-          }
-        },
-        "fallback_audit_required": {
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false
-    },
-    "profilePolicyOverride": {
-      "type": "object",
-      "properties": {
-        "default_alias": {
-          "$ref": "#/$defs/aliasName"
-        },
-        "selectable_aliases": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "oneOf": [
-              {
-                "$ref": "#/$defs/aliasName"
-              },
-              {
-                "const": "cursor-model-*"
-              }
-            ]
-          }
-        },
-        "interactive_fallback": {
-          "enum": [
-            "explicit_user_confirmation",
-            "disabled"
-          ]
-        },
-        "scheduled_fallback_chain": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/aliasName"
-          }
-        },
-        "fallback_audit_required": {
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false
-    },
-    "moaPolicy": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "profile_id",
-        "standard_moa",
-        "min_reference_models",
-        "max_reference_models",
-        "reference_model_aliases",
-        "aggregator_alias",
-        "max_turn_seconds",
-        "allowed_classifications",
-        "restricted_external_models"
-      ],
-      "properties": {
-        "profile_id": {
-          "type": "string"
-        },
-        "standard_moa": {
-          "const": true
-        },
-        "min_reference_models": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 4
-        },
-        "max_reference_models": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 4
-        },
-        "reference_model_aliases": {
-          "type": "array",
-          "minItems": 2,
-          "maxItems": 4,
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/aliasName"
-          }
-        },
-        "aggregator_alias": {
-          "$ref": "#/$defs/aliasName"
-        },
-        "max_turn_seconds": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 900
-        },
-        "allowed_classifications": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/classification"
-          }
-        },
-        "restricted_external_models": {
-          "const": true
-        }
-      }
     },
     "modelProviderId": {
       "enum": [

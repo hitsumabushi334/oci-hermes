@@ -272,35 +272,15 @@ def _mapping(value: object, context: str) -> Mapping[str, Any]:
     return value
 
 
-def _deep_merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
-    merged = copy.deepcopy(dict(base))
-    for key, value in override.items():
-        current = merged.get(key)
-        if isinstance(current, Mapping) and isinstance(value, Mapping):
-            merged[key] = _deep_merge(current, value)
-        else:
-            merged[key] = copy.deepcopy(value)
-    return merged
-
-
-def effective_model_policy(
+def profile_model_entry(
     profile_id: str,
     models_doc: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Return defaults deeply merged with the selected profile override."""
+) -> Mapping[str, Any]:
+    """Return the profile's ``profile_models`` entry, falling back to ``defaults``."""
     document = load_models_doc() if models_doc is None else models_doc
-    defaults = _mapping(
-        document.get("profile_model_defaults"),
-        "models.yml profile_model_defaults",
-    )
-    overrides_value = document.get("profile_model_overrides", {})
-    overrides = _mapping(overrides_value, "models.yml profile_model_overrides")
-    override_value = overrides.get(profile_id, {})
-    override = _mapping(
-        override_value,
-        f"models.yml profile_model_overrides.{profile_id}",
-    )
-    return _deep_merge(defaults, override)
+    entries = _mapping(document.get("profile_models"), "models.yml profile_models")
+    key = profile_id if profile_id in entries else "defaults"
+    return _mapping(entries.get(key), f"models.yml profile_models.{key}")
 
 
 def normalize_model_provider(raw: str, *, allow_legacy: bool = False) -> str:
@@ -315,14 +295,15 @@ def normalize_model_provider(raw: str, *, allow_legacy: bool = False) -> str:
     raise ValueError(f"unknown model provider: {raw!r}")
 
 
-def _resolve_alias_block(alias: str, document: Mapping[str, Any]) -> dict[str, Any]:
-    """Resolve one model alias through its provider registry entry."""
-    aliases = _mapping(document.get("model_aliases"), "models.yml model_aliases")
-    alias_entry = _mapping(aliases.get(alias), f"models.yml model_aliases.{alias}")
-    upstream_model = str(alias_entry.get("upstream_model", "")).strip()
+def _resolve_model_slot(
+    slot: object, document: Mapping[str, Any], context: str
+) -> dict[str, Any]:
+    """Resolve one ``{provider, model}`` entry through the provider registry."""
+    entry = _mapping(slot, context)
+    upstream_model = str(entry.get("model", "")).strip()
     if not upstream_model:
-        raise ValueError(f"models.yml model_aliases.{alias} has no upstream_model")
-    provider_id = normalize_model_provider(str(alias_entry.get("provider_id", "")))
+        raise ValueError(f"{context} has no model")
+    provider_id = normalize_model_provider(str(entry.get("provider", "")))
 
     providers = _mapping(document.get("providers"), "models.yml providers")
     provider_entry = _mapping(
@@ -350,27 +331,57 @@ def resolve_model_block(
     profile_id: str,
     models_doc: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Resolve a profile alias through its provider registry entry."""
+    """Resolve a profile's Hermes ``model`` block from ``profile_models``.
+
+    A ``moa`` entry selects the Hermes MoA virtual provider with a preset named
+    after the profile; :func:`resolve_moa_section` renders that preset.
+    """
     document = load_models_doc() if models_doc is None else models_doc
-    policy = effective_model_policy(profile_id, document)
-    alias = str(policy.get("default_alias", "")).strip()
-    if not alias:
-        raise ValueError(f"profile {profile_id!r} has no default_alias")
-    return _resolve_alias_block(alias, document)
+    entry = profile_model_entry(profile_id, document)
+    if "moa" in entry:
+        resolve_moa_section(profile_id, document)
+        return {"provider": "moa", "default": profile_id}
+    return _resolve_model_slot(entry, document, f"models.yml profile_models.{profile_id}")
+
+
+def resolve_moa_section(
+    profile_id: str,
+    models_doc: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Return the Hermes ``moa`` config section for a MoA profile, else None."""
+    document = load_models_doc() if models_doc is None else models_doc
+    entry = profile_model_entry(profile_id, document)
+    if "moa" not in entry:
+        return None
+    context = f"models.yml profile_models.{profile_id}.moa"
+    moa = _mapping(entry.get("moa"), context)
+    references = moa.get("reference_models")
+    if not isinstance(references, list) or not references:
+        raise ValueError(f"{context}.reference_models must be a non-empty list")
+    slots = [*(
+        (ref, f"{context}.reference_models[{index}]") for index, ref in enumerate(references)
+    ), (moa.get("aggregator"), f"{context}.aggregator")]
+    resolved = [
+        {"provider": block["provider"], "model": block["default"]}
+        for block in (_resolve_model_slot(slot, document, where) for slot, where in slots)
+    ]
+    return {
+        "default_preset": profile_id,
+        "presets": {
+            profile_id: {"reference_models": resolved[:-1], "aggregator": resolved[-1]},
+        },
+    }
 
 
 def resolve_service_model_block(
     service_id: str,
     models_doc: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Resolve a non-profile service model (``service_models``) alias."""
+    """Resolve a non-profile service model (``service_models``)."""
     document = load_models_doc() if models_doc is None else models_doc
     services = _mapping(document.get("service_models", {}), "models.yml service_models")
-    service = _mapping(services.get(service_id), f"models.yml service_models.{service_id}")
-    alias = str(service.get("default_alias", "")).strip()
-    if not alias:
-        raise ValueError(f"service {service_id!r} has no default_alias")
-    return _resolve_alias_block(alias, document)
+    context = f"models.yml service_models.{service_id}"
+    return _resolve_model_slot(services.get(service_id), document, context)
 
 
 def list_profile_ids(profiles_doc: Mapping[str, Any] | None = None) -> list[str]:
@@ -751,17 +762,18 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
             if isinstance(declared_plugins, list)
             else _enabled_plugin_names(toolsets_doc, profile_id=profile_id)
         )
+        moa_section = resolve_moa_section(profile_id, models_doc)
+        model_block = resolve_model_block(profile_id, models_doc)
         profile_config: dict[str, Any] = {
-            "model": apply_legacy_model_override(
-                resolve_model_block(profile_id, models_doc),
-                settings,
-            ),
+            "model": model_block if moa_section else apply_legacy_model_override(model_block, settings),
             "toolsets": toolsets,
             "plugins": {
                 "enabled": _with_extra_plugins(base_plugins, memory_settings, memory_doc),
             },
             "agent": {"disabled_toolsets": disabled},
         }
+        if moa_section:
+            profile_config["moa"] = moa_section
         profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))
         profile_config["security"]["website_blocklist"]["domains"] = _blocked_domains(toolsets, toolsets_doc)
         _apply_memory(profile_config, memory_settings, memory_doc)
