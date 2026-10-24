@@ -6,7 +6,7 @@ Mock・契約テストで確認した範囲と、OCI 実環境で確認した範
 
 | 機能 | Mock テスト | Runner ケース | OCI |
 |---|---|---|---|
-| Hermes 0.21.6 pin・preflight | `test_version_pins.py`、`test_deployment_contracts.py` | — | 未検証 |
+| Hermes 0.22.4 pin・preflight | `test_version_pins.py`、`test_deployment_contracts.py` | — | 未検証 |
 | Gateway 起動・状態 | `test_ops_observer.py` | `Ops`（live） | 未検証 |
 | Gateway 再起動・復旧 | `test_secretary_ops.py`、`test_registry_applier.py` | `restart recovery`（live・副作用） | 未検証 |
 | Discord 受信・General → 専門 Bot | `test_router_*.py`、`test_secretary_router_plugin.py` | `Discord specialist dispatch`（manual・副作用） | 未検証 |

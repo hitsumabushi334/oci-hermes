@@ -1,0 +1,14 @@
+name: secretary_social_search
+version: 1.0.0
+description: "Read-only X / Reddit search for the Researcher via opencli attached to the Bot Desktop browser."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "0.22.4"
+  hermes_release: "2026.9.24"
+  hermes_commit: "4d04303818b61bf3aa09278af48356315515965b"
+provides_tools:
+  - x_search
+  - x_thread
+  - reddit_search
+  - reddit_comments

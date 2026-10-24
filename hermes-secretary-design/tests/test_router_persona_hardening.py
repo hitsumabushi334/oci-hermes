@@ -47,14 +47,6 @@ def _install_registry_helpers(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "tools.registry", registry)
 
 
-class _AuthorizedGateway:
-    def _is_user_authorized_for_source(self, source) -> bool:
-        return True
-
-
-GATEWAY = _AuthorizedGateway()
-
-
 class _Context:
     def __init__(self) -> None:
         self.tools: dict[str, dict] = {}
@@ -68,8 +60,17 @@ class _Context:
 
 
 def _event(text: str, *, chat_id: str = "general-1", thread_id: str | None = "thread-9"):
-    source = SimpleNamespace(platform="discord", chat_id=chat_id, thread_id=thread_id, profile="general")
-    return SimpleNamespace(text=text, source=source)
+    """The kwargs Hermes 0.22.4 passes to ``post_gateway_admission``."""
+    source = {"platform": "discord", "chat_id": chat_id, "chat_type": "thread", "profile": "general"}
+    if thread_id:
+        source["thread_id"] = thread_id
+    return {
+        "session_key": f"agent:main:discord:thread:{chat_id}:{thread_id}",
+        "platform": "discord",
+        "source": source,
+        "message_id": f"m-{text[:8]}",
+        "text": text,
+    }
 
 
 def _distribution(target: str, probability: float) -> dict[str, float]:
@@ -115,9 +116,9 @@ def test_registered_router_dispatches_without_test_injection() -> None:
     )
     context = _Context()
     plugin.register(context)
-    [hook] = context.hooks["pre_gateway_dispatch"]
+    [hook] = context.hooks["post_gateway_admission"]
 
-    assert hook(event=_event("明日の予定"), gateway=GATEWAY, session_store=None) == {"action": "skip"}
+    assert hook(**_event("明日の予定")) == {"action": "handled"}
     assert _wait_for(lambda: len(ran) == 1)
     assert ran[0].target == "calendar"
 
@@ -141,9 +142,9 @@ def test_policy_denied_target_is_not_skipped() -> None:
     plugin.configure(decider=lambda message, conversation_context=None, current_target=None: _decision("pi"), dispatcher=jobs.append)
     context = _Context()
     plugin.register(context)
-    [hook] = context.hooks["pre_gateway_dispatch"]
+    [hook] = context.hooks["post_gateway_admission"]
 
-    assert hook(event=_event("リポジトリを直して"), gateway=GATEWAY, session_store=None) is None
+    assert hook(**_event("リポジトリを直して")) is None
     assert jobs == []
 
 
@@ -166,11 +167,11 @@ def test_recent_thread_messages_are_passed_as_conversation_context() -> None:
     plugin.configure(decider=decider, dispatcher=lambda job: None)
     context = _Context()
     plugin.register(context)
-    [hook] = context.hooks["pre_gateway_dispatch"]
+    [hook] = context.hooks["post_gateway_admission"]
 
-    hook(event=_event("会議を登録して"), gateway=GATEWAY, session_store=None)
-    hook(event=_event("それを明日にずらして"), gateway=GATEWAY, session_store=None)
-    hook(event=_event("別スレッド", thread_id="other"), gateway=GATEWAY, session_store=None)
+    hook(**_event("会議を登録して"))
+    hook(**_event("それを明日にずらして"))
+    hook(**_event("別スレッド", thread_id="other"))
 
     assert seen[0] == ("会議を登録して", None)
     assert seen[1] == ("それを明日にずらして", "USER:\n会議を登録して")

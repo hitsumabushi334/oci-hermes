@@ -1,7 +1,7 @@
 # OCI minimal deployment
 
-このディレクトリは、Hermes 0.21.6（release `2026.9.24`、commit
-`818c13be1dc4fd28987e1e881a9408224afd4535`）と oci-hermes policy layer を
+このディレクトリは、Hermes 0.22.4（release `2026.9.24`、commit
+`4d04303818b61bf3aa09278af48356315515965b`）と oci-hermes policy layer を
 OCI Linux（Ampere A1 Flex を推奨）へ配置するための実行資産です。
 
 ## v3 の境界
@@ -75,7 +75,7 @@ business credential はありません。
 ## 前提
 
 1. OCI Ubuntu ARM64（Ampere A1 Flex 推奨）と固定 public IP。
-2. Hermes 0.21.6 を `/opt/hermes/venv` に事前インストール済みであること。
+2. Hermes 0.22.4 を `/opt/hermes/venv` に事前インストール済みであること。
    `install.sh` は Hermes 本体をインストールしません。
 3. oci-hermes の preflight と Calendar tool 用の Python 3。
 4. Cursor Profile を使う場合のみ Node.js 20.11 以上。

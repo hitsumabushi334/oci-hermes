@@ -336,8 +336,8 @@ def test_governance_plugin_is_enabled_everywhere_but_not_a_toolset() -> None:
     for profile_id, config in profiles.items():
         assert GOVERNANCE_PLUGIN in config["plugins"]["enabled"], profile_id
         assert GOVERNANCE_PLUGIN not in config["toolsets"], profile_id
-    # discussion_moa declares plugins: [] -> governance only.
-    assert profiles["discussion_moa"]["plugins"]["enabled"] == [GOVERNANCE_PLUGIN]
+    # discussion_moa declares plugins: [] -> only the hook plugins every home runs.
+    assert profiles["discussion_moa"]["plugins"]["enabled"] == [GOVERNANCE_PLUGIN, "secretary_secrets"]
     assert {"secretary_calendar", "secretary_time"} <= set(
         profiles["calendar"]["plugins"]["enabled"]
     )

@@ -61,7 +61,7 @@ def test_temporal_profiles_require_tool_based_anchoring() -> None:
 
     for profile_id in TEMPORAL_PROFILE_IDS:
         prompt = (
-            ROOT / "profiles" / profile_id / "system-prompt.md"
+            ROOT / "profiles" / profile_id / "SOUL.md"
         ).read_text(encoding="utf-8")
         missing = [phrase for phrase in required_phrases if phrase not in prompt]
         assert not missing, f"{profile_id} missing temporal contract: {missing}"
@@ -69,7 +69,7 @@ def test_temporal_profiles_require_tool_based_anchoring() -> None:
 
 def test_moa_has_no_datetime_tool_or_temporal_lookup_contract() -> None:
     prompt = (
-        ROOT / "profiles" / MOA_PROFILE / "system-prompt.md"
+        ROOT / "profiles" / MOA_PROFILE / "SOUL.md"
     ).read_text(encoding="utf-8")
 
     assert TIME_TOOL not in prompt

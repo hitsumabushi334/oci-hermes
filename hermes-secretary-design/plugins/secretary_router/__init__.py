@@ -2,7 +2,12 @@ from __future__ import annotations
 
 """Route general-gateway messages to policy-approved specialists via Jev.
 
-Routing is sticky per Discord thread: the thread keeps its current agent until
+The router runs on Hermes' ``post_gateway_admission`` hook, after authorization,
+bot admission, pause and slash-command dispatch, once per admitted message.
+Returning ``{"action": "handled"}`` consumes the message; anything else leaves
+the turn to General.
+
+Routing is sticky per Hermes session: the session keeps its current agent until
 Jev gives strong evidence for another one, and only a switch carries a bounded
 handoff of the thread's recent turns.  Hermes sessions and Bot Chats stay the
 canonical conversation state.
@@ -31,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from router_layer import RoutingDecision, load_router_config
-from runtime.router import RouterError, SpecialistMessenger, format_conversation_hint
+from runtime.router import RouterError, SpecialistMessenger, format_hint_block
 
 logger = logging.getLogger("oci_hermes.router")
 
@@ -42,7 +47,7 @@ DISPATCH_MAX_PENDING = 8
 MAX_TRACKED_THREADS = 512
 MAX_PERSISTED_THREADS = 4096
 STATE_PURGE_EVERY_WRITES = 100
-STATE_SCHEMA_VERSION = 1
+STATE_SCHEMA_VERSION = 2
 STATE_DB_ENV = "SECRETARY_ROUTER_STATE_DB"
 DEFAULT_STATE_TTL_SECONDS = 604800
 
@@ -253,10 +258,11 @@ class TurnEntry:
 
     Text is stored clipped to the handoff budget, so the buffer stays bounded.
     A reserved General entry keeps ``expect``, the user text General was given,
-    until Hermes' ``post_llm_call`` reports the reply to it.
+    until Hermes' ``post_llm_call`` reports the reply to it, and ``hint``, the
+    handoff ``pre_llm_call`` adds to that turn once.
     """
 
-    __slots__ = ("expect", "max_chars", "profile", "role", "text")
+    __slots__ = ("expect", "hint", "max_chars", "profile", "role", "text")
 
     def __init__(
         self,
@@ -266,11 +272,13 @@ class TurnEntry:
         *,
         max_chars: int,
         expect: str | None = None,
+        hint: str | None = None,
     ) -> None:
         self.role = role
         self.profile = profile
         self.max_chars = max_chars
         self.expect = expect
+        self.hint = hint
         self.text: str | None = None
         if text is not None:
             self.record(text)
@@ -278,6 +286,7 @@ class TurnEntry:
     def record(self, text: str) -> None:
         self.text = text[: self.max_chars]
         self.expect = None
+        self.hint = None
 
 
 class ThreadState:
@@ -510,31 +519,8 @@ def run_job(
     )
 
 
-def _history_key(source: Any, *, per_user: bool = False) -> tuple[str, str, str]:
-    lane = str(getattr(source, "thread_id", "") or "")
-    user_id = str(getattr(source, "user_id", "") or "")
-    if per_user and user_id:
-        lane = f"{lane}|user:{user_id}"
-    return (
-        str(getattr(source, "platform", "") or ""),
-        str(getattr(source, "chat_id", "") or ""),
-        lane,
-    )
-
-
-def _per_user(gateway: Any, source: Any) -> bool:
-    """Mirror Hermes' session isolation (``gateway/session.py`` build_session_key).
-
-    By default a thread is shared by its participants while a channel root is
-    one session per participant, so one user's sticky agent never captures
-    another user's messages at the channel root.
-    """
-    if getattr(source, "chat_type", None) == "dm":
-        return False
-    config = getattr(gateway, "config", None)
-    if getattr(source, "thread_id", None):
-        return bool(getattr(config, "thread_sessions_per_user", False))
-    return bool(getattr(config, "group_sessions_per_user", True))
+def _history_key(platform: Any, chat_id: Any, session_key: str) -> tuple[str, str, str]:
+    return (str(platform or ""), str(chat_id or ""), str(session_key or ""))
 
 
 def _thread_state(key: tuple[str, str, str], config: Any) -> ThreadState:
@@ -591,12 +577,10 @@ def _fill_reply(job: RouteJob, text: str) -> None:
         job.reply_slot.record(text)
 
 
-def _origin_label(source: Any) -> str:
-    platform = getattr(source, "platform", "")
-    platform = str(getattr(platform, "value", platform) or "")
-    raw = ":".join(_history_key(source))
+def _origin_label(key: tuple[str, str, str]) -> str:
+    raw = ":".join(key)
     opaque = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
-    return f"Origin: {platform.title()} General thread {opaque}"
+    return f"Origin: {key[0].title()} General thread {opaque}"
 
 
 def _build_conversation_context(state: ThreadState, config: Any) -> str | None:
@@ -628,39 +612,10 @@ def _build_conversation_context(state: ThreadState, config: Any) -> str | None:
     return "\n".join(reversed(blocks))
 
 
-def _build_handoff(context: str | None, source: Any) -> str | None:
+def _build_handoff(context: str | None, key: tuple[str, str, str]) -> str | None:
     if context is None:
         return None
-    return f"{_origin_label(source)}\n{context}"
-
-
-def _authorized(gateway: Any, source: Any) -> bool:
-    """Hermes runs ``pre_gateway_dispatch`` before its own authorization.
-
-    The router acts only for senders Hermes itself would admit, using Hermes'
-    own check; anything else is left to the normal (denying) gateway path.
-    Bot-authored messages are left to Hermes' bot loop guard, and a global
-    ``hermes pause`` blocks routed turns as it blocks General's.
-    """
-    if getattr(source, "is_bot", False):
-        return False
-    check = getattr(gateway, "_is_user_authorized_for_source", None)
-    if not callable(check):
-        return False
-    try:
-        if check(source) is not True:
-            return False
-    except Exception as exc:
-        logger.warning("router_auth_check_failed error=%s", type(exc).__name__)
-        return False
-    try:
-        from agent.estop import paused_reply
-    except ImportError:
-        return True
-    try:
-        return paused_reply() is None
-    except Exception:
-        return False
+    return f"{_origin_label(key)}\n{context}"
 
 
 def _dispatcher() -> Callable[[RouteJob], None]:
@@ -672,7 +627,6 @@ def _dispatcher() -> Callable[[RouteJob], None]:
 
 def _stay_with_general(
     key: tuple[str, str, str],
-    source: Any,
     message: str,
     decision: RoutingDecision,
     current: str | None,
@@ -681,7 +635,7 @@ def _stay_with_general(
 ) -> dict[str, str] | None:
     """General handles the turn through the normal gateway flow, never as a job."""
     leaving_specialist = current not in (None, config.entry_profile)
-    hint = _build_handoff(context, source) if leaving_specialist else None
+    hint = _build_handoff(context, key) if leaving_specialist else None
     with _STATE_LOCK:
         state = _thread_state(key, config)
         # A classifier failure is not a routing decision: an unrouted thread stays unrouted.
@@ -694,13 +648,13 @@ def _stay_with_general(
     logger.info("router_general reason=%s handoff=%s", decision.reason, hint is not None)
     if hint is None:
         return None
-    # Routed turns never entered General's session; carry them in this user turn.
-    return {"action": "rewrite", "text": format_conversation_hint(hint, message)}
+    # Routed turns never entered General's session; pre_llm_call carries them in this turn.
+    return {"action": "general", "hint": hint}
 
 
 def _route(
     key: tuple[str, str, str],
-    source: Any,
+    source: dict[str, Any],
     message: str,
     context: str | None,
     current: str | None,
@@ -711,7 +665,7 @@ def _route(
     )
     target = decision.target
     if target == config.entry_profile:
-        return _stay_with_general(key, source, message, decision, current, context, config)
+        return _stay_with_general(key, message, decision, current, context, config)
 
     try:
         # Refuse to skip a message the target would reject; General keeps it.
@@ -726,7 +680,7 @@ def _route(
         raise
 
     switched = target != current
-    hint = _build_handoff(context, source) if switched else None
+    hint = _build_handoff(context, key) if switched else None
     with _STATE_LOCK:
         state = _thread_state(key, config)
         slot = TurnEntry("assistant", target, None, max_chars=config.handoff_max_chars)
@@ -735,9 +689,9 @@ def _route(
         RouteJob(
             target=target,
             message=message,
-            platform=getattr(source, "platform", ""),
-            chat_id=getattr(source, "chat_id", ""),
-            thread_id=getattr(source, "thread_id", None),
+            platform=source.get("platform", ""),
+            chat_id=source.get("chat_id", ""),
+            thread_id=source.get("thread_id"),
             decision=decision,
             conversation_hint=hint,
             reply_slot=slot,
@@ -756,35 +710,33 @@ def _route(
         switched,
         hint is not None,
     )
-    return {"action": "skip"}
+    return {"action": "handled"}
 
 
-def _await_general_reply(key: tuple[str, str, str], config: Any, given: str) -> None:
+def _await_general_reply(key: tuple[str, str, str], config: Any, given: str, hint: str | None) -> None:
     """Reserve General's reply in thread order; ``post_llm_call`` fills it."""
     with _STATE_LOCK:
         _thread_state(key, config).transcript.append(
-            TurnEntry("assistant", config.entry_profile, None, max_chars=config.handoff_max_chars, expect=given)
+            TurnEntry(
+                "assistant", config.entry_profile, None, max_chars=config.handoff_max_chars, expect=given, hint=hint
+            )
         )
 
 
-def _pre_gateway_dispatch(*, event, gateway, session_store) -> dict[str, str] | None:
-    del session_store
+def _post_gateway_admission(
+    *, session_key, platform, source, message_id=None, text="", **_
+) -> dict[str, str] | None:
+    del message_id
     recorded: tuple[tuple[str, str, str], Any, str] | None = None
     try:
-        source = getattr(event, "source", None)
-        if getattr(source, "profile", None) != "general":
+        if not isinstance(source, dict) or source.get("profile") != "general":
             return None
-        message = getattr(event, "text", "") or ""
+        message = text
         if not isinstance(message, str) or not message.strip():
-            return None
-        if message.lstrip().startswith("/"):
-            return None
-        # Before any state, Jev call or dispatch: this hook runs ahead of Hermes auth.
-        if not _authorized(gateway, source):
             return None
 
         config = load_router_config()
-        key = _history_key(source, per_user=_per_user(gateway, source))
+        key = _history_key(platform, source.get("chat_id"), session_key)
         with _STATE_LOCK:
             state = _thread_state(key, config)
             current = state.current_target
@@ -800,14 +752,16 @@ def _pre_gateway_dispatch(*, event, gateway, session_store) -> dict[str, str] | 
     except Exception as exc:
         logger.warning("router_fallback reason=hook_error error=%s", type(exc).__name__)
         result = None
-    if recorded is not None and (result or {}).get("action") != "skip":
-        # Every non-skip exit leaves the turn to General's normal gateway flow.
+    if (result or {}).get("action") == "handled":
+        return result
+    if recorded is not None:
+        # Every non-handled exit leaves the turn to General's normal gateway flow.
         key, config, message = recorded
         try:
-            _await_general_reply(key, config, (result or {}).get("text") or message)
+            _await_general_reply(key, config, message, (result or {}).get("hint"))
         except Exception as exc:
             logger.warning("router_general_reserve_failed error=%s", type(exc).__name__)
-    return result
+    return None
 
 
 def _general_slot(user_message: str) -> TurnEntry | None:
@@ -833,6 +787,26 @@ def _general_slot(user_message: str) -> TurnEntry | None:
     return next(iter(matches.values()))
 
 
+def _pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
+    """Hand the turns General never saw to its reply, once, as user-turn context."""
+    try:
+        user_message = kwargs.get("user_message")
+        if not isinstance(user_message, str):
+            return None
+        with _STATE_LOCK:
+            slot = _general_slot(user_message)
+            hint = slot.hint if slot is not None else None
+            if hint is not None:
+                slot.hint = None
+        if hint is None:
+            return None
+        logger.info("router_general_handoff injected=True")
+        return {"context": format_hint_block(hint)}
+    except Exception as exc:
+        logger.warning("router_general_handoff_failed error=%s", type(exc).__name__)
+        return None
+
+
 def _post_llm_call(**kwargs: Any) -> None:
     """Record General's final user-visible reply (after ``transform_llm_output``)."""
     try:
@@ -855,5 +829,6 @@ def _post_llm_call(**kwargs: Any) -> None:
 
 
 def register(ctx) -> None:
-    ctx.register_hook("pre_gateway_dispatch", _pre_gateway_dispatch)
+    ctx.register_hook("post_gateway_admission", _post_gateway_admission)
+    ctx.register_hook("pre_llm_call", _pre_llm_call)
     ctx.register_hook("post_llm_call", _post_llm_call)

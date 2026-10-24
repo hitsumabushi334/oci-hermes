@@ -11,6 +11,8 @@ from typing import Any
 
 import yaml
 
+from runtime.profile_env import set_profile_env
+
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 DISCORD_ROUTES_PATH = CONFIG_DIR / "discord-routes.yml"
 ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
@@ -230,6 +232,9 @@ _CORE_PLUGIN_NAMES = ("secretary_time", "secretary_calendar", "secretary_bridge"
 # Hook-only plugin (approval audit + memory secret guard); enabled for every
 # profile but never rendered as a toolset because it registers no tools.
 GOVERNANCE_PLUGIN = "secretary_governance"
+# Discord /secret modal plus a pre_gateway_dispatch guard. Each profile bot runs
+# its own home's plugins, so every home enables it.
+SECRETS_PLUGIN = "secretary_secrets"
 _APPROVAL_MODE_STRICTNESS = {"off": 0, "smart": 1, "manual": 2}
 _CLASSIFICATION_RANK = {"PUBLIC": 0, "INTERNAL": 1, "CONFIDENTIAL": 2, "RESTRICTED": 3}
 
@@ -246,7 +251,8 @@ def _enabled_plugin_names(
     for entry in catalog.values():
         if not isinstance(entry, Mapping):
             continue
-        if entry.get("reviewer_only") and profile_id != "reviewer":
+        only_profiles = entry.get("only_profiles")
+        if only_profiles is not None and profile_id not in only_profiles:
             continue
         if entry.get("kind") != "hermes_plugin":
             continue
@@ -517,7 +523,9 @@ def _governance_sections(
         # Permanent "always" approvals are never pre-seeded.
         "command_allowlist": [],
         "auxiliary": {"approval": _approval_reviewer_block(approvals_doc, models_doc)},
-        "security": {"redact_secrets": True},
+        # Always enabled, even with no domains: Hermes 0.22.4 website_policy returns early on any
+        # cached disabled policy without checking which home it came from.
+        "security": {"redact_secrets": True, "website_blocklist": {"enabled": True, "domains": []}},
         # Tool Search is discovery only: it defers schemas of tools the profile
         # already has. Authorization stays with toolsets / disabled_toolsets
         # rendered from config/toolsets.yml.
@@ -571,7 +579,7 @@ def _with_extra_plugins(
     base: list[str], memory_settings: Mapping[str, Any] | None, memory_doc: Mapping[str, Any]
 ) -> list[str]:
     plugins = list(base)
-    extras = [GOVERNANCE_PLUGIN]
+    extras = [GOVERNANCE_PLUGIN, SECRETS_PLUGIN]
     if memory_settings is not None:
         extras.append(_memory_plugin_name(memory_doc))
     for name in extras:
@@ -721,6 +729,18 @@ def _profile_toolsets(
     return rendered, [str(value) for value in disabled]
 
 
+def _blocked_domains(toolsets: list[str], toolsets_doc: Mapping[str, Any]) -> list[str]:
+    """Sites a profile's toolsets reach through a logged-in browser; its generic browser/web must not."""
+    catalog = _mapping(toolsets_doc.get("toolset_catalog", {}), "toolsets.yml toolset_catalog")
+    domains: list[str] = []
+    for name in toolsets:
+        entry = catalog.get(name)
+        for domain in (entry.get("website_blocklist") or []) if isinstance(entry, Mapping) else []:
+            if domain not in domains:
+                domains.append(str(domain))
+    return domains
+
+
 def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any]]:
     """Render one Hermes config for every profile declared by profiles.yml."""
     profiles_doc = load_profiles_doc()
@@ -755,6 +775,7 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
         if moa_section:
             profile_config["moa"] = moa_section
         profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))
+        profile_config["security"]["website_blocklist"]["domains"] = _blocked_domains(toolsets, toolsets_doc)
         _apply_memory(profile_config, memory_settings, memory_doc)
         if profile_id in bot_desktop_profiles:
             profile_config["bot_desktop"] = copy.deepcopy(
@@ -841,7 +862,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         )
         memory_settings = supermemory_profile_settings(profile_id, memory_doc, profiles_doc)
         _write_supermemory_json(profile_dir, memory_settings)
-        _sync_profile_env_secret(
+        set_profile_env(
             profile_dir,
             "SUPERMEMORY_API_KEY",
             os.environ.get("SUPERMEMORY_API_KEY", "").strip() if memory_settings else None,
@@ -857,34 +878,6 @@ def _write_supermemory_json(home: Path, settings: Mapping[str, Any] | None) -> N
     path.write_text(
         json.dumps(dict(settings), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-
-
-def _sync_profile_env_secret(home: Path, name: str, value: str | None) -> None:
-    """Set (or drop) ``name`` in ``<home>/.env`` and keep every other line.
-
-    A multiplexed gateway resolves a routed profile's ``get_secret()`` from that
-    profile's ``.env`` only, never from the gateway ``EnvironmentFile``.
-    """
-    if value is not None and ("\n" in value or "\r" in value):
-        raise ValueError(f"invalid newline in {name}")
-    path = home / ".env"
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.exists() else []
-    prefix = f"{name}="
-    kept = [
-        line
-        for line in lines
-        if not line.lstrip().removeprefix("export ").lstrip().startswith(prefix)
-    ]
-    if value:
-        if kept and not kept[-1].endswith("\n"):
-            kept[-1] += "\n"
-        kept.append(f"{prefix}{value}\n")
-    if kept == lines:
-        return
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write("".join(kept))
-    os.chmod(path, 0o600)
 
 
 def main() -> int:

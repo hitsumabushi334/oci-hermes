@@ -32,11 +32,6 @@ def _load_plugin():
     return module
 
 
-class _Gateway:
-    def _is_user_authorized_for_source(self, source) -> bool:
-        return True
-
-
 class _Allow:
     def check(self, target, **kwargs) -> None:
         return None
@@ -62,20 +57,20 @@ class _Live:
         self.thread_id = thread_id
 
     def say(self, text: str):
-        source = SimpleNamespace(
-            platform="discord", chat_id="general-1", thread_id=self.thread_id, profile="general", is_bot=False
-        )
-        return self.hooks["pre_gateway_dispatch"][0](
-            event=SimpleNamespace(text=text, source=source), gateway=_Gateway(), session_store=None
+        source = {"platform": "discord", "chat_id": "general-1", "chat_type": "thread",
+                  "thread_id": self.thread_id, "profile": "general"}
+        return self.hooks["post_gateway_admission"][0](
+            session_key=f"agent:main:discord:thread:general-1:{self.thread_id}",
+            platform="discord", source=source, message_id=f"m-{text[:8]}", text=text,
         )
 
     def answer(self, text: str, reply: str, result) -> None:
         """Complete the turn as the routed specialist or General would."""
-        if result == {"action": "skip"}:
+        if result == {"action": "handled"}:
             self.plugin._fill_reply(self.jobs[-1], reply)
         else:
-            given = (result or {}).get("text") or text
-            self.hooks["post_llm_call"][0](user_message=given, assistant_response=reply, platform="discord")
+            self.hooks["pre_llm_call"][0](user_message=text, platform="discord")
+            self.hooks["post_llm_call"][0](user_message=text, assistant_response=reply, platform="discord")
 
 
 @pytest.fixture

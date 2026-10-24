@@ -1,7 +1,7 @@
 # Hermes Secretary v3 deployment runbook
 
-This runbook deploys the Hermes 0.21.6 (`2026.9.24`, commit
-`818c13be1dc4fd28987e1e881a9408224afd4535`) gateway with the oci-hermes policy
+This runbook deploys the Hermes 0.22.4 (`2026.9.24`, commit
+`4d04303818b61bf3aa09278af48356315515965b`) gateway with the oci-hermes policy
 layer. Hermes owns Bot profiles, Bot Chat sessions, `state.db`, memory, tools,
 delegation, Kanban, cron, and gateway multiplexing. oci-hermes owns policy,
 governance, approvals, domain boundaries, cross-Bot identity, and audit data.
@@ -62,7 +62,7 @@ Docker socket to General.
 ## Host prerequisites
 
 1. OCI Ubuntu ARM64 instance, preferably Ampere A1 Flex, with a fixed public IP.
-2. Hermes 0.21.6 installed at `/opt/hermes/venv` (the installer does not
+2. Hermes 0.22.4 installed at `/opt/hermes/venv` (the installer does not
    install the Hermes distribution).
 3. Python 3 for the oci-hermes preflight and calendar tools.
 4. Node.js 20.11 or later only when profiles resolve to Cursor. The
@@ -293,7 +293,7 @@ Live E2E: run `tests/test_live_e2e_gate.py` on the OCI host as described in
 ## Upgrade and rollback
 
 Hermes migrates `state.db` forward on start (`schema_version` table, no
-downgrade path found in the 0.21.6 source). Re-pinning an older Hermes against a
+downgrade path found in the 0.22.4 source). Re-pinning an older Hermes against a
 migrated `state.db` is therefore not a rollback; restore the backup instead.
 
 1. Before upgrading, stop the gateway and take a backup as the `hermes` user:

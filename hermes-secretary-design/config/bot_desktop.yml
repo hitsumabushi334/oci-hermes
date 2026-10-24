@@ -11,4 +11,7 @@ settings:
   auto_start: false
   min_free_memory_mb: 1536
   idle_stop_minutes: 30
-  placement: auto
+  # terminal backend が docker のとき auto は画面を sandbox 内に置く。host の opencli が
+  # Bot Desktop ブラウザの DevTools ポートへ接続できるよう、gateway host で動かす（境界を越える明示 opt-in）。
+  # Hermes はクラウドメタデータ URL を常に拒否するが、ローカルのブラウザからは private address に届く。
+  placement: gateway

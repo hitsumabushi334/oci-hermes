@@ -21,16 +21,6 @@ def _load_plugin(name: str):
     return module
 
 
-class _AuthorizedGateway:
-    """Stands in for Hermes' own authorization check, which the hook must consult first."""
-
-    def _is_user_authorized_for_source(self, source) -> bool:
-        return True
-
-
-GATEWAY = _AuthorizedGateway()
-
-
 class _Context:
     def __init__(self) -> None:
         self.hooks: dict[str, list] = {}
@@ -43,8 +33,17 @@ class _Context:
 
 
 def _event(text: str, *, profile: str = "general", thread_id: str | None = "thread-9"):
-    source = SimpleNamespace(platform="discord", chat_id="general-1", thread_id=thread_id, profile=profile)
-    return SimpleNamespace(text=text, source=source)
+    """The kwargs Hermes 0.22.4 passes to ``post_gateway_admission`` (gateway/run_inbound_consumer.py)."""
+    source = {"platform": "discord", "chat_id": "general-1", "chat_type": "thread", "profile": profile}
+    if thread_id:
+        source["thread_id"] = thread_id
+    return {
+        "session_key": f"agent:main:discord:thread:general-1:{thread_id}",
+        "platform": "discord",
+        "source": source,
+        "message_id": "m-1",
+        "text": text,
+    }
 
 
 def _distribution(target: str, probability: float) -> dict[str, float]:
@@ -76,7 +75,7 @@ def _hook(plugin, *, decision=None, error: Exception | None = None):
     plugin.configure(decider=decider, dispatcher=jobs.append)
     context = _Context()
     plugin.register(context)
-    [hook] = context.hooks["pre_gateway_dispatch"]
+    [hook] = context.hooks["post_gateway_admission"]
     return hook, jobs, decided
 
 
@@ -84,9 +83,9 @@ def test_confident_decision_skips_general_and_dispatches_job() -> None:
     plugin = _load_plugin("secretary_router")
     hook, jobs, _ = _hook(plugin, decision=_decision("calendar"))
 
-    result = hook(event=_event("明日の予定を教えて"), gateway=GATEWAY, session_store=None)
+    result = hook(**_event("明日の予定を教えて"))
 
-    assert result == {"action": "skip"}
+    assert result == {"action": "handled"}
     [job] = jobs
     assert job.target == "calendar"
     assert job.message == "明日の予定を教えて"
@@ -97,17 +96,16 @@ def test_general_decision_lets_general_handle_the_message() -> None:
     plugin = _load_plugin("secretary_router")
     hook, jobs, _ = _hook(plugin, decision=_decision("general", 0.3, fallback=True))
 
-    assert hook(event=_event("来週の空きとメール下書き"), gateway=GATEWAY, session_store=None) is None
+    assert hook(**_event("来週の空きとメール下書き")) is None
     assert jobs == []
 
 
-def test_other_profiles_and_commands_are_not_routed() -> None:
+def test_other_profiles_and_blank_messages_are_not_routed() -> None:
     plugin = _load_plugin("secretary_router")
     hook, jobs, decided = _hook(plugin, decision=_decision("calendar"))
 
-    assert hook(event=_event("予定", profile="calendar"), gateway=GATEWAY, session_store=None) is None
-    assert hook(event=_event("/new"), gateway=GATEWAY, session_store=None) is None
-    assert hook(event=_event("   "), gateway=GATEWAY, session_store=None) is None
+    assert hook(**_event("予定", profile="calendar")) is None
+    assert hook(**_event("   ")) is None
     assert decided == []
     assert jobs == []
 
@@ -116,7 +114,7 @@ def test_router_failure_is_fail_open_to_general() -> None:
     plugin = _load_plugin("secretary_router")
     hook, jobs, _ = _hook(plugin, error=RuntimeError("jev down"))
 
-    assert hook(event=_event("明日の予定"), gateway=GATEWAY, session_store=None) is None
+    assert hook(**_event("明日の予定")) is None
     assert jobs == []
 
 
@@ -129,9 +127,9 @@ def test_dispatcher_failure_is_fail_open_to_general() -> None:
     plugin.configure(decider=lambda message, conversation_context=None, current_target=None: _decision("mail"), dispatcher=broken_dispatch)
     context = _Context()
     plugin.register(context)
-    [hook] = context.hooks["pre_gateway_dispatch"]
+    [hook] = context.hooks["post_gateway_admission"]
 
-    assert hook(event=_event("メール確認"), gateway=GATEWAY, session_store=None) is None
+    assert hook(**_event("メール確認")) is None
 
 
 class _Messenger:

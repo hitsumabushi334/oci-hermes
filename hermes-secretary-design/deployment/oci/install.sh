@@ -229,6 +229,8 @@ elif [[ "${REGISTRY_RESET:-0}" == "1" ]]; then
   rm -f "${REGISTRY_MANIFEST}"
 fi
 tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}" --no-same-owner -xf -
+# The overlay never deletes; prompts moved into SOUL.md and the validator rejects leftovers.
+rm -f -- "${PREFIX}"/profiles/*/system-prompt.md
 chown -R root:root "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/policy"
 install -d -o hermes -g hermes -m 0750 \
   "${CONTROL_PLANE_HERMES_HOME}/registry-requests"
@@ -322,6 +324,37 @@ if [[ "${INSTALL_BOT_DESKTOP:-auto}" == "1" || ( "${INSTALL_BOT_DESKTOP:-auto}" 
   HERMES_HOME="${HERMES_HOME}" "${HERMES_BIN}" computer-use screen install -y
 fi
 
+# opencli gives the Researcher read-only X / Reddit search by attaching to the
+# Bot Desktop browser over CDP, so it follows the Bot Desktop gate
+# (INSTALL_OPENCLI=auto, default; 0 skips, 1 forces). postinstall only writes
+# shell completions, hence --ignore-scripts. Site logins stay manual.
+if [[ "${INSTALL_OPENCLI:-auto}" == "1" || ( "${INSTALL_OPENCLI:-auto}" == "auto" && "${BOT_DESKTOP_PROFILE_COUNT}" != "0" ) ]]; then
+  OPENCLI_VERSION="$(read_lock_value opencli version)"
+  OPENCLI_PREFIX="$(read_lock_value opencli install_prefix)"
+  OPENCLI_BIN="${OPENCLI_PREFIX}/bin/opencli"
+  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    echo "node and npm (Node >= 20.18.1) are required to install opencli ${OPENCLI_VERSION}." >&2
+    exit 1
+  fi
+  if ! node -e 'const [a,b,c]=process.versions.node.split(".").map(Number);process.exit(a>20||(a===20&&(b>18||(b===18&&c>=1)))?0:1)'; then
+    echo "opencli needs Node >= 20.18.1; found $(node --version)." >&2
+    exit 1
+  fi
+  opencli_version=""
+  if [[ -x "${OPENCLI_BIN}" ]]; then
+    opencli_version="$("${OPENCLI_BIN}" --version 2>&1 || true)"
+  fi
+  if [[ "${opencli_version}" != *"${OPENCLI_VERSION}"* ]]; then
+    npm install -g --ignore-scripts --prefix "${OPENCLI_PREFIX}" "@jackwener/opencli@${OPENCLI_VERSION}"
+  fi
+  opencli_version="$("${OPENCLI_BIN}" --version 2>&1 || true)"
+  if [[ "${opencli_version}" != *"${OPENCLI_VERSION}"* ]]; then
+    echo "opencli version check failed; expected ${OPENCLI_VERSION}, got: ${opencli_version}" >&2
+    exit 1
+  fi
+  echo "opencli ${opencli_version} installed. Log in to X / Reddit through Hermes Desktop takeover of the researcher screen."
+fi
+
 CURSOR_PLUGIN_SRC="${DESIGN_ROOT}/cursor/provider-plugin/cursor"
 if [[ ! -d "${CURSOR_PLUGIN_SRC}" ]]; then
   echo "missing Cursor Direct plugin source: ${CURSOR_PLUGIN_SRC}" >&2
@@ -369,63 +402,16 @@ fi
 install -d -o root -g root -m 0755 /etc/systemd/system
 install -o root -g root -m 0644   "${DESIGN_ROOT}/deployment/systemd/opencodex.service"   /etc/systemd/system/opencodex.service
 
-# Install profile assets from design profiles when absent. Existing operator
-# files are never overwritten. OCI-only templates under SCRIPT_DIR/profiles are
-# used only when the matching design profile file is missing.
+# Hermes reads only <profile home>/SOUL.md. Copy the design file when the
+# profile has none; an existing (possibly operator-edited) SOUL.md is kept.
 install_profile_assets() {
   local profile_name="$1"
   local profile_dir="${HERMES_HOME}/profiles/${profile_name}"
-  local design_profile_dir="${DESIGN_ROOT}/profiles/${profile_name}"
-  local oci_profile_dir="${SCRIPT_DIR}/profiles/${profile_name}"
+  local design_soul="${DESIGN_ROOT}/profiles/${profile_name}/SOUL.md"
 
   install -d -o hermes -g hermes -m 0750 "${profile_dir}"
-
-  local design_system_prompt="${design_profile_dir}/system-prompt.md"
-  local oci_system_prompt="${oci_profile_dir}/system-prompt.md"
-  local design_soul="${design_profile_dir}/SOUL.md"
-  local oci_soul="${oci_profile_dir}/SOUL.md"
-
-  if [[ ! -f "${profile_dir}/system-prompt.md" ]]; then
-    if [[ -f "${design_system_prompt}" ]]; then
-      install -o hermes -g hermes -m 0640 \
-        "${design_system_prompt}" \
-        "${profile_dir}/system-prompt.md"
-    elif [[ -f "${oci_system_prompt}" ]]; then
-      install -o hermes -g hermes -m 0640 \
-        "${oci_system_prompt}" \
-        "${profile_dir}/system-prompt.md"
-    fi
-  fi
-
-  if [[ ! -f "${profile_dir}/SOUL.md" ]]; then
-    local soul_source=""
-    local system_prompt_source=""
-    if [[ -f "${design_soul}" ]]; then
-      soul_source="${design_soul}"
-    elif [[ -f "${oci_soul}" ]]; then
-      soul_source="${oci_soul}"
-    fi
-    if [[ -f "${design_system_prompt}" ]]; then
-      system_prompt_source="${design_system_prompt}"
-    elif [[ -f "${oci_system_prompt}" ]]; then
-      system_prompt_source="${oci_system_prompt}"
-    fi
-
-    if [[ -n "${soul_source}" ]]; then
-      if [[ -n "${system_prompt_source}" ]]; then
-        {
-          cat "${soul_source}"
-          printf '\n'
-          cat "${system_prompt_source}"
-        } > "${profile_dir}/SOUL.md"
-        chown hermes:hermes "${profile_dir}/SOUL.md"
-        chmod 0640 "${profile_dir}/SOUL.md"
-      else
-        install -o hermes -g hermes -m 0640 \
-          "${soul_source}" \
-          "${profile_dir}/SOUL.md"
-      fi
-    fi
+  if [[ ! -f "${profile_dir}/SOUL.md" && -f "${design_soul}" ]]; then
+    install -o hermes -g hermes -m 0640 "${design_soul}" "${profile_dir}/SOUL.md"
   fi
 }
 
