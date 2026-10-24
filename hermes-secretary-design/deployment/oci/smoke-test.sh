@@ -91,6 +91,9 @@ expected_by_profile = {}
 used_providers = set()
 for profile_id in profile_ids:
     block = runtime_config.resolve_model_block(profile_id)
+    # MoA presets have no endpoint of their own; preflight checks their slots.
+    if block["provider"] == "moa":
+        continue
     if legacy_provider:
         settings = runtime_config.RuntimeSettings(
             discord_guild_id="smoke",
@@ -123,6 +126,11 @@ for path, profile_id in paths:
     with path.open(encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
     model = data.get("model") or {}
+    if profile_id not in expected_by_profile:
+        if str(model.get("provider", "")).strip().lower() != "moa":
+            print(f"{path}: model.provider expected 'moa'", file=sys.stderr)
+            sys.exit(1)
+        continue
     expected = expected_by_profile[profile_id]
     for field in ("provider", "default", "base_url", "api_mode"):
         actual = str(model.get(field, "") or "").strip()

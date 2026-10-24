@@ -571,17 +571,11 @@ def validate_models(
     if models_doc.get("schema_version") != "3.0.0":
         add_error(errors, "config/models.yml.schema_version", "must equal 3.0.0")
     providers_value = models_doc.get("providers", {})
-    aliases_value = models_doc.get("model_aliases", {})
     if not isinstance(providers_value, dict):
         add_error(errors, "config/models.yml.providers", "must be a mapping")
         providers: dict[str, Any] = {}
     else:
         providers = providers_value
-    if not isinstance(aliases_value, dict):
-        add_error(errors, "config/models.yml.model_aliases", "must be a mapping")
-        aliases: dict[str, Any] = {}
-    else:
-        aliases = aliases_value
 
     if set(providers) != ALLOWED_MODEL_PROVIDERS:
         add_error(
@@ -632,223 +626,51 @@ def validate_models(
                 f"must equal {expected!r}",
             )
 
-    composer_alias = "cursor-model-composer-2-5@1"
-    composer = aliases.get(composer_alias, {})
-    if not isinstance(composer, dict) or (
-        composer.get("provider_id") != "cursor"
-        or composer.get("upstream_model") != composer_alias
-    ):
-        add_error(
-            errors,
-            f"config/models.yml.model_aliases.{composer_alias}",
-            "must preserve the certified Composer 2.5 alias across the Hermes boundary",
-        )
+    for key in ("model_aliases", "profile_model_defaults", "profile_model_overrides", "moa_policies", "profile_model_policies"):
+        if key in models_doc:
+            add_error(errors, f"config/models.yml.{key}", "is obsolete; set models in profile_models")
 
-    for alias, model_value in aliases.items():
-        alias_path = f"model_aliases.{alias}"
-        if not isinstance(model_value, dict):
-            add_error(errors, alias_path, "must be a mapping")
-            continue
-        provider_id = model_value.get("provider_id")
-        if not isinstance(provider_id, str) or provider_id not in ALLOWED_MODEL_PROVIDERS:
-            add_error(errors, alias_path, "references unknown provider")
-        classifications = model_value.get("allowed_classifications", [])
-        if not isinstance(classifications, list):
-            classifications = []
-        if "RESTRICTED" in classifications:
-            add_error(errors, alias_path, "RESTRICTED model egress is forbidden")
-        if (
-            provider_id == "cursor"
-            and "CONFIDENTIAL" in classifications
-            and not model_value.get("certification_scope")
-        ):
-            add_error(
-                errors,
-                f"{alias_path}.certification_scope",
-                "confidential Cursor alias requires explicit certification scope",
-            )
-
-    if "profile_model_policies" in models_doc:
-        add_error(
-            errors,
-            "config/models.yml.profile_model_policies",
-            "is obsolete; use profile_model_defaults and profile_model_overrides",
-        )
-
-    if "profile_model_defaults" not in models_doc:
-        add_error(errors, "config/models.yml.profile_model_defaults", "is required")
-        defaults: dict[str, Any] = {}
-    else:
-        defaults_value = models_doc["profile_model_defaults"]
-        if not isinstance(defaults_value, dict):
-            add_error(
-                errors,
-                "config/models.yml.profile_model_defaults",
-                "must be a mapping",
-            )
-            defaults = {}
-        else:
-            defaults = defaults_value
-
-    if "profile_model_overrides" not in models_doc:
-        add_error(errors, "config/models.yml.profile_model_overrides", "is required")
-        overrides: dict[str, Any] = {}
-    else:
-        overrides_value = models_doc["profile_model_overrides"]
-        if not isinstance(overrides_value, dict):
-            add_error(
-                errors,
-                "config/models.yml.profile_model_overrides",
-                "must be a mapping",
-            )
-            overrides = {}
-        else:
-            overrides = overrides_value
-
-    def validate_policy(policy: Any, path: str, *, require_fields: bool) -> None:
-        if not isinstance(policy, dict):
-            add_error(errors, path, "must be a mapping")
+    def validate_slot(slot: Any, path: str) -> None:
+        if not isinstance(slot, dict):
+            add_error(errors, path, "must be a mapping with provider and model")
             return
+        provider_id = slot.get("provider")
+        if not isinstance(provider_id, str) or provider_id not in ALLOWED_MODEL_PROVIDERS:
+            add_error(errors, f"{path}.provider", "must be one of {cursor, opencodex}")
+        elif not isinstance(providers.get(provider_id), dict) or providers[provider_id].get("enabled") is not True:
+            add_error(errors, f"{path}.provider", "provider is disabled")
+        model = slot.get("model")
+        if not isinstance(model, str) or not model.strip():
+            add_error(errors, f"{path}.model", "is required")
 
-        if require_fields and "default_alias" not in policy:
-            add_error(errors, f"{path}.default_alias", "is required")
-        if "selectable_aliases" not in policy:
-            if require_fields:
-                add_error(errors, f"{path}.selectable_aliases", "is required")
-            selectable: list[Any] = []
-        else:
-            selectable_value = policy["selectable_aliases"]
-            if not isinstance(selectable_value, list):
-                add_error(errors, f"{path}.selectable_aliases", "must be a list")
-                selectable = []
-            else:
-                selectable = selectable_value
+    entries = models_doc.get("profile_models")
+    if not isinstance(entries, dict):
+        add_error(errors, "config/models.yml.profile_models", "must be a mapping")
+        entries = {}
+    if "defaults" not in entries:
+        add_error(errors, "config/models.yml.profile_models.defaults", "is required")
+    for profile_id, entry in entries.items():
+        path = f"config/models.yml.profile_models.{profile_id}"
+        if profile_id != "defaults" and profile_id not in profile_ids:
+            add_error(errors, path, "references unknown profile")
+        if not (isinstance(entry, dict) and "moa" in entry):
+            validate_slot(entry, path)
+            continue
+        moa = entry["moa"] if isinstance(entry["moa"], dict) else {}
+        references = moa.get("reference_models")
+        if not isinstance(references, list) or not references:
+            add_error(errors, f"{path}.moa.reference_models", "must be a non-empty list")
+            references = []
+        for index, reference in enumerate(references):
+            validate_slot(reference, f"{path}.moa.reference_models[{index}]")
+        validate_slot(moa.get("aggregator"), f"{path}.moa.aggregator")
 
-        string_selectable = {item for item in selectable if isinstance(item, str)}
-        invalid_selectable = [item for item in selectable if not isinstance(item, str)]
-        if invalid_selectable:
-            add_error(
-                errors,
-                f"{path}.selectable_aliases",
-                f"unknown aliases: {invalid_selectable!r}",
-            )
-        unknown = string_selectable - set(aliases)
-        if cursor.get("dynamic_models") is True:
-            unknown.discard("cursor-model-*")
-        if unknown:
-            add_error(
-                errors,
-                f"{path}.selectable_aliases",
-                f"unknown aliases: {sorted(unknown)}",
-            )
-
-        default_alias = policy.get("default_alias")
-        if "default_alias" in policy and default_alias not in selectable:
-            add_error(errors, f"{path}.default_alias", "must be selectable")
-        if default_alias is not None:
-            if not isinstance(default_alias, str):
-                add_error(
-                    errors,
-                    f"{path}.default_alias",
-                    "must resolve to a model alias",
-                )
-            else:
-                default_model = aliases.get(default_alias)
-                if not isinstance(default_model, dict):
-                    add_error(
-                        errors,
-                        f"{path}.default_alias",
-                        "must resolve to a model alias",
-                    )
-                else:
-                    provider_id = default_model.get("provider_id")
-                    if (
-                        not isinstance(provider_id, str)
-                        or provider_id not in ALLOWED_MODEL_PROVIDERS
-                    ):
-                        add_error(
-                            errors,
-                            f"{path}.default_alias",
-                            "references unknown provider",
-                        )
-                    else:
-                        provider = providers.get(provider_id)
-                        if not isinstance(provider, dict):
-                            add_error(
-                                errors,
-                                f"{path}.default_alias",
-                                "references unknown provider",
-                            )
-                        elif provider.get("enabled") is not True:
-                            add_error(
-                                errors,
-                                f"{path}.default_alias",
-                                "provider is disabled",
-                            )
-
-        exposes_cursor = any(
-            item == "cursor-model-*" and cursor.get("dynamic_models") is True
-            or isinstance(aliases.get(item), dict)
-            and aliases[item].get("provider_id") == "cursor"
-            for item in string_selectable
-        )
-        if not exposes_cursor:
-            add_error(errors, path, "must expose a Cursor alias")
-
-    validate_policy(
-        defaults,
-        "config/models.yml.profile_model_defaults",
-        require_fields=True,
-    )
-
-    def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-        merged = dict(base)
-        for key, value in override.items():
-            if isinstance(merged.get(key), dict) and isinstance(value, dict):
-                merged[key] = deep_merge(merged[key], value)
-            else:
-                merged[key] = value
-        return merged
-
-    unknown_override_profiles = set(overrides) - profile_ids
-    for profile_id in sorted(unknown_override_profiles):
-        add_error(
-            errors,
-            f"config/models.yml.profile_model_overrides.{profile_id}",
-            "references unknown profile",
-        )
-    for profile_id in sorted(profile_ids):
-        override = overrides.get(profile_id, {})
-        if not isinstance(override, dict):
-            add_error(
-                errors,
-                f"config/models.yml.profile_model_overrides.{profile_id}",
-                "must be a mapping",
-            )
-            override = {}
-        effective = deep_merge(defaults, override)
-        validate_policy(
-            effective,
-            f"config/models.yml.profile_model_overrides.{profile_id}",
-            require_fields=True,
-        )
-
-    moa_policies = models_doc.get("moa_policies", {})
-    if not isinstance(moa_policies, dict):
-        add_error(errors, "config/models.yml.moa_policies", "must be a mapping")
-        moa_policies = {}
-    for policy_id, policy_value in moa_policies.items():
-        policy = policy_value if isinstance(policy_value, dict) else {}
-        refs = policy.get("reference_model_aliases", [])
-        if not isinstance(refs, list) or not 2 <= len(refs) <= 4:
-            add_error(errors, f"moa_policies.{policy_id}", "must use 2 to 4 reference aliases")
-        refs_set = {ref for ref in refs if isinstance(ref, str)}
-        aggregator = policy.get("aggregator_alias")
-        unknown = refs_set - set(aliases)
-        if not isinstance(aggregator, str) or aggregator not in aliases:
-            unknown.add(aggregator if isinstance(aggregator, str) else repr(aggregator))
-        if unknown:
-            add_error(errors, f"moa_policies.{policy_id}", f"unknown aliases: {sorted(unknown)}")
+    services = models_doc.get("service_models", {})
+    if not isinstance(services, dict):
+        add_error(errors, "config/models.yml.service_models", "must be a mapping")
+        services = {}
+    for service_id, service in services.items():
+        validate_slot(service, f"config/models.yml.service_models.{service_id}")
 
 
 def validate_cursor_direct_package(root: Path, errors: list[str]) -> None:
@@ -1131,27 +953,6 @@ def validate_callers(
                 )
 
 
-def validate_service_models(models_doc: dict[str, Any], errors: list[str]) -> None:
-    services = models_doc.get("service_models", {})
-    if not isinstance(services, dict):
-        add_error(errors, "config/models.yml.service_models", "must be a mapping")
-        return
-    aliases = models_doc.get("model_aliases") or {}
-    providers = models_doc.get("providers") or {}
-    for service_id, service in services.items():
-        path = f"config/models.yml.service_models.{service_id}"
-        alias = service.get("default_alias") if isinstance(service, dict) else None
-        entry = aliases.get(alias) if isinstance(alias, str) else None
-        if not isinstance(entry, dict):
-            add_error(errors, f"{path}.default_alias", "must name a registered model alias")
-            continue
-        provider = providers.get(entry.get("provider_id"))
-        if not isinstance(provider, dict) or provider.get("enabled") is False:
-            add_error(errors, f"{path}.default_alias", "must resolve to an enabled provider")
-        if "RESTRICTED" in (entry.get("allowed_classifications") or []):
-            add_error(errors, f"{path}.default_alias", "must not allow RESTRICTED text")
-
-
 def validate_discord_routes(root: Path, profile_ids: set[str], errors: list[str]) -> None:
     """Validate Bot Admin managed routes in config/discord-routes.yml."""
     path = root / "config" / "discord-routes.yml"
@@ -1226,7 +1027,6 @@ def validate_package(root: Path) -> list[str]:
     validate_callers(root, profiles_doc, profile_ids, errors)
     validate_discord_routes(root, profile_ids, errors)
     validate_models(models_doc, profile_ids, errors)
-    validate_service_models(models_doc, errors)
     validate_toolsets(toolsets_doc, profiles_doc, profile_ids, errors)
     validate_policy_files(root, profiles_doc, permissions_doc, errors)
     validate_openapi(root, errors)

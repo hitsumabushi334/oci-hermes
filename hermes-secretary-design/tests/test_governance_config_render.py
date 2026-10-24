@@ -124,8 +124,9 @@ def test_approval_reviewer_resolves_to_a_registered_cheap_service_model() -> Non
     service = doc["reviewer_service"]
     models = load_models_doc()
 
-    alias = models["service_models"][service]["default_alias"]
-    assert alias in models["model_aliases"]
+    entry = models["service_models"][service]
+    assert entry["provider"] in models["providers"]
+    assert entry["model"]
 
 
 def test_every_rendered_config_carries_approvals_and_reviewer_without_api_key() -> None:

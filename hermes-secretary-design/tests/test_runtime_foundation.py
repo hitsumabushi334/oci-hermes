@@ -453,6 +453,9 @@ def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> No
         parsed = yaml.safe_load(
             (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
         )
+        if profile_id == "discussion_moa":
+            assert parsed["model"] == {"provider": "moa", "default": "discussion_moa"}
+            continue
         assert parsed["model"]["provider"] == "opencodex"
         assert parsed["model"]["base_url"] == "http://127.0.0.1:10100/v1"
         assert parsed["model"]["api_mode"] == "codex_responses"
@@ -808,20 +811,20 @@ def test_preflight_legacy_custom_provider_payload_is_parse_validated(
     with pytest.raises(PreflightError, match="JSON array"):
         validate_environment(env)
 
-def test_preflight_rejects_unknown_registry_alias(
+def test_preflight_rejects_unknown_profile_model_provider(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("runtime.preflight.shutil.which", lambda _name: "/usr/bin/node")
     models_path = Path(__file__).parents[1] / "config" / "models.yml"
     models = yaml.safe_load(models_path.read_text(encoding="utf-8"))
-    models["profile_model_defaults"]["default_alias"] = "missing@1"
+    models["profile_models"]["bot_admin"]["provider"] = "openrouter"
     monkeypatch.setattr(
         "runtime.preflight.runtime_config.load_models_doc",
         lambda: models,
     )
 
-    with pytest.raises(PreflightError, match="unknown model alias"):
+    with pytest.raises(PreflightError, match="unknown model provider"):
         validate_environment(
             {
                 **_base_preflight_env(tmp_path),

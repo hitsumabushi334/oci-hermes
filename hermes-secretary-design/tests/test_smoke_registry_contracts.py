@@ -46,8 +46,9 @@ def test_standard_deploy_registry_emits_api_mode_for_all_profiles(tmp_path: Path
     assert len(profile_ids) == 14
     for profile_id in profile_ids:
         expected = resolve_model_block(profile_id)
-        assert expected["provider"] == "opencodex"
-        assert expected["api_mode"] == "codex_responses"
+        if expected["provider"] != "moa":
+            assert expected["provider"] == "opencodex"
+            assert expected["api_mode"] == "codex_responses"
         parsed = cast(
             dict[str, object],
             yaml.safe_load(

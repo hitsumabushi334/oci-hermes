@@ -27,7 +27,7 @@ def test_router_and_persona_are_not_hermes_profiles() -> None:
     for document in ("config/profiles.yml", "policy/profiles.yml"):
         assert not NON_HERMES & set(_load(document)["profiles"]), document
     assert not NON_HERMES & set(_load("config/toolsets.yml")["profile_toolsets"])
-    assert not NON_HERMES & set(_load("config/models.yml").get("profile_model_overrides", {}))
+    assert not NON_HERMES & set(_load("config/models.yml")["profile_models"])
     assert not NON_HERMES & set(list_profile_ids())
     assert len(list_profile_ids()) == 14
 
@@ -73,15 +73,13 @@ def test_unregistered_caller_is_still_denied() -> None:
         SpecialistMessenger(caller_profile_id="persona").check("calendar", classification="CONFIDENTIAL")
 
 
-def test_persona_uses_gemini_flash_through_opencodex_for_confidential_text() -> None:
+def test_persona_uses_gemini_flash_through_opencodex() -> None:
     models = _load("config/models.yml")
-    alias = models["model_aliases"]["opencodex-gemini-flash@1"]
 
-    assert alias["provider_id"] == "opencodex"
-    assert alias["upstream_model"] == "gemini-3.8-flash"
-    assert "CONFIDENTIAL" in alias["allowed_classifications"]
-    assert "RESTRICTED" not in alias["allowed_classifications"]
-    assert models["service_models"]["persona"]["default_alias"] == "opencodex-gemini-flash@1"
+    assert models["service_models"]["persona"] == {
+        "provider": "opencodex",
+        "model": "gemini-3.8-flash",
+    }
 
 
 def test_persona_service_model_resolves_through_the_provider_registry() -> None:

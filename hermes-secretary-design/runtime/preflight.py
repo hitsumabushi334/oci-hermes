@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 from collections.abc import Mapping
-from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -286,52 +285,34 @@ def _profile_ids(profiles_doc: Mapping[str, Any]) -> list[str]:
     return profile_ids
 
 
-def _deep_merge(
-    base: Mapping[str, Any],
-    override: Mapping[str, Any],
-) -> dict[str, Any]:
-    merged: dict[str, Any] = {str(key): deepcopy(value) for key, value in base.items()}
-    for key, value in override.items():
-        current = merged.get(str(key))
-        if isinstance(current, Mapping) and isinstance(value, Mapping):
-            merged[str(key)] = _deep_merge(current, value)
-        else:
-            merged[str(key)] = deepcopy(value)
-    return merged
-
-
-def _effective_policy(
+def _profile_model_slots(
     profile_id: str,
     models_doc: Mapping[str, Any],
-) -> Mapping[str, Any]:
-    helper = getattr(runtime_config, "effective_model_policy", None)
-    if callable(helper):
-        try:
-            policy = helper(profile_id, models_doc)
-        except TypeError:
-            policy = helper(profile_id)
-        except (ValueError, KeyError, TypeError) as exc:
-            raise PreflightError(
-                f"profile {profile_id} model policy is invalid: {exc}"
-            ) from exc
-        if not isinstance(policy, Mapping):
-            raise PreflightError(f"profile {profile_id} model policy must be a mapping")
-        return policy
+) -> list[tuple[str, Mapping[str, Any], bool]]:
+    """Return ``(label, {provider, model}, required)`` for every model a profile calls.
 
-    defaults = models_doc.get("profile_model_defaults")
-    if not isinstance(defaults, Mapping) or not defaults:
-        raise PreflightError("config/models.yml must define profile_model_defaults")
-    overrides = models_doc.get("profile_model_overrides", {})
-    if overrides is None:
-        overrides = {}
-    if not isinstance(overrides, Mapping):
-        raise PreflightError("config/models.yml profile_model_overrides must be a mapping")
-    override = overrides.get(profile_id, {})
-    if override is None:
-        override = {}
-    if not isinstance(override, Mapping):
-        raise PreflightError(f"profile {profile_id} model override must be a mapping")
-    return _deep_merge(defaults, override)
+    MoA reference slots are not required: Hermes keeps the turn going when a
+    reference provider fails, so they must not make that provider mandatory.
+    """
+    entries = models_doc.get("profile_models")
+    entry = entries.get(profile_id, entries.get("defaults")) if isinstance(entries, Mapping) else None
+    if not isinstance(entry, Mapping):
+        raise PreflightError(f"profile {profile_id} has no profile_models entry or defaults")
+    if "moa" not in entry:
+        return [(f"profile {profile_id}", entry, True)]
+    moa = entry.get("moa")
+    references = moa.get("reference_models") if isinstance(moa, Mapping) else None
+    if not isinstance(references, list) or not references:
+        raise PreflightError(f"profile {profile_id} moa.reference_models must be a non-empty list")
+    slots = [
+        (f"profile {profile_id} moa reference {index}", ref, False)
+        for index, ref in enumerate(references)
+    ]
+    slots.append((f"profile {profile_id} moa aggregator", moa.get("aggregator"), True))
+    for label, slot, _required in slots:
+        if not isinstance(slot, Mapping):
+            raise PreflightError(f"{label} must be a mapping with provider and model")
+    return slots
 
 
 def _resolve_model_block(
@@ -356,19 +337,13 @@ def _resolve_model_block(
 
 def _validate_model_registry() -> tuple[int, str, set[str]]:
     models_doc, profiles_doc = _load_registry()
-    defaults = models_doc.get("profile_model_defaults")
-    if not isinstance(defaults, Mapping) or not defaults:
-        raise PreflightError("config/models.yml must define profile_model_defaults")
-    default_alias = str(defaults.get("default_alias", "")).strip()
-    if not default_alias:
-        raise PreflightError("config/models.yml profile_model_defaults.default_alias is required")
+    entries = models_doc.get("profile_models")
+    if not isinstance(entries, Mapping) or not isinstance(entries.get("defaults"), Mapping):
+        raise PreflightError("config/models.yml must define profile_models.defaults")
 
     providers = models_doc.get("providers")
-    aliases = models_doc.get("model_aliases")
     if not isinstance(providers, Mapping) or not providers:
         raise PreflightError("config/models.yml must define providers")
-    if not isinstance(aliases, Mapping) or not aliases:
-        raise PreflightError("config/models.yml must define model_aliases")
 
     # v3 policy/profiles.yml owns routing and capabilities, while the bootstrap
     # config registry still owns model defaults used by this preflight check.
@@ -399,57 +374,28 @@ def _validate_model_registry() -> tuple[int, str, set[str]]:
             config_profile = {}
         model_profile = {**config_profile, **profile}
 
-        policy = _effective_policy(profile_id, models_doc)
-        alias_name = str(policy.get("default_alias", "")).strip()
-        if not alias_name:
-            raise PreflightError(f"profile {profile_id} effective default_alias is required")
-        alias = aliases.get(alias_name)
-        if not isinstance(alias, Mapping):
-            raise PreflightError(
-                f"profile {profile_id} references unknown model alias: {alias_name}"
-            )
-        provider_id = str(alias.get("provider_id", "")).strip().lower()
-        if not str(alias.get("upstream_model", "")).strip():
-            raise PreflightError(f"model alias {alias_name} upstream_model is required")
-        if not provider_id:
-            raise PreflightError(f"model alias {alias_name} provider_id is required")
-        if provider_id not in _ALLOWED_PROVIDERS:
-            raise PreflightError(f"unknown model provider: {provider_id}")
-        provider = providers.get(provider_id)
-        if not isinstance(provider, Mapping):
-            raise PreflightError(
-                f"model alias {alias_name} references unknown provider: {provider_id}"
-            )
-        if provider.get("enabled") is not True:
-            raise PreflightError(f"model provider {provider_id} is disabled")
-        if not str(provider.get("base_url", "")).strip():
-            raise PreflightError(f"model provider {provider_id} base_url is required")
-        if not str(provider.get("api_mode", "")).strip():
-            raise PreflightError(f"model provider {provider_id} api_mode is required")
-
-        classification = model_profile.get(
-            "default_classification",
-            model_profile.get(
-                "classification_ceiling",
-                profile_defaults.get("default_classification", "CONFIDENTIAL"),
-            ),
-        )
-        classification = str(classification or "").strip().upper()
-        if not classification:
-            raise PreflightError(f"profile {profile_id} default_classification is required")
-        allowed_classifications = alias.get("allowed_classifications")
-        if not isinstance(allowed_classifications, (list, tuple)):
-            raise PreflightError(
-                f"model alias {alias_name} allowed_classifications is required"
-            )
-        normalized_classifications = {
-            str(item).strip().upper() for item in allowed_classifications
-        }
-        if classification not in normalized_classifications:
-            raise PreflightError(
-                f"profile {profile_id} classification {classification} is not allowed "
-                f"for model alias {alias_name}"
-            )
+        slot_providers: set[str] = set()
+        required_providers: set[str] = set()
+        for label, slot, required in _profile_model_slots(profile_id, models_doc):
+            provider_id = str(slot.get("provider", "")).strip().lower()
+            if not str(slot.get("model", "")).strip():
+                raise PreflightError(f"{label} model is required")
+            if not provider_id:
+                raise PreflightError(f"{label} provider is required")
+            if provider_id not in _ALLOWED_PROVIDERS:
+                raise PreflightError(f"unknown model provider: {provider_id}")
+            provider = providers.get(provider_id)
+            if not isinstance(provider, Mapping):
+                raise PreflightError(f"{label} references unknown provider: {provider_id}")
+            if provider.get("enabled") is not True:
+                raise PreflightError(f"model provider {provider_id} is disabled")
+            if not str(provider.get("base_url", "")).strip():
+                raise PreflightError(f"model provider {provider_id} base_url is required")
+            if not str(provider.get("api_mode", "")).strip():
+                raise PreflightError(f"model provider {provider_id} api_mode is required")
+            slot_providers.add(provider_id)
+            if required:
+                required_providers.add(provider_id)
 
         allowed_model_providers = model_profile.get(
             "allowed_model_providers",
@@ -465,24 +411,26 @@ def _validate_model_registry() -> tuple[int, str, set[str]]:
             normalized_providers = {
                 str(item).strip().lower() for item in allowed_model_providers
             }
-            if provider_id not in normalized_providers:
+            for provider_id in sorted(slot_providers - normalized_providers):
                 raise PreflightError(
                     f"profile {profile_id} does not allow model provider {provider_id}"
                 )
 
         resolved_block = _resolve_model_block(profile_id, models_doc)
         if resolved_block is not None:
+            resolved_provider = str(resolved_block.get("provider", "")).strip().lower()
             if not str(resolved_block.get("default", "")).strip():
                 raise PreflightError(f"profile {profile_id} resolved model is empty")
-            if str(resolved_block.get("provider", "")).strip().lower() != provider_id:
-                raise PreflightError(
-                    f"profile {profile_id} resolved provider does not match alias {alias_name}"
-                )
-            if not str(resolved_block.get("api_mode", "")).strip():
-                raise PreflightError(f"profile {profile_id} resolved api_mode is empty")
-        used_providers.add(provider_id)
+            if resolved_provider != "moa":
+                if resolved_provider not in slot_providers:
+                    raise PreflightError(
+                        f"profile {profile_id} resolved provider does not match profile_models"
+                    )
+                if not str(resolved_block.get("api_mode", "")).strip():
+                    raise PreflightError(f"profile {profile_id} resolved api_mode is empty")
+        used_providers |= required_providers
         if not first_provider:
-            first_provider = provider_id
+            first_provider = sorted(required_providers)[0]
 
     if not first_provider:
         raise PreflightError("config/profiles.yml must define at least one profile")
