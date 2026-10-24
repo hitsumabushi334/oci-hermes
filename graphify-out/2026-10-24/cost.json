@@ -1,0 +1,13 @@
+{
+  "runs": [
+    {
+      "date": "2026-07-28T00:00:00+09:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 113,
+      "notes": "AST extraction plus host-agent semantic extraction; chunk 3 used file-presence fallback after worker timeout"
+    }
+  ],
+  "total_input_tokens": 0,
+  "total_output_tokens": 0
+}
