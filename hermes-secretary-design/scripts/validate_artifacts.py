@@ -31,9 +31,9 @@ CALLER_IDS: set[str] = set()
 CALLER_KINDS = frozenset({"routing_layer"})
 EXPECTED_ROLES = frozenset({"orchestrator", "specialist", "moa", "gateway", "admin", "developer"})
 EXPECTED_HERMES_PIN = {
-    "version": "0.21.6",
+    "version": "0.22.4",
     "release": "2026.9.24",
-    "commit": "818c13be1dc4fd28987e1e881a9408224afd4535",
+    "commit": "4d04303818b61bf3aa09278af48356315515965b",
 }
 FORBIDDEN_PROFILE_FIELDS = frozenset(
     {
@@ -266,8 +266,8 @@ def validate_profiles(
             profile_dir = root / "profiles" / str(profile_id)
             if not (profile_dir / "SOUL.md").is_file():
                 add_error(errors, f"profiles/{profile_id}", "missing SOUL.md")
-            if not (profile_dir / "system-prompt.md").is_file():
-                add_error(errors, f"profiles/{profile_id}", "missing system-prompt.md")
+            if (profile_dir / "system-prompt.md").exists():
+                add_error(errors, f"profiles/{profile_id}", "system-prompt.md is not read by Hermes; merge it into SOUL.md")
 
     general_value = profiles.get("general", {})
     general = general_value if isinstance(general_value, dict) else {}

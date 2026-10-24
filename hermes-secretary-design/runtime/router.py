@@ -116,8 +116,12 @@ def format_conversation_hint(hint: str | None, message: str) -> str:
     """
     if not isinstance(hint, str) or not hint.strip():
         return message
+    return f"{format_hint_block(hint)}\nCurrent user request:\n{message}"
+
+
+def format_hint_block(hint: str) -> str:
     body = _HINT_MARKER_RE.sub(r"(\1)", hint.strip())
-    return f"[conversation_hint]\n{body}\n[/conversation_hint]\nCurrent user request:\n{message}"
+    return f"[conversation_hint]\n{body}\n[/conversation_hint]"
 
 
 def _text(value: Any) -> str:

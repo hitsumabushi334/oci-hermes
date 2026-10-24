@@ -6,7 +6,7 @@
 
 | Requirement | Design | Machine contract / owner | Verification | Status |
 |---|---|---|---|---|
-| FR-001 Hermes 0.21.6 pin | README、architecture、capability audit | `versions.lock.yml`、Hermes profile pin | version/pin checks | designed |
+| FR-001 Hermes 0.22.4 pin | README、architecture、capability audit | `versions.lock.yml`、Hermes profile pin | version/pin checks | designed |
 | FR-002 Native Profile/Bot isolation | architecture、threat model、v3 requirements | `policy/profiles.yml`、Hermes profile config | isolation、runtime inventory | designed |
 | FR-003 Multiplex routing | architecture、EXT-03/04 | Hermes Gateway routes + policy hash | routing、drift、fail-closed | designed |
 | FR-004 General routing | architecture、v3 requirements | profile capability expectations | self/specialist/delegation/Worker routing | designed |
@@ -55,11 +55,11 @@
 ## Source pins and new documents
 
 - Current requirements: [要件定義書/hermes_secretary_requirements_v3_0.md](要件定義書/hermes_secretary_requirements_v3_0.md)
-- Capability boundary: [docs/hermes-0.21.6-capability-audit.md](docs/hermes-0.21.6-capability-audit.md)
+- Capability boundary: [docs/hermes-0.22.4-capability-audit.md](docs/hermes-0.22.4-capability-audit.md)
 - Migration: [docs/migration-v2.3-to-v3.0.md](docs/migration-v2.3-to-v3.0.md)
 - Architecture: [architecture/architecture.md](architecture/architecture.md)
 - Threat model: [architecture/threat-model.md](architecture/threat-model.md)
 - Extensions: [extensions/extensions.md](extensions/extensions.md)
 - Acceptance: [testing/acceptance.md](testing/acceptance.md)
-- Hermes Agent `0.21.6`, release `2026.9.24`, commit `818c13be1dc4fd28987e1e881a9408224afd4535`
+- Hermes Agent `0.22.4`, release `2026.9.24`, commit `4d04303818b61bf3aa09278af48356315515965b`
 - Oh My Pi Cursor provider contract: `667111575ebba136dadfd6989379e7f67e0d40d9`

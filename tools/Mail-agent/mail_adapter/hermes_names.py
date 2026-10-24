@@ -1,7 +1,7 @@
-"""Hermes 0.21.2 connector name codec.
+"""Hermes 0.22.4 connector name codec.
 
-Pinned evidence: NousResearch/hermes-agent tag v2026.9.11
-``tools/tool_gateway/names.py`` (commit 939e45c91d751fadd94dcd1b873ac3cb44846213).
+Pinned evidence: NousResearch/hermes-agent tag v0.22.4
+``tools/connectors/gateway/names.py`` (commit 4d04303818b61bf3aa09278af48356315515965b).
 
 Remote Gmail tools are never local registry names. The model and oci-hermes
 address them as ``connectors__gmail__<TOOL>``. Composition strips a repeated

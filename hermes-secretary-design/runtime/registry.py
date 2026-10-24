@@ -12,6 +12,7 @@ import copy
 import difflib
 import hashlib
 import importlib.util
+import itertools
 import re
 import shutil
 import tempfile
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from runtime.secret_inbox import can_offer_profile
 
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 CHANNEL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,89}$")
@@ -71,6 +74,7 @@ EXPECTATIONS = "policy/capability-expectations.yml"
 ROUTER = "config/router.yml"
 CALLERS = "policy/callers.yml"
 ROUTES = "config/discord-routes.yml"
+SECRETS = "config/secrets.yml"
 
 
 class RegistryError(ValueError):
@@ -103,6 +107,8 @@ class _Workspace:
     def __init__(self, root: Path) -> None:
         self.root = root
         self._docs: dict[str, Any] = {}
+        # Leading comment block of each document; YAML parsing drops comments, so keep the operator notes.
+        self._headers: dict[str, str] = {}
         self.changed: set[str] = set()
         self.extra_files: dict[str, str] = {}
 
@@ -110,7 +116,11 @@ class _Workspace:
         if relative not in self._docs:
             path = self.root / relative
             if path.is_file():
-                self._docs[relative] = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+                text = path.read_text(encoding="utf-8")
+                self._docs[relative] = yaml.safe_load(text) or {}
+                lines = text.splitlines(keepends=True)
+                header = itertools.takewhile(lambda line: line.startswith("#") or not line.strip(), lines)
+                self._headers[relative] = "".join(header)
             elif relative == ROUTES:
                 self._docs[relative] = {"schema_version": "3.0.0", "routes": []}
             else:
@@ -121,7 +131,10 @@ class _Workspace:
         self.changed.update(relatives)
 
     def plan(self, summary: str, discord_actions: list[dict[str, str]] | None = None) -> RegistryPlan:
-        files = {relative: _dump(self._docs[relative]) for relative in sorted(self.changed)}
+        files = {
+            relative: self._headers.get(relative, "") + _dump(self._docs[relative])
+            for relative in sorted(self.changed)
+        }
         files.update(self.extra_files)
         if not files:
             raise RegistryError("the candidate does not change the registry")
@@ -221,8 +234,11 @@ def plan_registry(root: Path | str, candidate: Mapping[str, Any]) -> RegistryPla
     if action == "register":
         _register(workspace, profile_id, candidate)
         summary = f"register profile {profile_id}"
+        if not _offer_secrets(workspace, profile_id):
+            summary += " (not offered to /secret: id over 32 characters or 25 profiles already offered)"
     elif action == "unregister":
         _unregister(workspace, profile_id)
+        _withdraw_secrets(workspace, profile_id)
         summary = f"unregister profile {profile_id}"
     elif action == "router_add":
         description = _description(candidate)
@@ -315,9 +331,7 @@ def _register(workspace: _Workspace, profile_id: str, candidate: Mapping[str, An
         raise RegistryError("purpose must be at most 1000 characters")
     workspace.extra_files[f"profiles/{profile_id}/SOUL.md"] = (
         f"# {display_name.strip()}\n\n{purpose.strip()}を担当する。出力は事実中心で簡潔に書き、"
-        "承認の案内・ID・日時・エラーは言い換えず正確に残す。\n"
-    )
-    workspace.extra_files[f"profiles/{profile_id}/system-prompt.md"] = (
+        "承認の案内・ID・日時・エラーは言い換えず正確に残す。\n\n"
         f"# {display_name.strip()} Operating Contract\n\n"
         "現在日時が関係するTurnでは、最初に secretary_current_datetime を呼び出す。\n\n"
         f"担当: {purpose.strip()}\n\n"
@@ -357,6 +371,27 @@ def _unregister(workspace: _Workspace, profile_id: str) -> None:
     if len(kept) != len(routes.get("routes", [])):
         routes["routes"] = kept
         workspace.touch(ROUTES)
+
+
+def _offer_secrets(workspace: _Workspace, profile_id: str) -> bool:
+    """List a new profile in secrets.yml so `/secret` can write its `.env`; False when it cannot fit."""
+    secrets = workspace.doc(SECRETS)
+    profiles = list(secrets.get("profiles") or [])
+    if profile_id in profiles:
+        return True
+    if not can_offer_profile(profile_id, len(profiles)):
+        return False
+    secrets["profiles"] = [*profiles, profile_id]
+    workspace.touch(SECRETS)
+    return True
+
+
+def _withdraw_secrets(workspace: _Workspace, profile_id: str) -> None:
+    secrets = workspace.doc(SECRETS)
+    profiles = list(secrets.get("profiles") or [])
+    if profile_id in profiles:
+        secrets["profiles"] = [item for item in profiles if item != profile_id]
+        workspace.touch(SECRETS)
 
 
 def _router_add(workspace: _Workspace, profile_id: str, description: str) -> None:

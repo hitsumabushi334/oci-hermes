@@ -309,16 +309,6 @@ def _load_plugin():
     return module
 
 
-class _Gateway:
-    def __init__(self, authorized: bool = True) -> None:
-        self.authorized = authorized
-        self.checked: list = []
-
-    def _is_user_authorized_for_source(self, source) -> bool:
-        self.checked.append(source)
-        return self.authorized
-
-
 class _Context:
     def __init__(self) -> None:
         self.hooks: dict[str, list] = {}
@@ -327,11 +317,34 @@ class _Context:
         self.hooks.setdefault(hook_name, []).append(callback)
 
 
-def _event(text: str, *, thread_id: str | None = "thread-A", is_bot: bool = False):
-    source = SimpleNamespace(
-        platform="discord", chat_id="general-1", thread_id=thread_id, profile="general", is_bot=is_bot
-    )
-    return SimpleNamespace(text=text, source=source)
+def _admission(
+    text: str,
+    *,
+    chat_id: str = "general-1",
+    thread_id: str | None = "thread-A",
+    user_id: str = "u1",
+    profile: str = "general",
+    **source_fields,
+):
+    """The kwargs Hermes 0.22.4 passes to ``post_gateway_admission``.
+
+    ``session_key`` mirrors ``gateway/session.py`` build_session_key: a thread is
+    shared by its participants, a channel root is one session per participant.
+    """
+    chat_type = source_fields.pop("chat_type", "thread" if thread_id else "group")
+    source = {"platform": "discord", "chat_id": chat_id, "chat_type": chat_type,
+              "user_id": user_id, "profile": profile, **source_fields}
+    if thread_id:
+        source["thread_id"] = thread_id
+        session_key = f"agent:main:discord:{chat_type}:{chat_id}:{thread_id}"
+    else:
+        session_key = f"agent:main:discord:{chat_type}:{chat_id}:{user_id}"
+    return {"session_key": session_key, "platform": "discord", "source": source,
+            "message_id": f"m-{text[:8]}", "text": text}
+
+
+def _event(text: str, *, thread_id: str | None = "thread-A"):
+    return _admission(text, thread_id=thread_id)
 
 
 class _Harness:
@@ -349,8 +362,7 @@ class _Harness:
         context = _Context()
         plugin.register(context)
         self.hooks = context.hooks
-        [self.hook] = context.hooks["pre_gateway_dispatch"]
-        self.gateway = _Gateway()
+        [self.hook] = context.hooks["post_gateway_admission"]
 
     def _decide(self, message, conversation_context=None, current_target=None):
         self.current_targets.append(current_target)
@@ -370,7 +382,7 @@ class _Harness:
 
     def say(self, text, probabilities, domain_change=None, *, thread_id="thread-A"):
         self.script.append((probabilities, domain_change))
-        return self.hook(event=_event(text, thread_id=thread_id), gateway=self.gateway, session_store=None)
+        return self.hook(**_event(text, thread_id=thread_id))
 
     def reply(self, job, text) -> None:
         """Complete a job the way run_job does, without a real messenger."""
@@ -409,7 +421,7 @@ C = {"calendar": 0.72, "researcher": 0.2, "general": 0.08}
 
 def test_handoff_only_on_agent_switch(harness) -> None:
     h = harness
-    assert h.say("Qwen3.8について調べて", R) == {"action": "skip"}
+    assert h.say("Qwen3.8について調べて", R) == {"action": "handled"}
     h.reply(h.jobs[-1], "Qwen3.8では速度が向上しました")
     h.say("35Bと比較して", R)
     h.reply(h.jobs[-1], "35Bより高速です")
@@ -488,19 +500,38 @@ def test_general_selection_is_not_dispatched(harness) -> None:
     assert h.jobs == []
 
 
-def test_switch_back_to_general_rewrites_with_bounded_hint(harness) -> None:
+def _general_turn_context(h, user_message):
+    """What the router's ``pre_llm_call`` injects into General's turn (Hermes appends it)."""
+    [hook] = h.hooks["pre_llm_call"]
+    return hook(
+        session_id="session-1", task_id=None, turn_id="turn-1", user_message=user_message,
+        conversation_history=[], is_first_turn=False, model="m", platform="discord",
+    )
+
+
+def test_switch_back_to_general_injects_bounded_hint(harness) -> None:
+    """post_gateway_admission cannot rewrite text, so the routed turns General never
+    saw reach it through pre_llm_call context, exactly once."""
     h = harness
     h.say("東京のイベントを調べて", R)
     h.reply(h.jobs[-1], "イベントAとB")
     result = h.say("ありがとう、雑談しよう", {"general": 0.85, "researcher": 0.15})
 
-    assert result is not None and result["action"] == "rewrite"
-    assert "ASSISTANT via researcher:\nイベントAとB" in result["text"]
-    assert result["text"].rstrip().endswith("ありがとう、雑談しよう")
+    assert result is None
+    injected = _general_turn_context(h, "ありがとう、雑談しよう")
+    assert "ASSISTANT via researcher:\nイベントAとB" in injected["context"]
+    assert _general_turn_context(h, "ありがとう、雑談しよう") is None
     assert len(h.jobs) == 1
 
     # Staying with General afterwards is a plain pass-through, no repeated hint.
     assert h.say("天気は？", {"general": 0.7, "researcher": 0.3}) is None
+    assert _general_turn_context(h, "天気は？") is None
+
+
+def test_pre_llm_call_ignores_unknown_turns_and_never_raises(harness) -> None:
+    assert _general_turn_context(harness, "誰も待っていない") is None
+    [hook] = harness.hooks["pre_llm_call"]
+    assert hook(user_message=None) is None
 
 
 def test_failure_with_current_target_stays(harness) -> None:
@@ -514,7 +545,7 @@ def test_failure_with_current_target_stays(harness) -> None:
         reset_state=False,
     )
 
-    assert h.hook(event=_event("続けて"), gateway=h.gateway, session_store=None) == {"action": "skip"}
+    assert h.hook(**_event("続けて")) == {"action": "handled"}
     assert h.jobs[-1].target == "researcher"
     assert h.jobs[-1].conversation_hint is None
 
@@ -528,7 +559,7 @@ def test_failure_without_current_target_goes_general(harness) -> None:
         dispatcher=h.jobs.append,
     )
 
-    assert h.hook(event=_event("続けて"), gateway=h.gateway, session_store=None) is None
+    assert h.hook(**_event("続けて")) is None
     assert h.jobs == []
 
 
@@ -568,38 +599,23 @@ def test_thread_under_general_channel_keeps_routing(harness) -> None:
     Hermes' profile route matches parent_chat_id, so the thread arrives as profile=general.
     """
     h = harness
-    source = SimpleNamespace(
-        platform="discord",
-        chat_id="thread-channel-7",
-        thread_id="thread-channel-7",
-        parent_chat_id="general-1",
-        chat_type="thread",
-        user_id="u1",
-        profile="general",
-        is_bot=False,
-    )
     h.script.append((R, None))
-    event = SimpleNamespace(text="調べて", source=source)
+    admission = _admission(
+        "調べて", chat_id="thread-channel-7", thread_id="thread-channel-7", parent_chat_id="general-1"
+    )
 
-    assert h.hook(event=event, gateway=h.gateway, session_store=None) == {"action": "skip"}
+    assert h.hook(**admission) == {"action": "handled"}
     assert (h.jobs[-1].chat_id, h.jobs[-1].thread_id) == ("thread-channel-7", "thread-channel-7")
 
 
-def test_root_channel_state_is_per_user_like_hermes_sessions(harness) -> None:
-    """Hermes isolates non-thread group sessions per participant by default."""
+def test_sticky_state_follows_hermes_session_key(harness) -> None:
+    """One sticky lane per Hermes session: a channel root is per participant by default."""
     h = harness
 
-    def root(text, user):
-        source = SimpleNamespace(
-            platform="discord", chat_id="general-1", thread_id=None, chat_type="group",
-            user_id=user, profile="general", is_bot=False,
-        )
-        return SimpleNamespace(text=text, source=source)
-
     h.script.append((R, None))
-    h.hook(event=root("調べて", "u1"), gateway=h.gateway, session_store=None)
+    h.hook(**_admission("調べて", thread_id=None, user_id="u1"))
     h.script.append((R_WEAK, 0.0))
-    h.hook(event=root("分析して", "u2"), gateway=h.gateway, session_store=None)
+    h.hook(**_admission("分析して", thread_id=None, user_id="u2"))
 
     assert h.current_targets == [None, None]
     assert [job.target for job in h.jobs] == ["researcher"]
@@ -642,60 +658,11 @@ def test_restart_loses_sticky_state_without_persistent_store(harness, monkeypatc
     assert fresh.current_targets == [None]
 
 
-def test_unauthorized_source_never_reaches_jev_or_specialist(harness) -> None:
-    h = harness
-    h.gateway = _Gateway(authorized=False)
-
-    assert h.say("調べて", R) is None
-    assert h.jobs == []
-    assert h.decisions == []
-    assert h.gateway.checked  # Hermes' own authorization check was consulted
-    h.gateway = _Gateway(authorized=True)
-    h.say("調べて", R)
-    assert h.current_targets == [None]  # the unauthorized turn left no state behind
-
-
-def test_gateway_without_authorization_fails_closed(harness) -> None:
-    h = harness
-    for gateway in (None, object()):
-        h.script.append((R, None))
-        assert h.hook(event=_event("調べて"), gateway=gateway, session_store=None) is None
-    assert h.jobs == []
-    assert h.decisions == []
-
-
-def test_authorization_error_fails_closed(harness) -> None:
-    h = harness
-
-    class _Broken:
-        def _is_user_authorized_for_source(self, source):
-            raise RuntimeError("boom")
-
-    h.script.append((R, None))
-    assert h.hook(event=_event("調べて"), gateway=_Broken(), session_store=None) is None
-    assert h.decisions == []
-
-
-def test_bot_authored_messages_are_not_routed(harness) -> None:
-    h = harness
-    h.script.append((R, None))
-    assert h.hook(event=_event("調べて", is_bot=True), gateway=h.gateway, session_store=None) is None
-    assert h.decisions == []
-
-
-def test_emergency_stop_blocks_router_dispatch(harness, monkeypatch) -> None:
-    import types
-
-    estop = types.ModuleType("agent.estop")
-    estop.paused_reply = lambda: "paused"
-    agent = types.ModuleType("agent")
-    agent.__path__ = []
-    monkeypatch.setitem(sys.modules, "agent", agent)
-    monkeypatch.setitem(sys.modules, "agent.estop", estop)
-
-    h = harness
-    assert h.say("調べて", R) is None
-    assert h.jobs == []
+def test_router_runs_only_after_hermes_admission(harness) -> None:
+    """Auth, bot admission, pause, pending clarify replies and slash commands are
+    Hermes' job (post_gateway_admission fires after them); the router never hooks
+    the pre-auth ingress where unauthorized or secret-bearing text arrives."""
+    assert "pre_gateway_dispatch" not in harness.hooks
 
 
 def test_run_job_passes_hint_to_messenger(harness) -> None:
@@ -770,10 +737,11 @@ def test_switch_back_to_general_hands_off_the_snapshot_jev_saw(harness) -> None:
     h = harness
     h.say("東京のイベントを調べて", R)
     h.reply(h.jobs[-1], "イベントAとB")
-    result = h.say("ありがとう、雑談しよう", {"general": 0.85, "researcher": 0.15})
+    assert h.say("ありがとう、雑談しよう", {"general": 0.85, "researcher": 0.15}) is None
 
-    assert h.contexts[-1] in result["text"]
-    assert result["text"].endswith("Current user request:\nありがとう、雑談しよう")
+    injected = _general_turn_context(h, "ありがとう、雑談しよう")["context"]
+    assert h.contexts[-1] in injected
+    assert injected.startswith("[conversation_hint]") and injected.endswith("[/conversation_hint]")
 
 
 def test_reply_arriving_after_the_decision_does_not_change_the_handoff(harness) -> None:
@@ -791,7 +759,7 @@ def test_reply_arriving_after_the_decision_does_not_change_the_handoff(harness) 
         )
 
     h.plugin.configure(decider=decide_then_reply, dispatcher=h.jobs.append, reset_state=False)
-    h.hook(event=_event("表にして"), gateway=h.gateway, session_store=None)
+    h.hook(**_event("表にして"))
 
     hint = h.jobs[-1].conversation_hint
     assert "イベントAとB" not in hint
@@ -852,17 +820,10 @@ def test_contexts_are_isolated_per_thread_and_root_user(harness) -> None:
 
     assert h.contexts[-1] is None
 
-    def root(text, user):
-        source = SimpleNamespace(
-            platform="discord", chat_id="general-1", thread_id=None, chat_type="group",
-            user_id=user, profile="general", is_bot=False,
-        )
-        return SimpleNamespace(text=text, source=source)
-
     h.script.append((R, None))
-    h.hook(event=root("u1の調査", "u1"), gateway=h.gateway, session_store=None)
+    h.hook(**_admission("u1の調査", thread_id=None, user_id="u1"))
     h.script.append((R, None))
-    h.hook(event=root("u2の調査", "u2"), gateway=h.gateway, session_store=None)
+    h.hook(**_admission("u2の調査", thread_id=None, user_id="u2"))
 
     assert h.contexts[-1] is None
 
@@ -894,12 +855,13 @@ def test_general_reply_is_captured_into_the_transcript(harness) -> None:
     assert h.jobs[-1].conversation_hint.partition("\n")[2] == h.contexts[-1]
 
 
-def test_general_reply_after_a_rewrite_is_captured(harness) -> None:
+def test_general_reply_after_a_handoff_hint_is_captured(harness) -> None:
     h = harness
     h.say("東京のイベントを調べて", R)
     h.reply(h.jobs[-1], "イベントAとB")
-    result = h.say("ありがとう、雑談しよう", G)
-    _general_reply(h, result["text"], "どういたしまして")
+    assert h.say("ありがとう、雑談しよう", G) is None
+    _general_turn_context(h, "ありがとう、雑談しよう")
+    _general_reply(h, "ありがとう、雑談しよう", "どういたしまして")
     h.say("さっきのイベントは？", R)
 
     assert h.contexts[-1].endswith(

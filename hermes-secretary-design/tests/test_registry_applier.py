@@ -193,6 +193,9 @@ def test_applied_files_are_recorded_so_reinstall_preserves_them(root: Path, tmp_
 
     managed = (root / ".registry-managed").read_text(encoding="utf-8").split()
     assert {"config/profiles.yml", "policy/profiles.yml", "profiles/travel/SOUL.md"} <= set(managed)
+    assert "profiles/travel/system-prompt.md" not in managed
+    soul = (root / "profiles" / "travel" / "SOUL.md").read_text(encoding="utf-8")
+    assert "secretary_current_datetime" in soul, "the operating contract lives in SOUL.md"
     assert managed == sorted(set(managed))
 
 

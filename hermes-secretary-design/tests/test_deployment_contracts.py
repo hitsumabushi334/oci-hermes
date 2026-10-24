@@ -7,9 +7,9 @@ SYSTEMD = ROOT / "deployment" / "systemd"
 OCI_UNIT = ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service"
 
 HERMES_COMPATIBILITY = {
-    "hermes_version": "0.21.6",
+    "hermes_version": "0.22.4",
     "hermes_release": "2026.9.24",
-    "hermes_commit": "818c13be1dc4fd28987e1e881a9408224afd4535",
+    "hermes_commit": "4d04303818b61bf3aa09278af48356315515965b",
 }
 
 
@@ -217,6 +217,14 @@ def test_install_script_deploys_canonical_policy_directory() -> None:
     assert 'tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}"' in text
     assert ".registry-managed" in text
     assert '"${PREFIX}/policy"' in text
+
+
+def test_install_script_drops_obsolete_prompt_files_after_the_package_sync() -> None:
+    """The tar overlay never deletes files, and the validator rejects a leftover system-prompt.md."""
+    text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    sync = text.index('tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}"')
+    cleanup = text.index('rm -f -- "${PREFIX}"/profiles/*/system-prompt.md')
+    assert sync < cleanup < text.index('chown -R root:root "${PREFIX}/runtime"')
 
 
 def test_install_script_copies_mail_agent_as_top_level_packages() -> None:

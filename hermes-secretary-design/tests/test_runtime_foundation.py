@@ -210,6 +210,7 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "secretary_time",
         "web",
         "secretary_research_browser",
+        "secretary_social_search",
         "secretary_attachment_read",
         "secretary_reference_read",
     ]
@@ -476,6 +477,7 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
         "secretary_time",
         "web",
         "secretary_research_browser",
+        "secretary_social_search",
         "secretary_attachment_read",
         "secretary_reference_read",
     ]

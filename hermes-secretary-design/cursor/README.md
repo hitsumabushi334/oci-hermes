@@ -25,7 +25,7 @@ Hermes Agent Loop
 $HERMES_HOME/plugins/model-providers/cursor/
 ```
 
-Hermes 0.21.6 は `plugin.yaml` と `__init__.py` を検出し、Provider のモデル一覧取得時に
+Hermes 0.22.4 は `plugin.yaml` と `__init__.py` を検出し、Provider のモデル一覧取得時に
 同梱 Node runtime を自動起動する。起動済み listener を再利用するのは、`/health` の
 service、protocol version、bundle build がすべて一致する場合だけである。
 
