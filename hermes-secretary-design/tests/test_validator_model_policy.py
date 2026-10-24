@@ -22,30 +22,6 @@ def load_profile_ids() -> set[str]:
 
 
 
-def test_confidential_cursor_alias_requires_explicit_certification(tmp_path: Path) -> None:
-    """Break caught: a direct Cursor alias gains confidential access without certification."""
-    clone = tmp_path / "design"
-    shutil.copytree(ROOT, clone)
-    models_path = clone / "config" / "models.yml"
-    models = yaml.safe_load(models_path.read_text(encoding="utf-8"))
-    models["model_aliases"]["cursor-model-composer-2-5@1"].pop("certification_scope")
-    models_path.write_text(
-        yaml.safe_dump(models, sort_keys=False, allow_unicode=True),
-        encoding="utf-8",
-    )
-
-    result = subprocess.run(
-        [sys.executable, str(VALIDATOR), str(clone)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 1
-    assert "certification" in result.stdout.lower()
-
-
-
 def test_cursor_direct_provider_must_keep_hermes_tool_loop(tmp_path: Path) -> None:
     """Break caught: the provider stops delegating tool execution to Hermes."""
     clone = tmp_path / "design"
@@ -211,89 +187,104 @@ def test_opencodex_provider_contract_fields_are_enforced() -> None:
         ), errors
 
 
-def test_profile_model_defaults_are_inherited_without_profile_override() -> None:
-    """Break caught: every profile is forced to carry a duplicate model policy."""
-    models = load_models()
-    profile_ids = load_profile_ids()
-    models["profile_model_overrides"] = {}
-
+def _model_errors(models: dict) -> list[str]:
     errors: list[str] = []
-    validate_models(models, profile_ids, errors)
+    validate_models(models, load_profile_ids(), errors)
+    return errors
 
-    assert not errors
+
+def test_checked_in_profile_models_are_valid() -> None:
+    assert _model_errors(load_models()) == []
 
 
-def test_profile_model_override_deep_merges_defaults() -> None:
-    """Break caught: a partial override discards inherited selectable aliases."""
+def test_profile_models_defaults_are_required() -> None:
     models = load_models()
-    profile_ids = load_profile_ids()
-    models["profile_model_overrides"]["discussion"] = {
-        "default_alias": "opencodex-reasoning@1"
-    }
+    models["profile_models"].pop("defaults")
 
-    errors: list[str] = []
-    validate_models(models, profile_ids, errors)
-
-    assert not errors
+    assert any("profile_models.defaults" in error for error in _model_errors(models))
 
 
-def test_profile_model_defaults_are_required() -> None:
-    """Break caught: legacy profile_model_policies replaces required inheritance defaults."""
+def test_unlisted_profiles_need_no_entry() -> None:
     models = load_models()
-    profile_ids = load_profile_ids()
-    legacy_policy = copy.deepcopy(models["profile_model_defaults"])
-    models.pop("profile_model_defaults")
-    models.pop("profile_model_overrides")
-    models["profile_model_policies"] = {
-        profile_id: copy.deepcopy(legacy_policy) for profile_id in profile_ids
-    }
+    models["profile_models"] = {"defaults": models["profile_models"]["defaults"]}
 
-    errors: list[str] = []
-    validate_models(models, profile_ids, errors)
-
-    assert any("profile_model_defaults" in error for error in errors), errors
-    assert any("profile_model_policies" in error and "obsolete" in error for error in errors), errors
+    assert _model_errors(models) == []
 
 
-def test_effective_default_alias_must_be_selectable_and_resolvable() -> None:
-    """Break caught: an inherited default alias is not a selectable registry alias."""
+def test_profile_models_rejects_unknown_profile_ids() -> None:
     models = load_models()
-    profile_ids = load_profile_ids()
-    models["profile_model_defaults"]["default_alias"] = "missing@1"
-    models["profile_model_defaults"]["selectable_aliases"].append("missing@1")
-
-    errors: list[str] = []
-    validate_models(models, profile_ids, errors)
-
-    assert any("must resolve to a model alias" in error for error in errors), errors
-
-
-def test_alias_provider_ids_are_limited_to_registry_providers() -> None:
-    """Break caught: an alias points at a provider added outside the registry contract."""
-    models = load_models()
-    profile_ids = load_profile_ids()
-    models["providers"]["anthropic"] = {"enabled": True}
-    models["model_aliases"]["opencodex-default@1"]["provider_id"] = "anthropic"
-
-    errors: list[str] = []
-    validate_models(models, profile_ids, errors)
+    models["profile_models"]["no_such_profile"] = {"provider": "opencodex", "model": "x"}
 
     assert any(
-        "model_aliases.opencodex-default@1: references unknown provider" in error
-        for error in errors
-    ), errors
+        "profile_models.no_such_profile" in error and "unknown profile" in error
+        for error in _model_errors(models)
+    )
 
 
-def test_effective_default_provider_must_be_enabled() -> None:
-    """Break caught: an inherited default points at a disabled provider."""
+def test_profile_model_entry_needs_a_registered_provider() -> None:
     models = load_models()
-    profile_ids = load_profile_ids()
-    models["providers"]["opencodex"]["enabled"] = False
+    models["profile_models"]["bot_admin"] = {"provider": "openrouter", "model": "x"}
 
-    errors: list[str] = []
-    validate_models(models, profile_ids, errors)
+    assert any(
+        "profile_models.bot_admin.provider" in error for error in _model_errors(models)
+    )
 
-    assert any("provider is disabled" in error for error in errors), errors
+
+def test_profile_model_entry_needs_a_model() -> None:
+    models = load_models()
+    models["profile_models"]["bot_admin"] = {"provider": "opencodex", "model": ""}
+
+    assert any("profile_models.bot_admin.model" in error for error in _model_errors(models))
+
+
+def test_profile_model_entry_rejects_a_disabled_provider() -> None:
+    models = load_models()
+    models["providers"]["cursor"]["enabled"] = False
+    models["profile_models"]["bot_admin"] = {"provider": "cursor", "model": "x"}
+
+    assert any("provider is disabled" in error for error in _model_errors(models))
+
+
+def test_moa_entry_needs_reference_models_and_an_aggregator() -> None:
+    models = load_models()
+    models["profile_models"]["discussion_moa"] = {"moa": {"reference_models": []}}
+
+    errors = _model_errors(models)
+
+    assert any("profile_models.discussion_moa.moa.reference_models" in e for e in errors), errors
+    assert any("profile_models.discussion_moa.moa.aggregator" in e for e in errors), errors
+
+
+def test_moa_slots_need_registered_providers() -> None:
+    models = load_models()
+    models["profile_models"]["discussion_moa"]["moa"]["reference_models"][0]["provider"] = "openrouter"
+
+    assert any(
+        "profile_models.discussion_moa.moa.reference_models[0].provider" in error
+        for error in _model_errors(models)
+    )
+
+
+def test_alias_era_model_keys_are_obsolete() -> None:
+    models = load_models()
+    models["model_aliases"] = {}
+    models["profile_model_defaults"] = {}
+    models["profile_model_overrides"] = {}
+    models["moa_policies"] = {}
+
+    errors = _model_errors(models)
+
+    for key in ("model_aliases", "profile_model_defaults", "profile_model_overrides", "moa_policies"):
+        assert any(key in error and "obsolete" in error for error in errors), (key, errors)
+
+
+def test_service_models_are_set_directly() -> None:
+    models = load_models()
+    models["service_models"]["persona"] = {"provider": "openrouter", "model": "x"}
+
+    assert any(
+        "service_models.persona.provider" in error for error in _model_errors(models)
+    )
 
 
 def test_opencodex_plugin_files_are_required(tmp_path: Path) -> None:
