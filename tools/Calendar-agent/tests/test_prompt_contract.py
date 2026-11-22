@@ -6,9 +6,9 @@ import yaml
 
 REPO_ROOT = Path(__file__).parents[3]
 PROMPT = (
-    REPO_ROOT / "hermes-secretary-design" / "profiles" / "calendar" / "SOUL.md"
+    REPO_ROOT / "profiles" / "calendar" / "SOUL.md"
 )
-CASES = REPO_ROOT / "hermes-secretary-design" / "testing" / "profile-behavior-cases.yml"
+CASES = REPO_ROOT / "testing" / "profile-behavior-cases.yml"
 
 
 def test_calendar_prompt_routes_ambiguous_targets_through_bounded_listing() -> None:

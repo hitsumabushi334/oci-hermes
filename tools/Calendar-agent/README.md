@@ -42,5 +42,5 @@ MCPはこのサービスのProviderアダプターまたはFacadeに限定し、
 リポジトリルートから次を実行する。
 
 ```powershell
-hermes-secretary-design\.venv\Scripts\python.exe -m pytest -p no:cacheprovider tools/Calendar-agent/tests -q
+.venv\Scripts\python.exe -m pytest -p no:cacheprovider tools/Calendar-agent/tests -q
 ```
