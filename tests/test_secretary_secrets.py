@@ -18,8 +18,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+
+prepend_path(REPO_ROOT)
 
 from runtime.profile_env import set_profile_env
 from runtime.secret_inbox import (
@@ -36,7 +37,7 @@ ADMIN = "111111111111111111"
 
 
 def _load_plugin():
-    plugin_dir = DESIGN_ROOT / "plugins" / "secretary_secrets"
+    plugin_dir = REPO_ROOT / "plugins" / "secretary_secrets"
     spec = importlib.util.spec_from_file_location("hermes_plugin_secretary_secrets", plugin_dir / "__init__.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -274,7 +275,7 @@ def _hold_profile_env_lock_in_another_process(profile_dir: Path, tmp_path: Path)
                 "with profile_env_lock(Path(sys.argv[2])):\n"
                 "    Path(sys.argv[3]).touch(); time.sleep(1.0); Path(sys.argv[4]).touch()"
             ),
-            str(DESIGN_ROOT), str(profile_dir), str(held), str(released),
+            str(REPO_ROOT), str(profile_dir), str(held), str(released),
         ]
     )
     deadline = time.monotonic() + 30
@@ -920,7 +921,7 @@ def test_policy_refuses_other_schemas(version) -> None:
 
 
 def test_repository_policy_is_valid_and_fail_closed() -> None:
-    doc = yaml.safe_load((DESIGN_ROOT / "config" / "secrets.yml").read_text(encoding="utf-8"))
+    doc = yaml.safe_load((REPO_ROOT / "config" / "secrets.yml").read_text(encoding="utf-8"))
     policy = load_secret_policy(doc)
     assert policy.allowed_user_ids == frozenset()
 
@@ -989,7 +990,7 @@ def test_every_home_enables_the_secrets_plugin() -> None:
 
 def test_no_other_plugin_sees_raw_message_hooks() -> None:
     """pre_gateway_dispatch runs every callback before honouring skip, and edits go to gateway_platform_event."""
-    for manifest_path in sorted((DESIGN_ROOT / "plugins").glob("*/plugin.yaml")):
+    for manifest_path in sorted((REPO_ROOT / "plugins").glob("*/plugin.yaml")):
         manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
         hooks = set(manifest.get("provides_hooks") or [])
         assert "gateway_platform_event" not in hooks, manifest["name"]

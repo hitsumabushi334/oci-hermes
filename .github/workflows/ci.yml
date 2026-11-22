@@ -5,16 +5,9 @@ on:
     branches: [main, master]
   pull_request:
 
-defaults:
-  run:
-    working-directory: .
-
 jobs:
   linux-python:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
     steps:
       - uses: actions/checkout@v4
 
@@ -32,9 +25,6 @@ jobs:
 
   windows-python:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: .
     steps:
       - uses: actions/checkout@v4
 
@@ -72,9 +62,6 @@ jobs:
 
   deployment-static:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
     steps:
       - uses: actions/checkout@v4
 

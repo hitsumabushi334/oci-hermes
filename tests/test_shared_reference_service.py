@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from pathlib import Path
 
-REPO_ROOT = Path(__file__).parents[1]
+from _support import REPO_ROOT
 
 
 def _load_plugin(monkeypatch):

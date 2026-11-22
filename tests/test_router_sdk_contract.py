@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+
+prepend_path(REPO_ROOT)
 
 from router_layer import TypeSafeJevClient, load_router_config  # noqa: E402
 

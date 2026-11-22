@@ -1,26 +1,14 @@
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import types
-from pathlib import Path
 
-DESIGN_ROOT = Path(__file__).parents[1]
-CALENDAR_ROOT = DESIGN_ROOT / "tools" / "Calendar-agent"
-sys.path.insert(0, str(DESIGN_ROOT))
-sys.path.insert(0, str(CALENDAR_ROOT))
+from _support import REPO_ROOT, prepend_path, prepend_tool_path
+from _support import load_plugin as _load_plugin
 
-
-def _load_plugin(name: str):
-    plugin_dir = DESIGN_ROOT / "plugins" / name
-    spec = importlib.util.spec_from_file_location(
-        f"hermes_plugin_{name}", plugin_dir / "__init__.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+prepend_path(REPO_ROOT)
+prepend_tool_path("Calendar-agent")
 
 
 def _install_registry_helpers(monkeypatch) -> None:

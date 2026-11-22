@@ -8,14 +8,14 @@ import subprocess
 import sys
 import types
 import urllib.parse
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+
+prepend_path(REPO_ROOT)
 
 from runtime.social_search import SocialSearchError, build_opencli_call, parse_opencli_output  # noqa: E402
 
@@ -48,7 +48,7 @@ def registry(monkeypatch):
 
 
 def _load_plugin():
-    plugin_dir = DESIGN_ROOT / "plugins" / "secretary_social_search"
+    plugin_dir = REPO_ROOT / "plugins" / "secretary_social_search"
     spec = importlib.util.spec_from_file_location("hermes_plugin_secretary_social_search", plugin_dir / "__init__.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -424,24 +424,24 @@ def test_only_the_researcher_enables_social_search() -> None:
 
 
 def test_plugin_manifest_lists_the_four_tools() -> None:
-    manifest = yaml.safe_load((DESIGN_ROOT / "plugins" / "secretary_social_search" / "plugin.yaml").read_text(encoding="utf-8"))
+    manifest = yaml.safe_load((REPO_ROOT / "plugins" / "secretary_social_search" / "plugin.yaml").read_text(encoding="utf-8"))
     assert manifest["provides_tools"] == list(TOOLS)
 
 
 def test_bot_desktop_runs_on_the_gateway_host_so_opencli_can_attach() -> None:
-    doc = yaml.safe_load((DESIGN_ROOT / "config" / "bot_desktop.yml").read_text(encoding="utf-8"))
+    doc = yaml.safe_load((REPO_ROOT / "config" / "bot_desktop.yml").read_text(encoding="utf-8"))
     assert doc["settings"]["placement"] == "gateway"
 
 
 def test_opencli_is_pinned() -> None:
-    lock = yaml.safe_load((DESIGN_ROOT / "versions.lock.yml").read_text(encoding="utf-8"))
+    lock = yaml.safe_load((REPO_ROOT / "versions.lock.yml").read_text(encoding="utf-8"))
     assert lock["opencli"]["version"] == "2.0.2"
     assert lock["opencli"]["package"] == "@jackwener/opencli"
     assert lock["opencli"]["install_prefix"] == "/opt/opencli"
 
 
 def test_install_script_provisions_opencli_with_the_bot_desktop() -> None:
-    text = (DESIGN_ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
     guard = (
         'if [[ "${INSTALL_OPENCLI:-auto}" == "1" || '
         '( "${INSTALL_OPENCLI:-auto}" == "auto" && "${BOT_DESKTOP_PROFILE_COUNT}" != "0" ) ]]; then'
@@ -453,5 +453,5 @@ def test_install_script_provisions_opencli_with_the_bot_desktop() -> None:
     assert "--ignore-scripts" in install_line and "@jackwener/opencli@" in install_line
     assert "20.18.1" in block, "Node version floor must be checked before installing"
     assert "--version" in block, "the installed opencli version must be verified"
-    env_example = (DESIGN_ROOT / "deployment" / "oci" / "gateway.env.example").read_text(encoding="utf-8")
+    env_example = (REPO_ROOT / "deployment" / "oci" / "gateway.env.example").read_text(encoding="utf-8")
     assert "INSTALL_OPENCLI" in env_example

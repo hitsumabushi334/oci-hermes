@@ -212,9 +212,9 @@ def test_smoke_test_accepts_pi_repository_from_oci_hermes_checkout() -> None:
 
 def test_install_script_deploys_canonical_policy_directory() -> None:
     text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
-    # policy/ ships inside the design package sync, which keeps files the
+    # policy/ ships inside the secretary package sync, which keeps files the
     # Bot Admin registry applier has written (.registry-managed).
-    assert 'tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}"' in text
+    assert 'tar -C "${REPO_ROOT}" "${package_excludes[@]}" -cf - . | tar -C "${PREFIX}"' in text
     assert ".registry-managed" in text
     assert '"${PREFIX}/policy"' in text
 
@@ -222,7 +222,7 @@ def test_install_script_deploys_canonical_policy_directory() -> None:
 def test_install_script_drops_obsolete_prompt_files_after_the_package_sync() -> None:
     """The tar overlay never deletes files, and the validator rejects a leftover system-prompt.md."""
     text = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
-    sync = text.index('tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}"')
+    sync = text.index('tar -C "${REPO_ROOT}" "${package_excludes[@]}" -cf - . | tar -C "${PREFIX}"')
     cleanup = text.index('rm -f -- "${PREFIX}"/profiles/*/system-prompt.md')
     assert sync < cleanup < text.index('chown -R root:root "${PREFIX}/runtime"')
 
@@ -260,7 +260,7 @@ def test_installer_requires_gh_and_installs_reviewer_skill() -> None:
     script = (ROOT / "deployment/oci/install.sh").read_text(encoding="utf-8")
     assert "if ! command -v gh >/dev/null 2>&1; then" in script
     assert "GitHub CLI (gh) is required" in script
-    assert '"${DESIGN_ROOT}/services/skills/github-pr-review/SKILL.md"' in script
+    assert '"${REPO_ROOT}/services/skills/github-pr-review/SKILL.md"' in script
     assert '"${HERMES_HOME}/profiles/reviewer/skills/github-pr-review/SKILL.md"' in script
     assert 'install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review"' in script
     assert "secretary_github_review" in script

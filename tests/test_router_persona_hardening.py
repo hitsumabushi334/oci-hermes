@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import logging
@@ -10,27 +9,19 @@ import sys
 import threading
 import time
 import types
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+from _support import load_plugin as _load_plugin
+
+prepend_path(REPO_ROOT)
 
 from router_layer import RouterConfig, RoutingDecision, decide, load_router_config  # noqa: E402
 from runtime import persona as persona_runtime  # noqa: E402
 from runtime.persona import PersonaRenderer, facts_preserved  # noqa: E402
-
-
-def _load_plugin(name: str):
-    plugin_dir = DESIGN_ROOT / "plugins" / name
-    spec = importlib.util.spec_from_file_location(f"hermes_plugin_{name}", plugin_dir / "__init__.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _install_registry_helpers(monkeypatch) -> None:
@@ -150,7 +141,7 @@ def test_policy_denied_target_is_not_skipped() -> None:
 
 def test_router_candidates_accept_confidential_messages() -> None:
     """Every routable target must accept the router's CONFIDENTIAL default."""
-    policy = yaml.safe_load((DESIGN_ROOT / "policy" / "profiles.yml").read_text(encoding="utf-8"))
+    policy = yaml.safe_load((REPO_ROOT / "policy" / "profiles.yml").read_text(encoding="utf-8"))
     profiles = policy["profiles"]
     for target in set(load_router_config().candidates) - {"general"}:
         assert profiles[target]["classification_ceiling"] in {"CONFIDENTIAL", "RESTRICTED"}, target
@@ -348,7 +339,7 @@ def test_classifier_failures_are_logged_without_bodies(caplog) -> None:
 
 
 def test_deploy_requirements_include_typesafe_sdk() -> None:
-    requirements = (DESIGN_ROOT / "runtime" / "requirements.txt").read_text(encoding="utf-8")
+    requirements = (REPO_ROOT / "runtime" / "requirements.txt").read_text(encoding="utf-8")
 
     assert "typesafe-sdk" in requirements
 

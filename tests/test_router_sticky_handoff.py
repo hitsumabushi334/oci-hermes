@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import importlib.util
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+
+prepend_path(REPO_ROOT)
 
 from router_layer import (  # noqa: E402
     ClassifierAnswer,
@@ -301,7 +301,7 @@ def test_typesafe_client_reads_sdk_noul_answer_model() -> None:
 
 
 def _load_plugin():
-    plugin_dir = DESIGN_ROOT / "plugins" / "secretary_router"
+    plugin_dir = REPO_ROOT / "plugins" / "secretary_router"
     spec = importlib.util.spec_from_file_location("hermes_plugin_secretary_router", plugin_dir / "__init__.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

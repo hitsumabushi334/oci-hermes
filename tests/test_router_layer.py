@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import sys
 import time
-from pathlib import Path
 
 import pytest
 import yaml
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+
+prepend_path(REPO_ROOT)
 
 from router_layer import (  # noqa: E402
     RouterConfig,
@@ -58,9 +57,9 @@ def test_shipped_router_config_uses_jev_with_general_fallback_threshold() -> Non
 def test_router_candidates_are_policy_approved_targets() -> None:
     """Break caught: Router dispatches to a profile that never allowed it as an initiator."""
     config = load_router_config()
-    policy = yaml.safe_load((DESIGN_ROOT / "policy" / "profiles.yml").read_text(encoding="utf-8"))
+    policy = yaml.safe_load((REPO_ROOT / "policy" / "profiles.yml").read_text(encoding="utf-8"))
     profiles = policy["profiles"]
-    callers = yaml.safe_load((DESIGN_ROOT / "policy" / "callers.yml").read_text(encoding="utf-8"))
+    callers = yaml.safe_load((REPO_ROOT / "policy" / "callers.yml").read_text(encoding="utf-8"))
     router_targets = set(callers["callers"]["router"]["allowed_targets"])
 
     for target in set(config.candidates) - {"general"}:

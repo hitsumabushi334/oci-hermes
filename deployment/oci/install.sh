@@ -10,8 +10,7 @@ if [[ ${EUID} -ne 0 ]]; then
 fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-DESIGN_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
-REPO_ROOT="${DESIGN_ROOT}"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 PREFIX="${PREFIX:-/opt/hermes-secretary}"
 ENV_FILE="${ENV_FILE:-/etc/hermes-secretary/gateway.env}"
 
@@ -120,7 +119,7 @@ if ! git -C "${REPO_ROOT}" rev-parse --git-dir >/dev/null 2>&1; then
   exit 1
 fi
 
-VERSIONS_LOCK_FILE="${DESIGN_ROOT}/versions.lock.yml"
+VERSIONS_LOCK_FILE="${REPO_ROOT}/versions.lock.yml"
 if [[ ! -f "${VERSIONS_LOCK_FILE}" ]]; then
   echo "missing Hermes version lock: ${VERSIONS_LOCK_FILE}" >&2
   exit 1
@@ -211,12 +210,12 @@ install -d -o root -g root -m 0755 \
 install -o root -g root -m 0644 "${VERSIONS_LOCK_FILE}" "${PREFIX}/versions.lock.yml"
 install -d -o root -g root -m 0755 /etc/hermes-secretary
 install -d -o root -g hermes -m 0750 /etc/hermes-secrets
-# Install the design package (runtime, config, policy, validator, schemas,
+# Install the secretary package (runtime, config, policy, validator, schemas,
 # prompts) so the registry applier can validate Bot Admin changes in place.
 # Files the applier has written are listed in .registry-managed and are kept
 # unless REGISTRY_RESET=1.
 REGISTRY_MANIFEST="${PREFIX}/.registry-managed"
-design_excludes=(
+package_excludes=(
   --exclude=./.github --exclude=./tools --exclude=./graphify-out --exclude=./.omp
   --exclude=./WATCHDOG.yml --exclude=./.gitattributes --exclude=./.gitignore
   --exclude=./.venv --exclude=node_modules --exclude=./tests --exclude=.git
@@ -225,12 +224,12 @@ design_excludes=(
 if [[ -f "${REGISTRY_MANIFEST}" && "${REGISTRY_RESET:-0}" != "1" ]]; then
   echo "Preserving Bot Admin registry changes listed in ${REGISTRY_MANIFEST}"
   while IFS= read -r managed_path; do
-    [[ -n "${managed_path}" ]] && design_excludes+=("--exclude=./${managed_path}")
+    [[ -n "${managed_path}" ]] && package_excludes+=("--exclude=./${managed_path}")
   done < "${REGISTRY_MANIFEST}"
 elif [[ "${REGISTRY_RESET:-0}" == "1" ]]; then
   rm -f "${REGISTRY_MANIFEST}"
 fi
-tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}" --no-same-owner -xf -
+tar -C "${REPO_ROOT}" "${package_excludes[@]}" -cf - . | tar -C "${PREFIX}" --no-same-owner -xf -
 # The overlay never deletes; prompts moved into SOUL.md and the validator rejects leftovers.
 rm -f -- "${PREFIX}"/profiles/*/system-prompt.md
 chown -R root:root "${PREFIX}/runtime" "${PREFIX}/config" "${PREFIX}/policy"
@@ -259,13 +258,13 @@ fi
 
 rm -rf "${HERMES_HOME}/plugins/secretary_invoke"
 for plugin_name in secretary_time secretary_calendar secretary_bridge secretary_github_review; do
-  if [[ ! -d "${DESIGN_ROOT}/plugins/${plugin_name}" ]]; then
+  if [[ ! -d "${REPO_ROOT}/plugins/${plugin_name}" ]]; then
     echo "missing bundled Hermes plugin: ${plugin_name}" >&2
     exit 1
   fi
 done
 # Copy every bundled plugin; runtime.config bounds discovery to toolset_catalog.
-cp -a "${DESIGN_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
+cp -a "${REPO_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
 
 # Opt-in: install the pinned external Supermemory memory provider when
 # config/memory.yml selects it. runtime.config owns plugins.enabled and
@@ -279,7 +278,7 @@ if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then
     exit 1
   fi
   SUPERMEMORY_PIN="$(
-    "${PYTHON_BIN}" - "${DESIGN_ROOT}" <<'PY'
+    "${PYTHON_BIN}" - "${REPO_ROOT}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -312,7 +311,7 @@ fi
 # because the package manager needs privileges; it only installs packages, no
 # profile state is created. Starting screens stays a runtime concern.
 BOT_DESKTOP_PROFILE_COUNT="$(
-  "${PYTHON_BIN}" - "${DESIGN_ROOT}" <<'PY'
+  "${PYTHON_BIN}" - "${REPO_ROOT}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -357,7 +356,7 @@ if [[ "${INSTALL_OPENCLI:-auto}" == "1" || ( "${INSTALL_OPENCLI:-auto}" == "auto
   echo "opencli ${opencli_version} installed. Log in to X / Reddit through Hermes Desktop takeover of the researcher screen."
 fi
 
-CURSOR_PLUGIN_SRC="${DESIGN_ROOT}/cursor/provider-plugin/cursor"
+CURSOR_PLUGIN_SRC="${REPO_ROOT}/cursor/provider-plugin/cursor"
 if [[ ! -d "${CURSOR_PLUGIN_SRC}" ]]; then
   echo "missing Cursor Direct plugin source: ${CURSOR_PLUGIN_SRC}" >&2
   exit 1
@@ -382,7 +381,7 @@ if [[ ! -f "${CURSOR_BRIDGE_MJS}" ]]; then
   exit 1
 fi
 
-OPENCODEX_PLUGIN_SRC="${DESIGN_ROOT}/opencodex/provider-plugin/opencodex"
+OPENCODEX_PLUGIN_SRC="${REPO_ROOT}/opencodex/provider-plugin/opencodex"
 if [[ ! -d "${OPENCODEX_PLUGIN_SRC}" ]]; then
   echo "missing OpenCodex plugin source: ${OPENCODEX_PLUGIN_SRC}" >&2
   exit 1
@@ -402,18 +401,18 @@ if [[ ! -f "${HERMES_HOME}/plugins/model-providers/opencodex/plugin.yaml" || ! -
   exit 1
 fi
 install -d -o root -g root -m 0755 /etc/systemd/system
-install -o root -g root -m 0644   "${DESIGN_ROOT}/deployment/systemd/opencodex.service"   /etc/systemd/system/opencodex.service
+install -o root -g root -m 0644   "${REPO_ROOT}/deployment/systemd/opencodex.service"   /etc/systemd/system/opencodex.service
 
-# Hermes reads only <profile home>/SOUL.md. Copy the design file when the
+# Hermes reads only <profile home>/SOUL.md. Copy the source file when the
 # profile has none; an existing (possibly operator-edited) SOUL.md is kept.
 install_profile_assets() {
   local profile_name="$1"
   local profile_dir="${HERMES_HOME}/profiles/${profile_name}"
-  local design_soul="${DESIGN_ROOT}/profiles/${profile_name}/SOUL.md"
+  local source_soul="${REPO_ROOT}/profiles/${profile_name}/SOUL.md"
 
   install -d -o hermes -g hermes -m 0750 "${profile_dir}"
-  if [[ ! -f "${profile_dir}/SOUL.md" && -f "${design_soul}" ]]; then
-    install -o hermes -g hermes -m 0640 "${design_soul}" "${profile_dir}/SOUL.md"
+  if [[ ! -f "${profile_dir}/SOUL.md" && -f "${source_soul}" ]]; then
+    install -o hermes -g hermes -m 0640 "${source_soul}" "${profile_dir}/SOUL.md"
   fi
 }
 
@@ -585,11 +584,11 @@ done
 if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
   install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review"
   install -o hermes -g hermes -m 0640 \
-    "${DESIGN_ROOT}/services/skills/github-pr-review/SKILL.md" \
+    "${REPO_ROOT}/services/skills/github-pr-review/SKILL.md" \
     "${HERMES_HOME}/profiles/reviewer/skills/github-pr-review/SKILL.md"
   install -d -o hermes -g hermes -m 0750 "${HERMES_HOME}/profiles/reviewer/scripts"
   install -o hermes -g hermes -m 0640 \
-    "${DESIGN_ROOT}/services/scripts/github_review_pending.py" \
+    "${REPO_ROOT}/services/scripts/github_review_pending.py" \
     "${HERMES_HOME}/profiles/reviewer/scripts/github_review_pending.py"
 fi
 if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE}" ]]; then
@@ -597,9 +596,9 @@ if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE
   chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"
   chmod 0640 "${GOOGLE_SERVICE_ACCOUNT_FILE}"
 fi
-if [[ -f "${DESIGN_ROOT}/runtime/requirements.txt" ]]; then
+if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
   "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
-    -r "${DESIGN_ROOT}/runtime/requirements.txt"
+    -r "${REPO_ROOT}/runtime/requirements.txt"
 fi
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"

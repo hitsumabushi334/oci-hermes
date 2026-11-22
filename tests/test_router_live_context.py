@@ -7,14 +7,13 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+
+prepend_path(REPO_ROOT)
 
 RESEARCH_REPLY = (
     "Qwen3.8 には 27B の dense 版と 35B-A3B の MoE 版があります。"
@@ -24,7 +23,7 @@ RESEARCH_REPLY = (
 
 def _load_plugin():
     spec = importlib.util.spec_from_file_location(
-        "hermes_plugin_secretary_router_live", DESIGN_ROOT / "plugins" / "secretary_router" / "__init__.py"
+        "hermes_plugin_secretary_router_live", REPO_ROOT / "plugins" / "secretary_router" / "__init__.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

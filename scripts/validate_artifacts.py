@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed static validator for the Hermes Secretary design package."""
+"""Fail-closed static validator for the Hermes Secretary package."""
 
 from __future__ import annotations
 
@@ -1063,16 +1063,16 @@ def validate_deployment_bridge(root: Path, errors: list[str]) -> None:
     text = path.read_text(encoding="utf-8")
     if "secretary_bridge" not in text:
         add_error(errors, relative, "must install secretary_bridge")
-    # The design package (including config/ and policy/) is synced into PREFIX
+    # The secretary package (including config/ and policy/) is synced into PREFIX
     # as a whole, preserving files the registry applier manages.
-    design_sync = 'tar -C "${DESIGN_ROOT}" "${design_excludes[@]}" -cf - . | tar -C "${PREFIX}"'
-    policy_installed = 'cp -a "${DESIGN_ROOT}/policy/." "${PREFIX}/policy/"' in text or design_sync in text
-    config_installed = 'cp -a "${DESIGN_ROOT}/config/." "${PREFIX}/config/"' in text or design_sync in text
+    package_sync = 'tar -C "${REPO_ROOT}" "${package_excludes[@]}" -cf - . | tar -C "${PREFIX}"'
+    policy_installed = 'cp -a "${REPO_ROOT}/policy/." "${PREFIX}/policy/"' in text or package_sync in text
+    config_installed = 'cp -a "${REPO_ROOT}/config/." "${PREFIX}/config/"' in text or package_sync in text
     if not policy_installed:
         add_error(errors, relative, "must install canonical policy/ to PREFIX/policy")
     if not config_installed:
         add_error(errors, relative, "must still install config/ bootstrap overlay")
-    if design_sync in text and ".registry-managed" not in text:
+    if package_sync in text and ".registry-managed" not in text:
         add_error(errors, relative, "design sync must preserve .registry-managed files")
     for line in text.splitlines():
         stripped = line.strip()

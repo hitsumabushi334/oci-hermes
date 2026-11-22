@@ -1,24 +1,15 @@
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import types
-from pathlib import Path
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+from _support import load_plugin as _load_plugin
+
+prepend_path(REPO_ROOT)
 
 from runtime.persona import PersonaRenderer, protected_spans  # noqa: E402
-
-
-def _load_plugin(name: str):
-    plugin_dir = DESIGN_ROOT / "plugins" / name
-    spec = importlib.util.spec_from_file_location(f"hermes_plugin_{name}", plugin_dir / "__init__.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _install_registry_helpers(monkeypatch) -> None:
@@ -151,12 +142,12 @@ def test_plugin_exposes_persona_render_tool_for_scheduled_delivery(monkeypatch) 
 
 
 def test_persona_service_bundles_japanese_tech_writing_skill() -> None:
-    skill = DESIGN_ROOT / "services" / "persona" / "skills" / "japanese-tech-writing" / "SKILL.md"
+    skill = REPO_ROOT / "services" / "persona" / "skills" / "japanese-tech-writing" / "SKILL.md"
     text = skill.read_text(encoding="utf-8")
 
     assert text.startswith("---\n")
     front = text.split("---\n")[1]
     assert "name: japanese-tech-writing" in front
     assert "license:" in front
-    assert (DESIGN_ROOT / "services" / "persona" / "SOUL.md").is_file()
-    assert (DESIGN_ROOT / "services" / "persona" / "system-prompt.md").is_file()
+    assert (REPO_ROOT / "services" / "persona" / "SOUL.md").is_file()
+    assert (REPO_ROOT / "services" / "persona" / "system-prompt.md").is_file()

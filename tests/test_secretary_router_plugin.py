@@ -1,24 +1,15 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 import types
-from pathlib import Path
 from types import SimpleNamespace
 
-DESIGN_ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(DESIGN_ROOT))
+from _support import REPO_ROOT, prepend_path
+from _support import load_plugin as _load_plugin
+
+prepend_path(REPO_ROOT)
 
 from router_layer import RoutingDecision  # noqa: E402
 
-
-def _load_plugin(name: str):
-    plugin_dir = DESIGN_ROOT / "plugins" / name
-    spec = importlib.util.spec_from_file_location(f"hermes_plugin_{name}", plugin_dir / "__init__.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class _Context:

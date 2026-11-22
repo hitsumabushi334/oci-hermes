@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
-REPO_ROOT = Path(__file__).parents[1]
-MAIL_ROOT = REPO_ROOT / "tools" / "Mail-agent"
-sys.path.insert(0, str(MAIL_ROOT))
+from _support import REPO_ROOT, prepend_tool_path
+
+prepend_tool_path("Mail-agent")
 
 
 def test_fake_mail_draft_recent_and_reference_resolution(tmp_path) -> None:

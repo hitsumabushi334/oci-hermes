@@ -68,7 +68,7 @@ def test_install_copies_only_soul_and_never_overwrites_it() -> None:
     assert "system-prompt" not in smoke
     body = install[install.index("install_profile_assets() {") :].split("\n}\n", 1)[0]
     assert 'if [[ ! -f "${profile_dir}/SOUL.md"' in body, "an existing SOUL.md must never be overwritten"
-    assert 'install -o hermes -g hermes -m 0640 "${design_soul}" "${profile_dir}/SOUL.md"' in body
+    assert 'install -o hermes -g hermes -m 0640 "${source_soul}" "${profile_dir}/SOUL.md"' in body
 
 
 def test_machine_contracts_are_present() -> None:

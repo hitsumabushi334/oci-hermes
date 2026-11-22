@@ -5,7 +5,8 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-DESIGN_ROOT = Path(__file__).parents[1]
+from _support import REPO_ROOT
+
 _IGNORE = shutil.ignore_patterns(
     ".venv", "node_modules", ".git", "__pycache__", ".ruff_cache", ".codex-tmp", ".serena", "tests"
 )
@@ -13,7 +14,7 @@ _IGNORE = shutil.ignore_patterns(
 
 def copy_design_root(tmp_path: Path) -> Path:
     target = tmp_path / "design"
-    shutil.copytree(DESIGN_ROOT, target, ignore=_IGNORE)
+    shutil.copytree(REPO_ROOT, target, ignore=_IGNORE)
     return target
 
 
