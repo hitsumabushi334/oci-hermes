@@ -4,7 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).parents[2]
+REPO_ROOT = Path(__file__).parents[1]
 
 
 def _load_plugin(monkeypatch):
@@ -20,7 +20,7 @@ def _load_plugin(monkeypatch):
     monkeypatch.setitem(sys.modules, "tools.registry", registry)
     spec = importlib.util.spec_from_file_location(
         "secretary_shared_reference_test_plugin",
-        REPO_ROOT / "hermes-secretary-design/plugins/secretary_shared_reference/__init__.py",
+        REPO_ROOT / "plugins/secretary_shared_reference/__init__.py",
     )
     assert spec and spec.loader
     plugin = importlib.util.module_from_spec(spec)

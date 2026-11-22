@@ -11,7 +11,7 @@ fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DESIGN_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
-REPO_ROOT="$(cd -- "${DESIGN_ROOT}/.." && pwd)"
+REPO_ROOT="${DESIGN_ROOT}"
 PREFIX="${PREFIX:-/opt/hermes-secretary}"
 ENV_FILE="${ENV_FILE:-/etc/hermes-secretary/gateway.env}"
 
@@ -217,6 +217,8 @@ install -d -o root -g hermes -m 0750 /etc/hermes-secrets
 # unless REGISTRY_RESET=1.
 REGISTRY_MANIFEST="${PREFIX}/.registry-managed"
 design_excludes=(
+  --exclude=./.github --exclude=./tools --exclude=./graphify-out --exclude=./.omp
+  --exclude=./WATCHDOG.yml --exclude=./.gitattributes --exclude=./.gitignore
   --exclude=./.venv --exclude=node_modules --exclude=./tests --exclude=.git
   --exclude=__pycache__ --exclude=.ruff_cache --exclude=./.codex-tmp --exclude=./.serena
 )

@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOOLS_ROOT = _REPO_ROOT / "tools"
 for _path in (_REPO_ROOT, _TOOLS_ROOT):
     if _path.is_dir() and str(_path) not in sys.path:

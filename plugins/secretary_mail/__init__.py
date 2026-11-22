@@ -10,7 +10,7 @@ from tools.registry import tool_error, tool_result
 
 from runtime.caller import CallerResolutionError, CallerResolver, resolve_caller_profile
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 _MAIL_ROOT = _REPO_ROOT / "tools" / "Mail-agent"
 if _MAIL_ROOT.is_dir() and str(_MAIL_ROOT) not in sys.path:
     sys.path.insert(0, str(_MAIL_ROOT))

@@ -94,13 +94,13 @@ business credential はありません。
 
 ```bash
 sudo install -d -m 0750 /etc/hermes-secretary
-sudo cp hermes-secretary-design/deployment/oci/gateway.env.example \
+sudo cp deployment/oci/gateway.env.example \
   /etc/hermes-secretary/gateway.env
 sudo chmod 600 /etc/hermes-secretary/gateway.env
 sudoedit /etc/hermes-secretary/gateway.env
 
-sudo hermes-secretary-design/deployment/oci/install.sh
-sudo hermes-secretary-design/deployment/oci/smoke-test.sh
+sudo deployment/oci/install.sh
+sudo deployment/oci/smoke-test.sh
 ```
 
 最低限、`HERMES_HOME`、`HERMES_BIN`、Discord の channel IDs、
@@ -224,7 +224,7 @@ URL にトークンを埋め込まないでください。
 ## Verification
 
 ```bash
-sudo hermes-secretary-design/deployment/oci/smoke-test.sh
+sudo deployment/oci/smoke-test.sh
 sudo systemctl status hermes-secretary-minimal.service
 sudo journalctl -u hermes-secretary-minimal.service -f
 ```
@@ -254,7 +254,7 @@ Discord / Google / provider / Hermes credential を Terraform state、user-data�
 log、Git に入れません。
 
 ```bash
-cd hermes-secretary-design/deployment/oci/terraform
+cd deployment/oci/terraform
 cp terraform.tfvars.example terraform.tfvars
 ${EDITOR:-vi} terraform.tfvars
 terraform init

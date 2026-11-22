@@ -78,7 +78,7 @@ only paths from the environment file.
 
 ```bash
 sudo install -d -m 0750 /etc/hermes-secretary
-sudo cp hermes-secretary-design/deployment/oci/gateway.env.example \
+sudo cp deployment/oci/gateway.env.example \
   /etc/hermes-secretary/gateway.env
 sudo chmod 600 /etc/hermes-secretary/gateway.env
 sudoedit /etc/hermes-secretary/gateway.env
@@ -94,7 +94,7 @@ messaging; the bridge uses the official CLI and the Hermes home directory.
 Install the pinned package and copy the design assets:
 
 ```bash
-sudo hermes-secretary-design/deployment/oci/install.sh
+sudo deployment/oci/install.sh
 ```
 
 The installer copies the policy/config overlay, domain plugins, and provider
@@ -259,7 +259,7 @@ branch protection and required human review on every allowlisted repository.
 Run the package smoke test after installation:
 
 ```bash
-sudo hermes-secretary-design/deployment/oci/smoke-test.sh
+sudo deployment/oci/smoke-test.sh
 ```
 
 Then inspect the single gateway:

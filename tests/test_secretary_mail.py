@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).parents[2]
+REPO_ROOT = Path(__file__).parents[1]
 MAIL_ROOT = REPO_ROOT / "tools" / "Mail-agent"
 sys.path.insert(0, str(MAIL_ROOT))
 
@@ -84,7 +84,7 @@ def test_mail_plugin_registers_resolve_and_draft_tools(monkeypatch, tmp_path) ->
 
     spec = importlib.util.spec_from_file_location(
         "secretary_mail_test_plugin",
-        REPO_ROOT / "hermes-secretary-design/plugins/secretary_mail/__init__.py",
+        REPO_ROOT / "plugins/secretary_mail/__init__.py",
     )
     assert spec and spec.loader
     plugin = importlib.util.module_from_spec(spec)

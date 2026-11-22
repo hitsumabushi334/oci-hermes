@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).parents[2]
+REPO_ROOT = Path(__file__).parents[1]
 MAIL_ROOT = REPO_ROOT / "tools" / "Mail-agent"
 sys.path.insert(0, str(MAIL_ROOT))
 
@@ -221,7 +221,7 @@ def test_mail_plugin_gmail_provider_uses_injected_connector(monkeypatch, tmp_pat
 
     spec = importlib.util.spec_from_file_location(
         "secretary_mail_gmail_plugin",
-        REPO_ROOT / "hermes-secretary-design/plugins/secretary_mail/__init__.py",
+        REPO_ROOT / "plugins/secretary_mail/__init__.py",
     )
     assert spec and spec.loader
     plugin = importlib.util.module_from_spec(spec)

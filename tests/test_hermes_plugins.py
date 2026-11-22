@@ -7,7 +7,7 @@ import types
 from pathlib import Path
 
 DESIGN_ROOT = Path(__file__).parents[1]
-CALENDAR_ROOT = DESIGN_ROOT.parents[0] / "tools" / "Calendar-agent"
+CALENDAR_ROOT = DESIGN_ROOT / "tools" / "Calendar-agent"
 sys.path.insert(0, str(DESIGN_ROOT))
 sys.path.insert(0, str(CALENDAR_ROOT))
 

@@ -34,4 +34,4 @@ fi
 
 echo "Install Hermes into /opt/hermes/venv, copy gateway.env and Google credentials, then run:"
 echo "  chmod 600 /etc/hermes-secretary/gateway.env"
-echo "  /opt/hermes-secretary-source/hermes-secretary-design/deployment/oci/install.sh"
+echo "  /opt/hermes-secretary-source/deployment/oci/install.sh"
