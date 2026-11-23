@@ -196,7 +196,7 @@ def test_memory_enabled_profiles_render_provider_and_plugin(
     assert SUPERMEMORY_PLUGIN not in moa["plugins"]["enabled"]
 
 
-def test_supermemory_json_policy_derives_auto_capture_from_classification(
+def test_supermemory_json_policy_disables_auto_capture_for_all_profiles(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -211,12 +211,10 @@ def test_supermemory_json_policy_derives_auto_capture_from_classification(
     general = sm("general")
     assert general["container_tag"] == "hermes-{identity}"
     assert general["auto_recall"] is True
-    # CONFIDENTIAL ceiling -> no automatic capture.
     assert general["auto_capture"] is False
     assert general["enable_custom_container_tags"] is True
     assert general["custom_containers"] == ["oci-hermes-shared"]
     assert "credential" in general["custom_container_instructions"].lower()
-    # Explicitly denied even though their ceiling is INTERNAL.
     for profile_id in ("mail", "bot_admin", "ops"):
         assert sm(profile_id)["auto_capture"] is False, profile_id
     # Even INTERNAL profiles must not bypass the explicit-save governance guard.
