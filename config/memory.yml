@@ -35,15 +35,9 @@ defaults:
   capture_mode: all
   search_mode: hybrid
   api_timeout: 5.0
-# Legacy policy keys are inert: the renderer always emits auto_capture: false
-# for every profile, regardless of classification ceiling or deny-list.
+# Legacy classification setting: the renderer validates it but always emits
+# auto_capture: false for every profile.
 auto_capture_max_classification: INTERNAL
-auto_capture_denied_profiles:
-  - mail
-  - discussion_moa
-  - bot_admin
-  - ops
-  - reviewer
 # Profiles fully isolated from shared memory (no provider rendered).
 # reviewer reads attacker-controlled PR text and posts publicly, so provider
 # auto-recall must not hand it shared facts.
