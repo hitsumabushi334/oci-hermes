@@ -298,41 +298,6 @@ class OfficialHermesOps:
         )
 
 
-def run_readonly(
-    argv_tail: list[str],
-    *,
-    hermes_bin: str | None = None,
-    runtime_home: str | None = None,
-    timeout: float = 30,
-    runner: Runner | None = None,
-) -> subprocess.CompletedProcess[str]:
-    """Run a read-only Hermes CLI command (ops observation) in the runtime home.
-
-    The environment is the same secret-free allowlist as apply; ``HOME`` and
-    ``HERMES_HOME`` are the runtime home.
-    """
-    binary = str(hermes_bin or os.getenv("HERMES_BIN") or "hermes").strip() or "hermes"
-    if any(ch.isspace() for ch in binary):
-        raise OfficialOpError("HERMES_BIN is invalid")
-    argv = [binary, *argv_tail]
-    if runner is not None:
-        return runner(argv, timeout)
-    home = pin_runtime_home(runtime_home)
-    if not os.path.isdir(home):
-        raise OfficialOpError(f"runtime HERMES_HOME does not exist: {home}")
-    env = _cli_env(os.environ, hermes_home=home, home=home, hermes_bin=binary)
-    return subprocess.run(
-        argv,
-        capture_output=True,
-        check=False,
-        text=True,
-        timeout=timeout,
-        shell=False,
-        env=env,
-        cwd=home,
-    )
-
-
 def pin_hermes_home(value: str | None = None) -> str:
     """Return the absolute control-plane home used as HOME/cwd for official CLI apply.
 
