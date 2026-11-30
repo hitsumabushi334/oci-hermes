@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import types
-from types import SimpleNamespace
 
 from _support import REPO_ROOT, prepend_path
 from _support import load_plugin as _load_plugin

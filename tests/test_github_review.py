@@ -562,8 +562,6 @@ def test_review_post_skips_changed_head_and_redacts_errors(monkeypatch) -> None:
 
 
 def test_review_post_normalizes_hex_sha_and_redacts_post_failures(monkeypatch) -> None:
-    from types import SimpleNamespace
-
     plugin = _load_review_plugin(monkeypatch)
     token = "opaque-token-from-environment"
     monkeypatch.setenv("GH_TOKEN", token)
