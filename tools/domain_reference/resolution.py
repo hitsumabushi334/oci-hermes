@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from .base import DomainReference, ReferenceResolution
+from .base import ReferenceResolution
 from .operation import list_operations
 from .sqlite import SQLiteReferenceStore, ensure_store
 
