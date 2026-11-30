@@ -36,7 +36,6 @@ from runtime.registry_applier import (
 )
 from runtime.official_ops import (
     GIT_SHA_RE,
-    PLUGIN_IDENTIFIER_RE,
     PLUGIN_NAME_RE,
     PROFILE_CONFIG_KEYS,
     PROFILE_ID_RE,
@@ -44,7 +43,6 @@ from runtime.official_ops import (
     OfficialOpError,
     OfficialOpUnsupported,
     argv_for,
-    redact_text,
 )
 
 OPERATIONS = (
