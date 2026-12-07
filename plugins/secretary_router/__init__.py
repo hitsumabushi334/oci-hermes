@@ -627,7 +627,6 @@ def _dispatcher() -> Callable[[RouteJob], None]:
 
 def _stay_with_general(
     key: tuple[str, str, str],
-    message: str,
     decision: RoutingDecision,
     current: str | None,
     context: str | None,
@@ -665,7 +664,7 @@ def _route(
     )
     target = decision.target
     if target == config.entry_profile:
-        return _stay_with_general(key, message, decision, current, context, config)
+        return _stay_with_general(key, decision, current, context, config)
 
     try:
         # Refuse to skip a message the target would reject; General keeps it.
