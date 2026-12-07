@@ -130,11 +130,9 @@ def _iso(value: datetime) -> str:
         raise ValueError("datetime must be timezone-aware")
     return value.isoformat()
 
-def _clean(value: Any, *, path: str, depth: int = 0, key: str | None = None) -> dict[str, Any]:
+def _clean(value: Any, *, path: str) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise ValueError(f"{path} must be an object")
-    if depth:
-        raise ValueError(f"{path} nested objects are not allowed")
     cleaned: dict[str, Any] = {}
     for item_key, item in value.items():
         if not isinstance(item_key, str) or item_key not in _DETAIL_KEYS:
