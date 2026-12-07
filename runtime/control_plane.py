@@ -64,7 +64,6 @@ REGISTRY_OPERATIONS = {"registry": plan_registry, "discord_channel": plan_discor
 # Profiles that Bot Admin may never delete or park (the registry's protected
 # set plus the operations bot that has to stay reachable).
 PROTECTED_PROFILES = frozenset(REGISTRY_PROTECTED_PROFILES | {"general", "bot_admin", "ops"})
-_PROFILE_ACTIONS = {"create", "clone", "delete", "enable", "disable", "update"}
 _PLAN_PATTERN = re.compile(r"^plan_[a-f0-9]{32}$")
 _FORBIDDEN_KEYS = {
     "command",
