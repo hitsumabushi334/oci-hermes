@@ -44,3 +44,10 @@ auto_capture_max_classification: INTERNAL
 excluded_profiles:
   - discussion_moa
   - reviewer
+
+# Opt-in via SHARED_WIKI_URL. Only profiles with an existing memory toolset
+# and an operator-allowlisted private Discord route can activate the provider.
+shared_wiki:
+  profiles:
+    - general
+    - worker

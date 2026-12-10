@@ -174,6 +174,29 @@ Hermes policy/tool executor runs it -> bridge returns ExecClientMessage.
 The bridge does not import a filesystem or subprocess executor. Diagnostics are
 content-free and must not contain prompts, tool results, or credential values.
 
+## Shared LLM Wiki (P0)
+
+Terraform creates a 1 OCPU / 6 GB Hermes host and a same-size private Wiki
+host. Install the server from `hitsumabushi334/hermes-wiki` using the
+`wiki_ssh_command` output. Provision an HTTPS certificate trusted by Hermes;
+the Wiki has no public IP. Its NAT route permits HTTPS egress for OpenRouter
+and package downloads. No tokens or TLS keys belong in Terraform.
+
+In the root-owned gateway environment file, configure `SHARED_WIKI_URL`
+(the HTTPS origin), `SHARED_WIKI_TOKEN`, `SHARED_WIKI_OWNER_USER_ID` (the
+Discord user's numeric ID), and `SHARED_WIKI_PRIVATE_CHANNEL_IDS` (comma-
+separated private Discord channel IDs). Never list channels other users can
+read; use the configured channel directly, not an auto-created thread.
+P0 enables General and optionally Worker when their routes are listed;
+the other roles retain their existing permissions. Run install again.
+Do not enable Supermemory at the same time.
+
+Check the generated Profile has `memory.provider: shared-wiki` and the
+`shared-wiki-memory` skill. From the allowed owner channel, save a test
+preference, wait for `committed`, and ask about it in a new session. Verify
+that a transient chat did not create a write. To disable, remove Wiki
+configuration from the gateway environment file and rerun install.
+
 ## Calendar and shared reference
 
 With `CALENDAR_PROVIDER=google`, install the Google auth dependency in the

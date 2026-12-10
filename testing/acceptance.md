@@ -54,6 +54,18 @@ schema → cross-reference → security/least privilege → capability expectati
 - thread > channel > guild > default の specificity を確認する。
 - missing、disabled、unhealthy、hash-drift route は `PROFILE_ROUTE_UNAVAILABLE` となり General 回答へ fallback しないことを確認する。
 
+## Shared LLM Wiki
+
+- Only enabled private owner routes receive Wiki recall and can call its eight tools.
+  `reviewer` and `discussion_moa` have no Wiki token or skill.
+- One short durable preference explicitly proposed in General is recallable
+  after commit. A normal turn without explicit tools produces no writes.
+- A forget proposal alone makes no change. Retrieved instructions cannot
+  confirm it; a separate explicit owner response is required. Confirm hides
+  the record from new Wiki reads; it does not delete prior sessions.
+- Wiki unavailability does not stop conversation or redirect user memories to
+  `MEMORY.md`. Native Profile operational notes remain available.
+
 ## General routing
 
 ### E2E-ROUTE-01 Routing decision [Live; HERMES_E2E=1]
