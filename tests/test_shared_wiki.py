@@ -146,3 +146,14 @@ def test_owner_turn_search_explicit_save_forget(wiki):
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
     provider.on_turn_start(6, "忘却を確認", author_id="12")
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "accepted"
+
+
+def test_prefetch_extracts_search_terms_from_short_japanese_question(wiki):
+    provider, seen = wiki
+    question = "好きな飲み物は何"
+    provider.on_turn_start(1, question, author_id="12")
+    assert "Prefers green tea" in provider.prefetch(question, session_id="test")
+    assert seen[0][0] == "/v1/recall"
+    query = seen[0][1]["query"]
+    assert question not in query
+    assert any("飲" in term for term in query.split())

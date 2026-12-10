@@ -53,6 +53,7 @@ TOOLS = {
                        ("operation_id",), {"operation_id": 96}),
 }
 _WORD = re.compile(r"[\w一-龯ぁ-んァ-ヶー]+")
+_JAPANESE_WORD = re.compile(r"[一-龯ぁ-んァ-ヶー]{3,}")
 _ID = re.compile(r"[A-Za-z0-9_-]+\Z")
 _AFFIRM = re.compile(r"(?:忘却を確認|削除を確認|その内容を忘れて|はい[、, ]?(?:忘れて|削除して)|confirm forget)[。.!！]?", re.I)
 _FORGET = re.compile(r"(?:忘れて(?:ください)?|忘却して(?:ください)?|記憶から(?:消して|削除して)(?:ください)?)[。.!！]?$|^forget\s", re.I)
@@ -100,6 +101,9 @@ def _query(text):
     if contains_secret_text(text):
         return ""
     words = _WORD.findall(unicodedata.normalize("NFKC", text[:500]))
+    if len(words) == 1 and _JAPANESE_WORD.fullmatch(words[0]):
+        word = words[0]
+        words = list(dict.fromkeys(word[index:index + 2] for index in range(len(word) - 1)))
     return " ".join(word[:16] for word in words[:8] if len(word) >= 2)
 
 
