@@ -172,16 +172,25 @@ class SharedWikiProvider(MemoryProvider):
     def get_tool_schemas(self):
         return list(_schemas())
 
-    def on_turn_start(self, turn_number, message, *, author_id=None, author_is_bot=None, **kwargs):
+    def on_turn_start(self, turn_number, message, *, author_id=None, author_name=None, author_is_bot=None, **kwargs):
         self._turn = None
         owner = self.client is not None and is_owner_turn(
             self._owner_identities, platform=self._context.get("platform"),
             agent_context=self._context.get("agent_context"), author_id=author_id, author_is_bot=author_is_bot,
         )
         if owner:
+            message = message.strip()
+            confirmation = message
+            if self._context.get("platform") == "discord" and author_name and message.startswith("["):
+                from gateway.session import neutralize_untrusted_inline_text
+                from gateway.session_context import get_session_env
+
+                if get_session_env("HERMES_SESSION_CHAT_TYPE") in {"group", "thread"}:
+                    prefix = f"[{neutralize_untrusted_inline_text(author_name)}] "
+                    confirmation = message.removeprefix(prefix).strip()
             self._turn = (
-                turn_number, bool(_FORGET.search(message.strip())), bool(_RESTORE.search(message.strip())),
-                bool(_AFFIRM.fullmatch(message.strip())), datetime.now(UTC).isoformat(),
+                turn_number, bool(_FORGET.search(message)), bool(_RESTORE.search(message)),
+                bool(_AFFIRM.fullmatch(confirmation)), datetime.now(UTC).isoformat(),
             )
 
     def prefetch(self, query, *, session_id=""):
