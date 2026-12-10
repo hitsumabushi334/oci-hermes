@@ -109,6 +109,33 @@ def _query(text):
     return " ".join(word[:16] for word in words[:8] if len(word) >= 2)
 
 
+def _discord_confirmation_text(message, author_name):
+    if not author_name or not message.startswith("["):
+        return message
+    from gateway.config import Platform
+    from gateway.session import SessionSource, is_shared_multi_user_session, neutralize_untrusted_inline_text
+    from gateway.session_context import get_session_env
+    from hermes_cli.plugins import get_plugin_manager
+
+    chat_type = get_session_env("HERMES_SESSION_CHAT_TYPE")
+    if chat_type not in {"group", "thread"}:
+        return message
+    name = neutralize_untrusted_inline_text(author_name)
+    if not name or name != neutralize_untrusted_inline_text(get_session_env("HERMES_SESSION_USER_NAME")):
+        return message
+    # The pinned Hermes plugin manager holds the live runner, including its effective isolation settings.
+    host = getattr(get_plugin_manager(), "_gateway_message_injector", None)
+    config = getattr(host[0], "config", None) if host else None
+    if config is None:
+        return message
+    source = SessionSource(platform=Platform.DISCORD, chat_id=get_session_env("HERMES_SESSION_CHAT_ID"),
+                           chat_type=chat_type, thread_id=get_session_env("HERMES_SESSION_THREAD_ID") or None)
+    if is_shared_multi_user_session(source, group_sessions_per_user=getattr(config, "group_sessions_per_user", True),
+                                    thread_sessions_per_user=getattr(config, "thread_sessions_per_user", False)):
+        return message.removeprefix(f"[{name}] ").strip()
+    return message
+
+
 def _schemas():
     for name, (description, required, fields) in TOOLS.items():
         properties = {
@@ -180,14 +207,10 @@ class SharedWikiProvider(MemoryProvider):
         )
         if owner:
             message = message.strip()
-            confirmation = message
-            if self._context.get("platform") == "discord" and author_name and message.startswith("["):
-                from gateway.session import neutralize_untrusted_inline_text
-                from gateway.session_context import get_session_env
-
-                if get_session_env("HERMES_SESSION_CHAT_TYPE") in {"group", "thread"}:
-                    prefix = f"[{neutralize_untrusted_inline_text(author_name)}] "
-                    confirmation = message.removeprefix(prefix).strip()
+            confirmation = (
+                _discord_confirmation_text(message, author_name)
+                if self._context.get("platform") == "discord" else message
+            )
             self._turn = (
                 turn_number, bool(_FORGET.search(message)), bool(_RESTORE.search(message)),
                 bool(_AFFIRM.fullmatch(confirmation)), datetime.now(UTC).isoformat(),

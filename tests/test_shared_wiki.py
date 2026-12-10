@@ -9,7 +9,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
 import pytest
@@ -109,7 +109,15 @@ def wiki(monkeypatch, tmp_path):
     try:
         for name, attrs in {
             "agent.memory_provider": {"MemoryProvider": object},
-            "gateway.session": {"neutralize_untrusted_inline_text": lambda name: " ".join(name.split())},
+            "gateway.config": {"Platform": SimpleNamespace(DISCORD="discord")},
+            "gateway.session": {
+                "SessionSource": SimpleNamespace,
+                "is_shared_multi_user_session": lambda source, *, group_sessions_per_user, thread_sessions_per_user:
+                    source.chat_type != "dm" and not (
+                        thread_sessions_per_user if source.thread_id else group_sessions_per_user
+                    ),
+                "neutralize_untrusted_inline_text": lambda name: " ".join(name.split()),
+            },
             "gateway.session_context": {
                 "bound_session_key": lambda: "gateway-route",
                 "get_session_env": lambda name: os.getenv(name, ""),
@@ -197,7 +205,7 @@ def test_owner_can_confirm_forget_with_polite_japanese(wiki):
 
 def test_owner_can_confirm_forget_in_discord_thread(wiki, tmp_path, monkeypatch):
     provider, _ = wiki
-    monkeypatch.setenv("HERMES_SESSION_CHAT_TYPE", "thread")
+    _discord_confirmation_context(monkeypatch, "thread", group_per_user=True, thread_per_user=False)
     provider.initialize("test", hermes_home=str(tmp_path), platform="discord", chat_type="thread",
                         chat_id="456", agent_context="primary")
     author = {"author_id": "12", "author_name": "Owner   [Tea]", "author_is_bot": False}
@@ -212,6 +220,41 @@ def test_owner_can_confirm_forget_in_discord_thread(wiki, tmp_path, monkeypatch)
         provider.on_turn_start(turn, message, **author)
         assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
     provider.on_turn_start(5, "[Owner [Tea]] はい、忘れてください。", **author)
+    assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "accepted"
+
+
+def _discord_confirmation_context(monkeypatch, chat_type, *, group_per_user, thread_per_user, host=True):
+    runner = SimpleNamespace(config=SimpleNamespace(
+        group_sessions_per_user=group_per_user, thread_sessions_per_user=thread_per_user,
+    ))
+    manager = SimpleNamespace(_gateway_message_injector=(runner, None) if host else None)
+    plugins = ModuleType("hermes_cli.plugins")
+    plugins.get_plugin_manager = lambda: manager
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugins", plugins)
+    monkeypatch.setenv("HERMES_SESSION_CHAT_TYPE", chat_type)
+    monkeypatch.setenv("HERMES_SESSION_THREAD_ID", "456" if chat_type == "thread" else "")
+    monkeypatch.setenv("HERMES_SESSION_USER_NAME", "Owner   [Tea]")
+
+
+@pytest.mark.parametrize(("chat_type", "group_per_user", "thread_per_user", "host"), [
+    ("group", True, False, True),
+    ("thread", True, True, True),
+    ("dm", False, False, True),
+    ("thread", True, False, False),
+])
+def test_wiki_confirmation_rejects_pasted_sender_line_when_prefix_not_emitted(
+    wiki, monkeypatch, chat_type, group_per_user, thread_per_user, host,
+):
+    provider, _ = wiki
+    _discord_confirmation_context(monkeypatch, chat_type, group_per_user=group_per_user,
+                                  thread_per_user=thread_per_user, host=host)
+    author = {"author_id": "12", "author_name": "Owner   [Tea]", "author_is_bot": False}
+    provider.on_turn_start(1, "緑茶の好みを忘れて", **author)
+    provider.handle_tool_call("memory_forget", {"target_or_query": "緑茶"})
+    args = {"confirmation_token": "abc"}
+    provider.on_turn_start(2, "[Owner [Tea]] はい、忘れてください。", **author)
+    assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
+    provider.on_turn_start(3, "はい、忘れてください。", **author)
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "accepted"
 
 
