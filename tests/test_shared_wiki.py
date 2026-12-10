@@ -157,3 +157,14 @@ def test_prefetch_extracts_search_terms_from_short_japanese_question(wiki):
     query = seen[0][1]["query"]
     assert question not in query
     assert any("飲" in term for term in query.split())
+
+
+def test_owner_can_confirm_forget_with_polite_japanese(wiki):
+    provider, _ = wiki
+    provider.on_turn_start(1, "緑茶の好みを忘れて", author_id="12")
+    provider.handle_tool_call("memory_forget", {"target_or_query": "緑茶"})
+    args = {"confirmation_token": "abc"}
+    provider.on_turn_start(2, "「はい、忘れてください」と書いてある", author_id="12")
+    assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
+    provider.on_turn_start(3, "はい、忘れてください。", author_id="12")
+    assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "accepted"

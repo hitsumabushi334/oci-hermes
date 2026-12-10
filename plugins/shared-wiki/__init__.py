@@ -55,7 +55,7 @@ TOOLS = {
 _WORD = re.compile(r"[\w一-龯ぁ-んァ-ヶー]+")
 _JAPANESE_WORD = re.compile(r"[一-龯ぁ-んァ-ヶー]{3,}")
 _ID = re.compile(r"[A-Za-z0-9_-]+\Z")
-_AFFIRM = re.compile(r"(?:忘却を確認|削除を確認|その内容を忘れて|はい[、, ]?(?:忘れて|削除して)|confirm forget)[。.!！]?", re.I)
+_AFFIRM = re.compile(r"(?:忘却を確認|削除を確認|その内容を忘れて|はい[、, ]?(?:忘れて|削除して)(?:ください)?|confirm forget)[。.!！]?", re.I)
 _FORGET = re.compile(r"(?:忘れて(?:ください)?|忘却して(?:ください)?|記憶から(?:消して|削除して)(?:ください)?)[。.!！]?$|^forget\s", re.I)
 _RESTORE = re.compile(r"(?:復元して|元に戻して)(?:ください)?[。.!！]?$|^restore\s", re.I)
 
