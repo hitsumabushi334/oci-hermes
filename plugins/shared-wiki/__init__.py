@@ -103,7 +103,8 @@ def _query(text):
     words = _WORD.findall(unicodedata.normalize("NFKC", text[:500]))
     if len(words) == 1 and _JAPANESE_WORD.fullmatch(words[0]):
         word = words[0]
-        words = list(dict.fromkeys(word[index:index + 2] for index in range(len(word) - 1)))
+        terms = dict.fromkeys(word[index:index + 2] for index in range(len(word) - 2, -1, -1))
+        return " ".join(reversed(list(terms)[:16]))
     return " ".join(word[:16] for word in words[:8] if len(word) >= 2)
 
 

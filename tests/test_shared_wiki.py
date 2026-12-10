@@ -168,3 +168,11 @@ def test_owner_can_confirm_forget_with_polite_japanese(wiki):
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
     provider.on_turn_start(3, "はい、忘れてください。", author_id="12")
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "accepted"
+
+
+def test_prefetch_keeps_japanese_search_terms_after_a_preamble(wiki):
+    provider, seen = wiki
+    question = "ところでちょっと確認したいのですが好きな飲み物は何"
+    provider.on_turn_start(1, question, author_id="12")
+    assert "Prefers green tea" in provider.prefetch(question, session_id="test")
+    assert "飲み" in seen[0][1]["query"].split()
