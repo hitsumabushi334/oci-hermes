@@ -606,7 +606,7 @@ if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
 fi
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 # Renders the Wiki provider and installs its skill only in enabled homes.
-"${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
+runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 verify_generated_model_providers() {
   # Generated configs come from config/models.yml/profile inheritance.  A
   # provider env value is only an explicit legacy override and is normalized

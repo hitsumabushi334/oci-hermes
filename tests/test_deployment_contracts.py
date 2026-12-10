@@ -13,6 +13,14 @@ HERMES_COMPATIBILITY = {
 }
 
 
+def test_oci_installer_renders_service_user_writable_home_without_root() -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    renders = [line.strip() for line in install.splitlines() if "-m runtime.config --output" in line]
+    assert renders == [
+        'runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"'
+    ]
+
+
 def test_all_primary_units_apply_baseline_hardening() -> None:
     assert {unit.name for unit in SYSTEMD.glob("*.service")} == {"opencodex.service"}
     units = sorted(SYSTEMD.glob("*.service")) + [OCI_UNIT]
