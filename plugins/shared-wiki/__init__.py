@@ -16,6 +16,7 @@ from hermes_cli.config import get_env_value_prefer_dotenv
 from hermes_constants import get_hermes_home
 
 from runtime.redact import contains_secret_text
+from runtime.wiki_owner import is_owner_turn, owner_identities
 
 
 LOGGER = logging.getLogger(__name__)
@@ -147,9 +148,8 @@ class SharedWikiProvider(MemoryProvider):
             config = json.loads((self._home / "shared-wiki.json").read_text(encoding="utf-8"))
             token = get_env_value_prefer_dotenv("SHARED_WIKI_TOKEN")
             if token:
+                self._owner_identities = owner_identities(config["owner_identities"])
                 self.client = WikiClient(config["url"], token)
-                self._owner = config["owner_user_id"]
-                self._chats = set(config["owner_chat_ids"])
         except (OSError, ValueError, KeyError, TypeError):
             self.client = None
 
@@ -160,7 +160,7 @@ class SharedWikiProvider(MemoryProvider):
         if Path(kwargs["hermes_home"]).resolve() != self._home:
             self.client = None
         self._context = kwargs
-        self._session = session_id
+        self.on_session_switch(session_id)
 
     def on_session_switch(self, new_session_id, **kwargs):
         self._session = new_session_id
@@ -172,16 +172,17 @@ class SharedWikiProvider(MemoryProvider):
     def get_tool_schemas(self):
         return list(_schemas())
 
-    def on_turn_start(self, turn_number, message, *, author_id=None, author_is_bot=False, **kwargs):
-        owner_chat = (self.client is not None and self._context.get("platform") == "discord"
-                      and str(self._context.get("chat_id")) in self._chats)
-        actor = str(author_id or "")
-        self._turn = (
-            (turn_number, bool(_FORGET.search(message.strip())), bool(_RESTORE.search(message.strip())),
-             bool(_AFFIRM.fullmatch(message.strip())), datetime.now(UTC).isoformat())
-            if owner_chat and actor == self._owner and not author_is_bot
-            and self._context.get("agent_context") == "primary" else None
+    def on_turn_start(self, turn_number, message, *, author_id=None, author_is_bot=None, **kwargs):
+        self._turn = None
+        owner = self.client is not None and is_owner_turn(
+            self._owner_identities, platform=self._context.get("platform"),
+            agent_context=self._context.get("agent_context"), author_id=author_id, author_is_bot=author_is_bot,
         )
+        if owner:
+            self._turn = (
+                turn_number, bool(_FORGET.search(message.strip())), bool(_RESTORE.search(message.strip())),
+                bool(_AFFIRM.fullmatch(message.strip())), datetime.now(UTC).isoformat(),
+            )
 
     def prefetch(self, query, *, session_id=""):
         if not self.client or self._turn is None or session_id != self._session:

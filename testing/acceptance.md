@@ -56,7 +56,10 @@ schema → cross-reference → security/least privilege → capability expectati
 
 ## Shared LLM Wiki
 
-- Only enabled private owner routes receive Wiki recall and can call its eight tools.
+- In an owner-only Discord channel, thread, or DM routed to an enabled Profile,
+  the mapped sender receives Wiki recall and can call its eight tools without
+  a Wiki channel list. Verify auto-threading remains available. Unmapped,
+  missing, bot, cron, and delegated senders cannot contact Wiki.
   `reviewer` and `discussion_moa` have no Wiki token or skill.
 - One short durable preference explicitly proposed in General is recallable
   after commit. A normal turn without explicit tools produces no writes.

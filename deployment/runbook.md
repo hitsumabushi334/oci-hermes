@@ -183,21 +183,35 @@ the Wiki has no public IP. Its NAT route permits HTTPS egress for OpenRouter
 and package downloads. No tokens or TLS keys belong in Terraform.
 
 In the root-owned gateway environment file, configure `SHARED_WIKI_URL`
-(the HTTPS origin), `SHARED_WIKI_TOKEN`, `SHARED_WIKI_OWNER_USER_ID` (the
-Discord user's numeric ID), and `SHARED_WIKI_PRIVATE_CHANNEL_IDS` (comma-
-separated private Discord channel IDs). Never list channels other users can
-read. The installer disables Discord auto-threading for enabled Wiki routes,
-without changing whether a mention is required. If you set
-`DISCORD_NO_THREAD_CHANNELS` yourself, include every Wiki-enabled channel.
-P0 enables General and optionally Worker when their routes are listed;
-the other roles retain their existing permissions. Run install again.
-Do not enable Supermemory at the same time.
+(the HTTPS origin) and `SHARED_WIKI_TOKEN`. This token authenticates Hermes
+to Wiki, not the person talking to Hermes. In the deployment checkout's
+`config/memory.yml`, replace `shared_wiki.owner_identities: {}` with an ingress
+mapping, e.g. `owner_identities: {discord: ["123456789012345678"]}`. Use your
+own numeric Discord account ID as a quoted string. If upgrading, move the
+old `SHARED_WIKI_OWNER_USER_ID` value there and remove that variable and
+`SHARED_WIKI_PRIVATE_CHANNEL_IDS`. An empty/invalid mapping fails configuration.
+
+P0 enables General and Worker by default; adjust `shared_wiki.profiles` as
+needed, without enabling Supermemory or widening existing tool permissions.
+**Only use Wiki-enabled profiles in owner-only Discord channels or threads,
+or in DMs with the owner.** This is a deployment requirement, not a Wiki
+visibility check. A shared channel shows the owner's reply to other readers,
+and a shared session can replay earlier recall or tool results to later turns
+even when those turns cannot contact Wiki. Shared channels would need a
+private reply path and isolated history. Wiki no longer changes auto-thread
+or mention settings; existing gateway routing and channel restrictions still
+apply. Run install again.
 
 Check the generated Profile has `memory.provider: shared-wiki` and the
-`shared-wiki-memory` skill. From the allowed owner channel, save a test
+`shared-wiki-memory` skill. From an owner-only conversation, save a test
 preference, wait for `committed`, and ask about it in a new session. Verify
 that a transient chat did not create a write. To disable, remove Wiki
 configuration from the gateway environment file and rerun install.
+
+For another ingress, add its platform and owner ID only after verifying
+that its adapter binds the ID to authenticated per-turn sender metadata.
+A future Hermes iOS integration is not enabled by default; a shared token
+with a client-supplied sender ID is not an authenticated sender binding.
 
 ## Calendar and shared reference
 

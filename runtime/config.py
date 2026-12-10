@@ -4,7 +4,6 @@ import argparse
 import copy
 import json
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +13,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from runtime.profile_env import set_profile_env
+from runtime.wiki_owner import owner_identities
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 DISCORD_ROUTES_PATH = CONFIG_DIR / "discord-routes.yml"
@@ -560,7 +560,7 @@ def supermemory_profile_settings(
     return settings
 
 
-def _profile_memory(profile_id, settings, memory_doc, profiles_doc):
+def _profile_memory(profile_id, memory_doc, profiles_doc):
     if profile_id in set(memory_doc.get("excluded_profiles") or []):
         return None
     url = os.environ.get("SHARED_WIKI_URL", "").strip()
@@ -572,20 +572,12 @@ def _profile_memory(profile_id, settings, memory_doc, profiles_doc):
     if profile_id not in (wiki.get("profiles") or []):
         return None
     parsed = urlsplit(url)
-    owner = os.environ.get("SHARED_WIKI_OWNER_USER_ID", "").strip()
-    chats = [item.strip() for item in os.environ.get("SHARED_WIKI_PRIVATE_CHANNEL_IDS", "").split(",")
-             if item.strip()]
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
             or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
         raise ValueError("SHARED_WIKI_URL must be an HTTPS origin")
-    if (not os.environ.get("SHARED_WIKI_TOKEN", "").strip() or not re.fullmatch(r"[0-9]+", owner)
-            or not chats or any(not re.fullmatch(r"[0-9]+", chat) for chat in chats)):
-        raise ValueError("shared Wiki requires a token, owner Discord ID, and private channel IDs")
-    routed = {str(route["chat_id"]) for route in _discord_profile_routes(settings)
-              if route["profile"] == profile_id}
-    if not routed.intersection(chats):
-        return None
-    return {"url": url, "owner_user_id": owner, "owner_chat_ids": sorted(routed.intersection(chats))}
+    if not os.environ.get("SHARED_WIKI_TOKEN", "").strip():
+        raise ValueError("shared Wiki requires SHARED_WIKI_TOKEN")
+    return {"url": url, "owner_identities": owner_identities(wiki.get("owner_identities"))}
 
 
 def _memory_plugin_name(memory_doc: Mapping[str, Any]) -> str:
@@ -599,7 +591,7 @@ def _with_extra_plugins(
 ) -> list[str]:
     plugins = list(base)
     extras = [GOVERNANCE_PLUGIN, SECRETS_PLUGIN]
-    if memory_settings is not None and "owner_chat_ids" not in memory_settings:
+    if memory_settings is not None and "owner_identities" not in memory_settings:
         extras.append(_memory_plugin_name(memory_doc))
     for name in extras:
         if name and name not in plugins:
@@ -615,7 +607,7 @@ def _apply_memory(
     if memory_settings is not None:
         config["memory"] = (
             {"provider": "shared-wiki", "user_profile_enabled": False}
-            if "owner_chat_ids" in memory_settings
+            if "owner_identities" in memory_settings
             else {"provider": str(memory_doc["provider"]).strip()}
         )
 
@@ -639,7 +631,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     memory_doc = load_memory_doc()
     # The root home serves the general gateway, so it follows the general policy.
     profiles_doc = load_profiles_doc()
-    root_memory = _profile_memory("general", settings, memory_doc, profiles_doc)
+    root_memory = _profile_memory("general", memory_doc, profiles_doc)
     config: dict[str, Any] = {
         "model": _model_block(settings, "general"),
         "toolsets": ["hermes-cli", *enabled_plugins],
@@ -694,19 +686,6 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     }
     config.update(_governance_sections(None, load_approvals_doc(), load_models_doc()))
     _apply_memory(config, root_memory, memory_doc)
-    if os.environ.get("SHARED_WIKI_URL", "").strip():
-        wiki_channels = sorted({
-            channel
-            for profile_id in list_profile_ids(profiles_doc)
-            for channel in (_profile_memory(profile_id, settings, memory_doc, profiles_doc) or {}).get("owner_chat_ids", ())
-        })
-        if wiki_channels:
-            override = os.environ.get("DISCORD_NO_THREAD_CHANNELS", "").strip()
-            if override:
-                ids = json.loads(override) if override.startswith("[") else override.split(",")
-                if not set(wiki_channels) <= {str(item).strip() for item in ids}:
-                    raise ValueError("DISCORD_NO_THREAD_CHANNELS must include every enabled shared Wiki channel")
-            config["discord"]["no_thread_channels"] = wiki_channels
     # Custom providers are intentionally legacy-only and are never emitted by
     # the normal registry path.  A model/base-url/provider override explicitly
     # opts into the legacy path.
@@ -791,8 +770,8 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
     rendered: dict[str, dict[str, Any]] = {}
     for profile_id in list_profile_ids(profiles_doc):
         toolsets, disabled = _profile_toolsets(profile_id, toolsets_doc)
-        memory_settings = _profile_memory(profile_id, settings, memory_doc, profiles_doc)
-        if memory_settings and "owner_chat_ids" in memory_settings and ("memory" not in toolsets or "memory" in disabled):
+        memory_settings = _profile_memory(profile_id, memory_doc, profiles_doc)
+        if memory_settings and "owner_identities" in memory_settings and ("memory" not in toolsets or "memory" in disabled):
             raise ValueError(f"shared Wiki requires existing memory toolset permission for {profile_id}")
         policy = policies.get(profile_id) if isinstance(policies, Mapping) else None
         declared_plugins = policy.get("plugins") if isinstance(policy, Mapping) else None
@@ -815,8 +794,6 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
         profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))
         profile_config["security"]["website_blocklist"]["domains"] = _blocked_domains(toolsets, toolsets_doc)
         _apply_memory(profile_config, memory_settings, memory_doc)
-        if memory_settings and "owner_chat_ids" in memory_settings:
-            profile_config["discord"] = {"no_thread_channels": memory_settings["owner_chat_ids"]}
         if profile_id in bot_desktop_profiles:
             profile_config["bot_desktop"] = copy.deepcopy(
                 dict(_mapping(bot_desktop_doc.get("settings") or {}, "bot_desktop.yml settings"))
@@ -888,7 +865,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         yaml.safe_dump(gateway_config, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
-    _write_memory_assets(root, _profile_memory("general", settings, memory_doc, profiles_doc), root=True)
+    _write_memory_assets(root, _profile_memory("general", memory_doc, profiles_doc), root=True)
     for profile_id, config in render_profile_configs(settings).items():
         profile_dir = root / "profiles" / profile_id
         profile_dir.mkdir(parents=True, exist_ok=True)
@@ -898,11 +875,11 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
             encoding="utf-8",
         )
-        _write_memory_assets(profile_dir, _profile_memory(profile_id, settings, memory_doc, profiles_doc))
+        _write_memory_assets(profile_dir, _profile_memory(profile_id, memory_doc, profiles_doc))
 
 
 def _write_memory_assets(home, settings, *, root=False):
-    wiki = settings if settings and "owner_chat_ids" in settings else None
+    wiki = settings if settings and "owner_identities" in settings else None
     legacy = settings if not wiki else None
     _write_supermemory_json(home, legacy)
     if not root:

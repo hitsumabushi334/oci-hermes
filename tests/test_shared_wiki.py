@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import ssl
 import subprocess
 import sys
@@ -14,27 +15,30 @@ from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 import pytest
 import yaml
 
+from runtime import config
 from runtime.config import RuntimeSettings, write_configs
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_wiki_render(monkeypatch, tmp_path):
+    memory = config.load_memory_doc()
+    identities = {"discord": ["100"], "mobile": ["account:100"]}
+    memory["shared_wiki"]["owner_identities"] = identities
+    monkeypatch.setattr(config, "load_memory_doc", lambda: memory)
     for key, value in {
         "SHARED_WIKI_URL": "https://wiki.test",
         "SHARED_WIKI_TOKEN": "fixture",
-        "SHARED_WIKI_OWNER_USER_ID": "100",
-        "SHARED_WIKI_PRIVATE_CHANNEL_IDS": "201,202,203",
         "SECRETARY_INSTALL_SUPERMEMORY": "0",
     }.items():
         monkeypatch.setenv(key, value)
-    settings = RuntimeSettings("2", "201", "203", worker_channel_id="202", free_response_channel_ids=("203",))
+    settings = RuntimeSettings("2", "201", "203", free_response_channel_ids=("203",))
     write_configs(tmp_path, settings)
     discord = yaml.safe_load((tmp_path / "config.yaml").read_text())["discord"]
     assert discord["require_mention"] is True
     assert discord["auto_thread"] is True
     assert discord["free_response_channels"] == ["203"]
-    assert discord["no_thread_channels"] == ["201", "202"]
+    assert "no_thread_channels" not in discord
     for profile in ("general", "worker", "calendar", "discussion_moa", "reviewer"):
         home = tmp_path / "profiles" / profile
         doc = yaml.safe_load((home / "config.yaml").read_text())
@@ -45,7 +49,8 @@ def test_wiki_render(monkeypatch, tmp_path):
         if enabled:
             assert doc["memory"]["user_profile_enabled"] is False
             assert "memory" in doc["toolsets"]
-            assert doc["discord"]["no_thread_channels"] == [{"general": "201", "worker": "202"}[profile]]
+            assert "no_thread_channels" not in doc.get("discord", {})
+            assert json.loads((home / "shared-wiki.json").read_text())["owner_identities"] == identities
     monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
     with pytest.raises(ValueError, match="mutually exclusive"):
         write_configs(tmp_path, settings)
@@ -56,8 +61,23 @@ def test_wiki_render(monkeypatch, tmp_path):
     assert "SHARED_WIKI_TOKEN" not in (tmp_path / "profiles/general/.env").read_text()
 
 
+@pytest.mark.parametrize("identities", [{}, {"discord": []}, {"discord": [100]}, {"api_server": ["100"]}])
+def test_wiki_render_requires_valid_owner_identities(monkeypatch, tmp_path, identities):
+    memory = config.load_memory_doc()
+    memory["shared_wiki"]["owner_identities"] = identities
+    monkeypatch.setattr(config, "load_memory_doc", lambda: memory)
+    monkeypatch.setenv("SHARED_WIKI_URL", "https://wiki.test")
+    monkeypatch.setenv("SHARED_WIKI_TOKEN", "fixture")
+    monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "0")
+    with pytest.raises(ValueError, match="owner_identities"):
+        write_configs(tmp_path, RuntimeSettings("2", "201", "203"))
+
+
 @pytest.fixture
 def wiki(monkeypatch, tmp_path):
+    monkeypatch.setenv("HERMES_SESSION_PLATFORM", "discord")
+    monkeypatch.setenv("HERMES_SESSION_USER_ID", "12")
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "987")
     seen = []
     responses = {
         "/v1/recall": {"status": "ok", "facts": [{"statement": "Prefers green tea"}]},
@@ -89,6 +109,10 @@ def wiki(monkeypatch, tmp_path):
     try:
         for name, attrs in {
             "agent.memory_provider": {"MemoryProvider": object},
+            "gateway.session_context": {
+                "bound_session_key": lambda: "gateway-route",
+                "get_session_env": lambda name: os.getenv(name, ""),
+            },
             "hermes_cli.config": {"get_env_value_prefer_dotenv": lambda _: "fixture"},
             "hermes_constants": {"get_hermes_home": lambda: tmp_path},
         }.items():
@@ -100,7 +124,7 @@ def wiki(monkeypatch, tmp_path):
         spec.loader.exec_module(plugin)
         (tmp_path / "shared-wiki.json").write_text(json.dumps({
             "url": f"https://localhost:{server.server_port}",
-            "owner_user_id": "12", "owner_chat_ids": ["34"],
+            "owner_identities": {"discord": ["12"], "mobile": ["device:owner"]},
         }))
         provider = plugin.SharedWikiProvider()
         provider.client.opener = build_opener(
@@ -122,10 +146,10 @@ def test_owner_turn_search_explicit_save_forget(wiki):
     assert schemas == {op["operationId"] for path in spec["paths"].values()
                        for key, op in path.items() if key in {"get", "post"}}
     raw = "Preamble! Can you remind me what beverages I normally prefer to order?"
-    provider.on_turn_start(1, raw, author_id="99")
+    provider.on_turn_start(1, raw, author_id="99", author_is_bot=False)
     assert not provider.prefetch(raw, session_id="test")
     assert seen == []
-    provider.on_turn_start(2, raw, author_id="12")
+    provider.on_turn_start(2, raw, author_id="12", author_is_bot=False)
     assert "Prefers green tea" in provider.prefetch(raw, session_id="test")
     assert seen[0][0] == "/v1/recall"
     assert seen[0][1]["query"] != raw
@@ -136,22 +160,22 @@ def test_owner_turn_search_explicit_save_forget(wiki):
     assert seen[-1][2] == "Bearer fixture"
     assert len(seen[-1][3]) == 64
     assert raw not in json.dumps(seen)
-    provider.on_turn_start(3, "緑茶の好みを忘れて", author_id="12")
+    provider.on_turn_start(3, "緑茶の好みを忘れて", author_id="12", author_is_bot=False)
     provider.handle_tool_call("memory_forget", {"target_or_query": "緑茶"})
     args = {"confirmation_token": "abc"}
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
-    provider.on_turn_start(4, "記憶の内容を確認したい", author_id="12")
+    provider.on_turn_start(4, "記憶の内容を確認したい", author_id="12", author_is_bot=False)
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
-    provider.on_turn_start(5, "忘却を確認", author_id="99")
+    provider.on_turn_start(5, "忘却を確認", author_id="99", author_is_bot=False)
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
-    provider.on_turn_start(6, "忘却を確認", author_id="12")
+    provider.on_turn_start(6, "忘却を確認", author_id="12", author_is_bot=False)
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "accepted"
 
 
 def test_prefetch_extracts_search_terms_from_short_japanese_question(wiki):
     provider, seen = wiki
     question = "好きな飲み物は何"
-    provider.on_turn_start(1, question, author_id="12")
+    provider.on_turn_start(1, question, author_id="12", author_is_bot=False)
     assert "Prefers green tea" in provider.prefetch(question, session_id="test")
     assert seen[0][0] == "/v1/recall"
     query = seen[0][1]["query"]
@@ -161,18 +185,54 @@ def test_prefetch_extracts_search_terms_from_short_japanese_question(wiki):
 
 def test_owner_can_confirm_forget_with_polite_japanese(wiki):
     provider, _ = wiki
-    provider.on_turn_start(1, "緑茶の好みを忘れて", author_id="12")
+    provider.on_turn_start(1, "緑茶の好みを忘れて", author_id="12", author_is_bot=False)
     provider.handle_tool_call("memory_forget", {"target_or_query": "緑茶"})
     args = {"confirmation_token": "abc"}
-    provider.on_turn_start(2, "「はい、忘れてください」と書いてある", author_id="12")
+    provider.on_turn_start(2, "「はい、忘れてください」と書いてある", author_id="12", author_is_bot=False)
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "denied"
-    provider.on_turn_start(3, "はい、忘れてください。", author_id="12")
+    provider.on_turn_start(3, "はい、忘れてください。", author_id="12", author_is_bot=False)
     assert json.loads(provider.handle_tool_call("memory_forget_confirm", args))["status"] == "accepted"
 
 
 def test_prefetch_keeps_japanese_search_terms_after_a_preamble(wiki):
     provider, seen = wiki
     question = "ところでちょっと確認したいのですが好きな飲み物は何"
-    provider.on_turn_start(1, question, author_id="12")
+    provider.on_turn_start(1, question, author_id="12", author_is_bot=False)
     assert "Prefers green tea" in provider.prefetch(question, session_id="test")
     assert "飲み" in seen[0][1]["query"].split()
+
+
+def test_wiki_owner_mapping_is_per_ingress_and_not_per_chat(wiki, tmp_path, monkeypatch):
+    provider, seen = wiki
+    question = "Could you recall my favorite drink?"
+    for platform, chat_type, chat_id, sender in (
+        ("discord", "group", "123", "12"),
+        ("discord", "thread", "456", "12"),
+        ("discord", "dm", "789", "12"),
+        ("mobile", "dm", "session", "device:owner"),
+    ):
+        monkeypatch.setenv("HERMES_SESSION_PLATFORM", platform)
+        monkeypatch.setenv("HERMES_SESSION_USER_ID", sender)
+        monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", chat_id + "-event")
+        provider.initialize("test", hermes_home=str(tmp_path), platform=platform, chat_type=chat_type,
+                            chat_id=chat_id, agent_context="primary", user_id=sender)
+        provider.on_turn_start(1, question, author_id=sender, author_is_bot=False)
+        assert "Prefers green tea" in provider.prefetch(question, session_id="test")
+        prior = len(seen)
+        for author_id, is_bot in ((None, False), ("99", False), (sender, True), (sender, None),
+                                  ("device:owner" if platform == "discord" else "12", False),
+                                  ("bot:worker", False)):
+            provider.on_turn_start(2, question, author_id=author_id, author_is_bot=is_bot)
+            assert not provider.prefetch(question, session_id="test")
+            assert json.loads(provider.handle_tool_call("memory_search", {"query": "tea"}))["status"] == "denied"
+        assert len(seen) == prior
+        monkeypatch.delenv("HERMES_SESSION_MESSAGE_ID")
+        provider.on_turn_start(3, question, author_id=sender, author_is_bot=False)
+        assert not provider.prefetch(question, session_id="test")
+        assert json.loads(provider.handle_tool_call("memory_remember", {"statement": "Prefers tea"}))["status"] == "denied"
+    for platform, context in (("discord", "cron"), ("discord", "subagent"), ("unmapped", "primary")):
+        provider.initialize("test", hermes_home=str(tmp_path), platform=platform, agent_context=context)
+        provider.on_turn_start(3, question, author_id="12", author_is_bot=False)
+        assert not provider.prefetch(question, session_id="test")
+        assert json.loads(provider.handle_tool_call("memory_remember", {"statement": "Prefers tea"}))["status"] == "denied"
+    assert len(seen) == 4
