@@ -605,6 +605,7 @@ if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
     -r "${REPO_ROOT}/runtime/requirements.txt"
 fi
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
+chown -R hermes:hermes "${HERMES_HOME}"
 # Renders the Wiki provider and installs its skill only in enabled homes.
 runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 verify_generated_model_providers() {
@@ -668,7 +669,6 @@ PY
 }
 verify_generated_model_providers
 
-chown -R hermes:hermes "${HERMES_HOME}"
 chmod 0600 "${ENV_FILE}"
 
 install -o root -g root -m 0644 \
