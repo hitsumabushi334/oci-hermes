@@ -638,7 +638,8 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     profile_routes = _discord_profile_routes(settings)
     memory_doc = load_memory_doc()
     # The root home serves the general gateway, so it follows the general policy.
-    root_memory = _profile_memory("general", settings, memory_doc, load_profiles_doc())
+    profiles_doc = load_profiles_doc()
+    root_memory = _profile_memory("general", settings, memory_doc, profiles_doc)
     config: dict[str, Any] = {
         "model": _model_block(settings, "general"),
         "toolsets": ["hermes-cli", *enabled_plugins],
@@ -693,6 +694,19 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     }
     config.update(_governance_sections(None, load_approvals_doc(), load_models_doc()))
     _apply_memory(config, root_memory, memory_doc)
+    if os.environ.get("SHARED_WIKI_URL", "").strip():
+        wiki_channels = sorted({
+            channel
+            for profile_id in list_profile_ids(profiles_doc)
+            for channel in (_profile_memory(profile_id, settings, memory_doc, profiles_doc) or {}).get("owner_chat_ids", ())
+        })
+        if wiki_channels:
+            override = os.environ.get("DISCORD_NO_THREAD_CHANNELS", "").strip()
+            if override:
+                ids = json.loads(override) if override.startswith("[") else override.split(",")
+                if not set(wiki_channels) <= {str(item).strip() for item in ids}:
+                    raise ValueError("DISCORD_NO_THREAD_CHANNELS must include every enabled shared Wiki channel")
+            config["discord"]["no_thread_channels"] = wiki_channels
     # Custom providers are intentionally legacy-only and are never emitted by
     # the normal registry path.  A model/base-url/provider override explicitly
     # opts into the legacy path.
@@ -801,6 +815,8 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
         profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))
         profile_config["security"]["website_blocklist"]["domains"] = _blocked_domains(toolsets, toolsets_doc)
         _apply_memory(profile_config, memory_settings, memory_doc)
+        if memory_settings and "owner_chat_ids" in memory_settings:
+            profile_config["discord"] = {"no_thread_channels": memory_settings["owner_chat_ids"]}
         if profile_id in bot_desktop_profiles:
             profile_config["bot_desktop"] = copy.deepcopy(
                 dict(_mapping(bot_desktop_doc.get("settings") or {}, "bot_desktop.yml settings"))

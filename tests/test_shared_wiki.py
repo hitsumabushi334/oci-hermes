@@ -28,8 +28,13 @@ def test_wiki_render(monkeypatch, tmp_path):
         "SECRETARY_INSTALL_SUPERMEMORY": "0",
     }.items():
         monkeypatch.setenv(key, value)
-    settings = RuntimeSettings("2", "201", "203", worker_channel_id="202")
+    settings = RuntimeSettings("2", "201", "203", worker_channel_id="202", free_response_channel_ids=("203",))
     write_configs(tmp_path, settings)
+    discord = yaml.safe_load((tmp_path / "config.yaml").read_text())["discord"]
+    assert discord["require_mention"] is True
+    assert discord["auto_thread"] is True
+    assert discord["free_response_channels"] == ["203"]
+    assert discord["no_thread_channels"] == ["201", "202"]
     for profile in ("general", "worker", "calendar", "discussion_moa", "reviewer"):
         home = tmp_path / "profiles" / profile
         doc = yaml.safe_load((home / "config.yaml").read_text())
@@ -40,6 +45,7 @@ def test_wiki_render(monkeypatch, tmp_path):
         if enabled:
             assert doc["memory"]["user_profile_enabled"] is False
             assert "memory" in doc["toolsets"]
+            assert doc["discord"]["no_thread_channels"] == [{"general": "201", "worker": "202"}[profile]]
     monkeypatch.setenv("SECRETARY_INSTALL_SUPERMEMORY", "1")
     with pytest.raises(ValueError, match="mutually exclusive"):
         write_configs(tmp_path, settings)

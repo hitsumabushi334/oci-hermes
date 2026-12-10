@@ -186,7 +186,9 @@ In the root-owned gateway environment file, configure `SHARED_WIKI_URL`
 (the HTTPS origin), `SHARED_WIKI_TOKEN`, `SHARED_WIKI_OWNER_USER_ID` (the
 Discord user's numeric ID), and `SHARED_WIKI_PRIVATE_CHANNEL_IDS` (comma-
 separated private Discord channel IDs). Never list channels other users can
-read; use the configured channel directly, not an auto-created thread.
+read. The installer disables Discord auto-threading for enabled Wiki routes,
+without changing whether a mention is required. If you set
+`DISCORD_NO_THREAD_CHANNELS` yourself, include every Wiki-enabled channel.
 P0 enables General and optionally Worker when their routes are listed;
 the other roles retain their existing permissions. Run install again.
 Do not enable Supermemory at the same time.
