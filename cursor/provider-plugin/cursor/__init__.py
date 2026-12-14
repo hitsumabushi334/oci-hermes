@@ -137,7 +137,7 @@ def _direct_runtime_health_status(environ: dict[str, str] | None = None) -> str:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError:
         return "foreign"
-    except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError):
+    except (OSError, ValueError):
         return "down"
     return "healthy" if payload == expected else "foreign"
 
