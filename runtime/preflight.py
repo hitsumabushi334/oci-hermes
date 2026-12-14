@@ -310,7 +310,7 @@ def _effective_policy(
             policy = helper(profile_id, models_doc)
         except TypeError:
             policy = helper(profile_id)
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError) as exc:
             raise PreflightError(
                 f"profile {profile_id} model policy is invalid: {exc}"
             ) from exc
@@ -345,7 +345,7 @@ def _resolve_model_block(
         block = helper(profile_id, models_doc)
     except TypeError:
         block = helper(profile_id)
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError) as exc:
         raise PreflightError(
             f"profile {profile_id} model provider resolution failed: {exc}"
         ) from exc
