@@ -479,7 +479,7 @@ class ReferenceRepository:
         try:
             padding = "=" * (-len(token) % 4)
             value = int(base64.urlsafe_b64decode(token + padding).decode())
-        except (ValueError, UnicodeDecodeError, base64.binascii.Error) as exc:
+        except ValueError as exc:
             raise ValueError("invalid page token") from exc
         if value < 0:
             raise ValueError("invalid page token")
