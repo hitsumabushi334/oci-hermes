@@ -2,6 +2,7 @@ schema_version: 3.0.0
 toolset_catalog:
   clarify:
     kind: hermes_builtin
+  # Hermes uses the existing memory toolset to expose external provider tools.
   memory:
     kind: hermes_builtin
   session_search:

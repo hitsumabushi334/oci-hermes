@@ -63,7 +63,7 @@ if [[ -n "${HERMES_BIN:-}" ]]; then
 fi
 
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
-"${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
+runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 
 
 # Resolve expected model blocks from the registry and verify every generated profile.

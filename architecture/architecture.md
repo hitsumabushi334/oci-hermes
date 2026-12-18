@@ -233,7 +233,8 @@ flowchart LR
 | 情報 | 正本 | oci-hermes が保存する最小情報 |
 |---|---|---|
 | Conversation / Session / Bot Chat | Hermes session/state.db | audit correlation と snapshot hash のみ |
-| Long-term Memory | Profile 別 Hermes memory | なし |
+| Profile 運用メモ | Profile 別 Hermes `MEMORY.md` | なし |
+| 共有ユーザー長期記憶 | 独立 LLM Wiki（現在の記憶・出典・忘却の正本） | Wiki 有効 Profile の `shared-wiki` Provider と共通 Skill |
 | Profile / Toolset / MCP / Skill | Hermes profile config + policy expectations | policy version、approval、inventory |
 | Calendar Event | Google Calendar | resource ID、classification、最小表示 snapshot |
 | Gmail Draft / Thread | Gmail | ID、件名等の最小 identity |

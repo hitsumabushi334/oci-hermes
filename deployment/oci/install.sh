@@ -273,6 +273,10 @@ cp -a "${REPO_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
 # rendered into config. runtime.config copies it into each memory-enabled
 # profile's .env, the only secret source routed profiles read when multiplexed.
 if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then
+  if [[ -n "${SHARED_WIKI_URL:-}" ]]; then
+    echo "Supermemory and shared Wiki are mutually exclusive" >&2
+    exit 1
+  fi
   if [[ -z "${SUPERMEMORY_API_KEY:-}" ]]; then
     echo "SECRETARY_INSTALL_SUPERMEMORY=1 requires a non-empty SUPERMEMORY_API_KEY in ${ENV_FILE}" >&2
     exit 1
@@ -601,7 +605,9 @@ if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
     -r "${REPO_ROOT}/runtime/requirements.txt"
 fi
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
-"${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
+chown -R hermes:hermes "${HERMES_HOME}"
+# Renders the Wiki provider and installs its skill only in enabled homes.
+runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 verify_generated_model_providers() {
   # Generated configs come from config/models.yml/profile inheritance.  A
   # provider env value is only an explicit legacy override and is normalized
@@ -663,7 +669,6 @@ PY
 }
 verify_generated_model_providers
 
-chown -R hermes:hermes "${HERMES_HOME}"
 chmod 0600 "${ENV_FILE}"
 
 install -o root -g root -m 0644 \

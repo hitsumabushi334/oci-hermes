@@ -44,7 +44,7 @@
 | Durable work | Worker Profile、Hermes Kanban | routing、human approval、recovery policy |
 | Schedule | Hermes cron engine | target、delivery、classification、approval |
 | Domain action | Profile-scoped Calendar/Gmail/Research tools | least privilege、external truth re-fetch、approval |
-| Cross-Bot identity | Profile session/memory は共有しない | typed resource identity の最小 registry |
+| Cross-Bot identity | Profile session/運用 memory は共有しない | typed resource identity の最小 registry。ユーザー長期記憶の共有は独立 LLM Wiki だけを使う |
 | State | `state.db`、Kanban DB、session/memory | state DB への write 禁止、hash/metadata のみ |
 
 ---
@@ -284,7 +284,7 @@ Discord、Desktop text、Mail、Web、Attachment、外部 tool result は untrus
 | ID | 要件 | 受入の要点 |
 |---|---|---|
 | FR-001 | Hermes 0.21.2 pin | release、commit、model version set が一致 |
-| FR-002 | Native Profile/Bot isolation | Profile session/memory/toolset/MCP/skill/model が境界を越えない |
+| FR-002 | Native Profile/Bot isolation と共有 Wiki | Profile session/運用 memory/toolset/MCP/skill/model は隔離する。許可された Profile のユーザー長期記憶だけを LLM Wiki で検索し、明示ツールで選別済み事実を登録する。会話を自動保存しない |
 | FR-003 | Multiplex routing | Discord channel/thread specificity と fail-closed drift |
 | FR-004 | General routing | self / persistent specialist / delegation / Worker を policy で選択 |
 | FR-005 | Persistent specialist messaging | Desktop Bot Chat continuity と Discord official CLI bridge |
