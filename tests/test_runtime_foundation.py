@@ -10,6 +10,7 @@ import yaml
 
 from runtime.config import (
     RuntimeSettings,
+    list_profile_ids,
     load_toolsets_doc,
     normalize_model_provider,
     parse_custom_providers,
@@ -457,6 +458,40 @@ def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> No
         assert parsed["model"]["provider"] == "opencodex"
         assert parsed["model"]["base_url"] == "http://127.0.0.1:10100/v1"
         assert parsed["model"]["api_mode"] == "codex_responses"
+
+
+def test_write_configs_composes_shared_persona_for_every_installed_soul(tmp_path: Path) -> None:
+    sources = Path(__file__).resolve().parents[1] / "profiles"
+    persona = (sources / "persona.md").read_text(encoding="utf-8").strip()
+    settings = RuntimeSettings(discord_guild_id="guild", general_channel_id="general", calendar_channel_id="calendar")
+
+    write_configs(tmp_path, settings)
+
+    homes = [(tmp_path, "general"), *((tmp_path / "profiles" / name, name) for name in list_profile_ids())]
+    for home, name in homes:
+        deployed = (home / "SOUL.md").read_text(encoding="utf-8")
+        assert deployed.count(persona) == 1
+        assert deployed.endswith((sources / name / "SOUL.md").read_text(encoding="utf-8"))
+
+
+def test_write_configs_refreshes_managed_persona_and_preserves_existing_prompt(tmp_path: Path) -> None:
+    sources = Path(__file__).resolve().parents[1] / "profiles"
+    persona = (sources / "persona.md").read_text(encoding="utf-8").strip()
+    target = tmp_path / "profiles" / "calendar" / "SOUL.md"
+    target.parent.mkdir(parents=True)
+    body = "# Calendar with local instructions\n\nPreserve this operator-edited profile prompt.\n"
+    target.write_text(body, encoding="utf-8")
+    settings = RuntimeSettings(discord_guild_id="guild", general_channel_id="general", calendar_channel_id="calendar")
+
+    write_configs(tmp_path, settings)
+    deployed = target.read_text(encoding="utf-8")
+    assert deployed.endswith(body)
+    target.write_text(deployed.replace(persona, "Prior shared persona"), encoding="utf-8")
+
+    write_configs(tmp_path, settings)
+    assert target.read_text(encoding="utf-8") == deployed
+    write_configs(tmp_path, settings)
+    assert target.read_text(encoding="utf-8") == deployed
 
 
 def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:

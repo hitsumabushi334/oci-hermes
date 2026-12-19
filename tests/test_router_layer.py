@@ -40,14 +40,15 @@ def _config(**overrides) -> RouterConfig:
     return RouterConfig(**values)
 
 
-def test_shipped_router_config_uses_jev_with_general_fallback_threshold() -> None:
+def test_shipped_router_config_uses_gemini_with_general_fallback_threshold() -> None:
     config = load_router_config()
 
-    assert config.model == "jev-latest"
+    assert config.provider == "gemini"
+    assert config.model == "gemini-decision-2"
     assert config.threshold == pytest.approx(0.6)
     assert config.caller_profile == "router"
     assert config.entry_profile == "general"
-    assert config.api_key_env == "TYPESAFE_API_KEY"
+    assert config.api_key_env == "GEMINI_API_KEY"
     assert 0 < config.timeout_seconds <= 3.0
     assert "general" in config.candidates
     assert {"calendar", "mail", "worker"} <= set(config.candidates)
@@ -193,8 +194,10 @@ def test_typesafe_client_sends_choice_question_and_reads_probabilities() -> None
     assert question["criteria"] == {"calendar": "予定", "general": "不明"}
 
 
-def test_typesafe_client_requires_api_key_from_environment(monkeypatch) -> None:
+def test_typesafe_client_requires_api_key_from_environment(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    path = tmp_path / "router.yml"
+    path.write_text("provider: typesafe\n", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="TYPESAFE_API_KEY"):
-        TypeSafeJevClient.from_environment(load_router_config())
+        TypeSafeJevClient.from_environment(load_router_config(path))

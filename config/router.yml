@@ -1,5 +1,6 @@
-model: jev-latest
-api_key_env: TYPESAFE_API_KEY
+provider: gemini
+model: gemini-decision-2
+api_key_env: GEMINI_API_KEY
 initial_threshold: 0.6
 switch_threshold: 0.8
 domain_change_threshold: 0.8

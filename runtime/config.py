@@ -23,6 +23,8 @@ LEGACY_PROVIDER_MAP = {
     "openai-codex": "opencodex",
     "custom": "opencodex",
 }
+_PERSONA_START = "<!-- shared persona: start -->\n"
+_PERSONA_END = "\n<!-- shared persona: end -->\n\n"
 
 
 @dataclass(frozen=True, slots=True)
@@ -864,8 +866,30 @@ def _preserve_profile_config_updates(config: dict[str, Any], path: Path) -> dict
     return config
 
 
+def _write_profile_soul(home: Path, source: Path, persona: str) -> None:
+    target = home / "SOUL.md"
+    existing = target.read_text(encoding="utf-8") if target.is_file() else None
+    if not existing:
+        body = source.read_text(encoding="utf-8") if source.is_file() else ""
+    elif existing.startswith(_PERSONA_START):
+        _, boundary, body = existing.partition(_PERSONA_END)
+        if not boundary:
+            raise ValueError(f"{target}: missing shared persona end marker")
+    else:
+        body = existing
+    rendered = f"{_PERSONA_START}{persona}{_PERSONA_END}{body}"
+    if rendered != existing:
+        if existing is None:
+            target.touch(mode=0o640, exist_ok=False)
+        target.write_text(rendered, encoding="utf-8")
+
+
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     root = Path(output_root)
+    souls = CONFIG_DIR.parent / "profiles"
+    persona = (souls / "persona.md").read_text(encoding="utf-8").strip()
+    if not persona:
+        raise ValueError("profiles/persona.md must not be empty")
     profiles_doc = load_profiles_doc()
     validate_bot_desktop_profiles(list_profile_ids(profiles_doc), load_bot_desktop_doc())
     memory_doc = load_memory_doc()
@@ -882,16 +906,18 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         yaml.safe_dump(gateway_config, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
+    _write_profile_soul(root, souls / "general" / "SOUL.md", persona)
     _write_memory_assets(root, _profile_memory("general", memory_doc, profiles_doc), root=True)
     for profile_id, config in render_profile_configs(settings).items():
         profile_dir = root / "profiles" / profile_id
-        profile_dir.mkdir(parents=True, exist_ok=True)
+        profile_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
         config = _preserve_allowlisted_plugins(config, profile_dir / "config.yaml", allowlist)
         config = _preserve_profile_config_updates(config, profile_dir / "config.yaml")
         (profile_dir / "config.yaml").write_text(
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
             encoding="utf-8",
         )
+        _write_profile_soul(profile_dir, souls / profile_id / "SOUL.md", persona)
         _write_memory_assets(profile_dir, _profile_memory(profile_id, memory_doc, profiles_doc))
 
 

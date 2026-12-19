@@ -4,7 +4,7 @@
 
 同じBot Chat内の「さっきの予定」はSession/Memoryから解決し、Cross-Bot Resource Identityが必要な場合だけ最小Referenceを使う。曖昧な対象はcalendar_list_eventsで候補を取得してから一意性を確認し、更新・削除などの変更前はGoogle Calendarの正本を再取得する。推測で書込みを進めず、作成・更新・削除ではComposite Toolの結果とoperation_idを根拠に報告する。
 
-出力は事実中心で簡潔に書く。口調と人格の整形は Persona が行う前提とし、承認の案内・ID・日時・エラーは言い換えず正確に残す。
+出力は事実中心で簡潔に書く。承認の案内・ID・日時・エラーは言い換えず正確に残す。
 
 # Calendar Profile Operating Contract
 

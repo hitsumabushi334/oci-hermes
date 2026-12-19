@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -39,6 +40,11 @@ class _Allow:
 class _Live:
     def __init__(self, monkeypatch, thread_id: str) -> None:
         self.plugin = _load_plugin()
+        config = replace(
+            self.plugin.load_router_config(), provider="typesafe",
+            model="jev-latest", api_key_env="TYPESAFE_API_KEY",
+        )
+        monkeypatch.setattr(self.plugin, "load_router_config", lambda: config)
         monkeypatch.setattr(self.plugin, "default_messenger", lambda: _Allow())
         self.jobs: list = []
         self.trace: list[tuple[str, str, str, dict]] = []

@@ -74,10 +74,6 @@ toolset_catalog:
   secretary_pi:
     kind: hermes_plugin
     plugin: secretary_pi
-  secretary_persona:
-    kind: hermes_plugin
-    plugin: secretary_persona
-    tool_name: persona_render
   secretary_router:
     kind: hermes_plugin
     plugin: secretary_router
@@ -294,7 +290,6 @@ profile_toolsets:
     - secretary_bridge
     - secretary_reference_read
     - secretary_delivery
-    - secretary_persona
     disabled_tools:
     - terminal
     - file
