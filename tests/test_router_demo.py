@@ -251,6 +251,14 @@ def test_calendar_ipc_narrows_after_a_later_single_event(detail_tool, tmp_path):
     )
     write(detail, listing, (detail_tool, []))
     assert read_events(path, job) == [morning, afternoon]
+    revised = {**afternoon, "title": "合同会社改訂 面接"}
+    write(listing, detail, ("calendar_get_event", [morning]), ("calendar_get_event", [revised]))
+    rows = read_events(path, job)
+    assert rows == [revised, morning]
+    assert store.apply_events(ticket, rows)
+    assert len(store.snapshot(LANE).company_candidates) == 2
+    write(listing, (detail_tool, [{"event_id": []}]))
+    assert read_events(path, job) is None
 
 
 def test_demo_only_keeps_configured_candidates(monkeypatch, tmp_path):

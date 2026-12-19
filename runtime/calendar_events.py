@@ -56,6 +56,7 @@ def read_events(path: Path, job: str) -> list[dict[str, object]] | None:
         return None
     rows: list[dict[str, object]] | None = None
     seen_list = False
+    details: dict[str, dict[str, object]] = {}
     for line in data.splitlines():
         try:
             event = json.loads(line)
@@ -72,6 +73,12 @@ def read_events(path: Path, job: str) -> list[dict[str, object]] | None:
         if tool == "calendar_list_events":
             rows = items
             seen_list = True
-        elif not seen_list or len(items) == 1:
+            details.clear()
+        elif len(items) == 1:
+            event_id = items[0].get("event_id")
+            if not isinstance(event_id, str) or not event_id:
+                return None
+            details[event_id] = items[0]
+        elif not seen_list and not details:
             rows = items
-    return rows
+    return list(details.values()) if details else rows
