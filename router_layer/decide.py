@@ -43,14 +43,20 @@ class _Classifier(Protocol):
     ) -> Mapping[str, float]: ...
 
 
-def _build_state(message: str, conversation_context: str | None) -> str:
+def _build_state(
+    message: str, conversation_context: str | None, supplement: str | None = None
+) -> str:
     """Past turns and the current request in separate sections, never both in one."""
-    if not isinstance(conversation_context, str) or not conversation_context.strip():
+    context = conversation_context.strip() if isinstance(conversation_context, str) else ""
+    if not context and not supplement:
         return str(message)
-    return (
-        f"Recent conversation:\n{conversation_context.strip()}\n"
-        f"Current user request:\n{message}"
-    )
+    sections = []
+    if context:
+        sections.append(f"Recent conversation:\n{context}")
+    if supplement:
+        sections.append(f"Prior dialog state (latest user request takes precedence):\n{supplement}")
+    sections.append(f"Current user request:\n{message}")
+    return "\n".join(sections)
 
 
 def _unit_interval(value: Any) -> float | None:
@@ -154,10 +160,11 @@ def decide(
     config: RouterConfig | None = None,
     conversation_context: str | None = None,
     current_target: str | None = None,
+    supplement: str | None = None,
 ) -> RoutingDecision:
     """``conversation_context`` is the bounded past of the thread, without ``message``."""
     cfg = config or load_router_config()
-    state = _build_state(message, conversation_context)
+    state = _build_state(message, conversation_context, supplement)
 
     if not _SLOTS.acquire(blocking=False):
         return _fallback(cfg, "busy", current_target=current_target)

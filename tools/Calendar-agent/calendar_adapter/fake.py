@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+import json
+from datetime import datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from calendar_tool.models import EventDraft, EventPatch
 
@@ -17,6 +20,39 @@ class FakeCalendarProvider(CalendarProvider):
         self.update_calls = 0
         self.delete_calls = 0
         self.fail_next_create_with_unknown_outcome = False
+
+    @classmethod
+    def from_fixture(
+        cls, path: Path, *, owner_user_id: str, calendar_id: str, now: datetime | None = None
+    ) -> FakeCalendarProvider:
+        timezone = ZoneInfo("Asia/Tokyo")
+        today = (now or datetime.now(timezone)).astimezone(timezone).date()
+        with path.open("rb") as source:
+            data = source.read(32769)
+        if len(data) > 32768:
+            raise ValueError("Calendar fixture exceeds the size limit")
+        fixture = json.loads(data)
+        if not isinstance(fixture, list) or len(fixture) > 100:
+            raise ValueError("Expected a bounded list of fictional Calendar events")
+        provider = cls()
+        for row in fixture:
+            if not isinstance(row, dict) or set(row) != {"day_offset", "start", "end", "title"}:
+                raise ValueError("Invalid Calendar fixture event fields")
+            offset, title = row["day_offset"], row["title"]
+            if type(offset) is not int or not -365 <= offset <= 365:
+                raise ValueError("Invalid Calendar fixture day offset")
+            if not isinstance(title, str) or not title.strip() or len(title) > 200:
+                raise ValueError("Invalid Calendar fixture title")
+            day = today + timedelta(days=offset)
+            start, end = (time.fromisoformat(row[key]) for key in ("start", "end"))
+            if start.tzinfo is not None or end.tzinfo is not None or end <= start:
+                raise ValueError("Invalid Calendar fixture time range")
+            provider.seed_event(
+                owner_user_id=owner_user_id, calendar_id=calendar_id, summary=f"【架空デモ】{title}",
+                start_at=datetime.combine(day, start, timezone),
+                end_at=datetime.combine(day, end, timezone),
+            )
+        return provider
 
     def seed_event(
         self,

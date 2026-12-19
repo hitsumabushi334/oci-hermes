@@ -28,15 +28,29 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
+import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from router_layer import RoutingDecision, load_router_config
-from runtime.router import RouterError, SpecialistMessenger, format_hint_block
+from router_layer import RoutingDecision, dst, load_router_config
+from router_layer.config import demo_enabled
+from router_layer.discord_output import sign_final_chunk
+from router_layer.research_boundary import allows_public_search
+from runtime.calendar_events import read_events
+from runtime.router import (
+    IMAGE_ONLY_MESSAGE,
+    RouterError,
+    SpecialistMessenger,
+    format_hint_block,
+    local_image_paths,
+)
 
 logger = logging.getLogger("oci_hermes.router")
 
@@ -56,6 +70,9 @@ _DISPATCHER: Callable[[Any], None] | None = None
 _JOB_RUNNER: Callable[[Any], None] | None = None
 _STATE_LOCK = threading.Lock()
 _PATH_FORBIDDEN = re.compile(r"(?:;|['\"]|--|/\*|\*/|\x00)")
+_DST = dst.Store(MAX_TRACKED_THREADS)
+_EXTRACTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dialog-state")
+_EXTRACTION_SLOTS = threading.BoundedSemaphore(8)
 
 
 def _validate_state_path(value: str | Path) -> Path:
@@ -326,6 +343,11 @@ class RouteJob:
         decision: RoutingDecision,
         conversation_hint: str | None = None,
         reply_slot: TurnEntry | None = None,
+        ticket: dst.Ticket | None = None,
+        supplement: str | None = None,
+        public_company: str | None = None,
+        clarify_company: bool = False,
+        image_paths: tuple[Path, ...] = (),
     ) -> None:
         self.target = target
         self.message = message
@@ -335,6 +357,11 @@ class RouteJob:
         self.decision = decision
         self.conversation_hint = conversation_hint
         self.reply_slot = reply_slot
+        self.ticket = ticket
+        self.supplement = supplement
+        self.public_company = public_company
+        self.clarify_company = clarify_company
+        self.image_paths = image_paths
 
 
 class BoundedDispatcher:
@@ -387,6 +414,7 @@ def configure(
     _DISPATCHER = dispatcher
     _JOB_RUNNER = job_runner
     if reset_state:
+        _DST.clear()
         with _STATE_LOCK:
             _THREADS.clear()
             store = _state_store()
@@ -397,7 +425,9 @@ def configure(
                     logger.warning("router_state_clear_failed error=%s", type(exc).__name__)
 
 
-def _default_decider(message: str, conversation_context=None, current_target=None) -> RoutingDecision:
+def _default_decider(
+    message: str, conversation_context=None, current_target=None, supplement=None
+) -> RoutingDecision:
     from router_layer import TypeSafeJevClient, decide
 
     config = load_router_config()
@@ -408,6 +438,7 @@ def _default_decider(message: str, conversation_context=None, current_target=Non
         config=config,
         conversation_context=conversation_context,
         current_target=current_target,
+        supplement=supplement,
     )
 
 
@@ -448,24 +479,39 @@ class HermesSendPoster:
     def _run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.run(argv, capture_output=True, check=False, text=True, timeout=60)
 
-    def post(self, *, platform: str, chat_id: str, thread_id: str | None, text: str) -> None:
+    def post(
+        self, *, platform: str, chat_id: str, thread_id: str | None, text: str,
+        profile: str | None = None,
+    ) -> None:
         destination = f"{platform}:{chat_id}:{thread_id}" if thread_id else f"{platform}:{chat_id}"
-        for chunk in _split_for_discord(text):
-            # "--" keeps a body that starts with "-" from being parsed as an option.
-            result = self._runner([self.hermes_bin, "send", "--to", destination, "--", chunk])
-            returncode = getattr(result, "returncode", 0)
-            if returncode != 0:
-                raise RuntimeError(f"hermes send exited with {returncode}")
+        chunks = _split_for_discord(text)
+        if platform == "discord" and profile is not None:
+            chunks = sign_final_chunk(chunks, profile=profile, limit=DISCORD_CHUNK_CHARS)
+        for chunk in chunks:
+            for attempt in (1, 2):
+                try:
+                    # "--" keeps a body that starts with "-" from being parsed as an option.
+                    result = self._runner([self.hermes_bin, "send", "--to", destination, "--", chunk])
+                    returncode = getattr(result, "returncode", 0)
+                    if returncode != 0:
+                        raise RuntimeError(f"hermes send exited with {returncode}")
+                    break
+                except Exception:
+                    if attempt == 2:
+                        raise
 
 
-def _post_with_retry(poster: Any, job: RouteJob, text: str) -> bool:
-    for attempt in (1, 2):
+def _post_with_retry(poster: Any, job: RouteJob, text: str, profile: str | None = None) -> bool:
+    native = isinstance(poster, HermesSendPoster)
+    options = {"profile": profile} if native else {}
+    for attempt in ((1,) if native else (1, 2)):
         try:
             poster.post(
                 platform=job.platform,
                 chat_id=job.chat_id,
                 thread_id=job.thread_id,
                 text=text,
+                **options,
             )
             return True
         except Exception as exc:
@@ -476,6 +522,41 @@ def _post_with_retry(poster: Any, job: RouteJob, text: str) -> bool:
                 type(exc).__name__,
             )
     return False
+
+
+def _send_to_specialist(job: RouteJob, messenger: Any) -> dict[str, Any]:
+    args: dict[str, Any] = {
+        "target": job.target, "message": job.message, "classification": ROUTED_CLASSIFICATION,
+        "conversation_hint": job.conversation_hint,
+    }
+    if job.supplement:
+        args["supplement"] = job.supplement
+    if job.public_company is not None:
+        args["public_search_company"] = job.public_company
+    if job.image_paths:
+        args["image_paths"] = job.image_paths
+    if job.target != "calendar" or job.ticket is None:
+        return messenger.send(**args)
+    try:
+        directory = tempfile.TemporaryDirectory(prefix="hermes-calendar-events-")
+    except OSError as exc:
+        logger.warning("calendar_event_ipc_failed error=%s", type(exc).__name__)
+        return messenger.send(**args)
+    with directory as path:
+        file = Path(path) / "events.jsonl"
+        try:
+            file.touch(mode=0o600, exist_ok=False)
+        except OSError as exc:
+            logger.warning("calendar_event_ipc_failed error=%s", type(exc).__name__)
+            return messenger.send(**args)
+        job_id = uuid.uuid4().hex
+        result = messenger.send(**args, calendar_event_file=file, calendar_job_id=job_id)
+        try:
+            if (events := read_events(file, job_id)) is not None:
+                _DST.apply_events(job.ticket, events)
+        except OSError as exc:
+            logger.warning("calendar_event_ipc_failed error=%s", type(exc).__name__)
+        return result
 
 
 def run_job(
@@ -491,25 +572,30 @@ def run_job(
     reported to the user instead of being handed back (that could run twice).
     """
     started = time.monotonic()
+    if job.clarify_company:
+        text = "会社の候補が複数あります。調べる会社名を教えてください。"
+        _fill_reply(job, text)
+        if poster is not None:
+            _post_with_retry(poster, job, text)
+        return
     try:
-        result = (messenger or default_messenger()).send(
-            target=job.target,
-            message=job.message,
-            classification=ROUTED_CLASSIFICATION,
-            conversation_hint=job.conversation_hint,
-        )
+        result = _send_to_specialist(job, messenger or default_messenger())
     except Exception as exc:
         result = {"success": False, "status": f"error:{type(exc).__name__}", "output": ""}
 
     status = str(result.get("status") or ("completed" if result.get("success") else "failed"))
+    profile = None
     if result.get("success"):
         output = str(result.get("output") or "")
+        if output.strip() in ("", "[SILENT]"):
+            return
         _fill_reply(job, output)
         text = renderer.render(output) if renderer is not None else output
+        profile = job.target.replace("_", " ").title()
     else:
         text = f"{job.target} への依頼は完了しませんでした（status={status}）。"
 
-    posted = poster is not None and _post_with_retry(poster, job, text)
+    posted = poster is not None and _post_with_retry(poster, job, text, profile)
     logger.info(
         "router_job target=%s status=%s posted=%s duration_ms=%d",
         job.target,
@@ -659,9 +745,15 @@ def _route(
     context: str | None,
     current: str | None,
     config: Any,
+    ticket: dst.Ticket | None = None,
+    previous: dst.State | None = None,
+    image_paths: tuple[Path, ...] = (),
 ) -> dict[str, str] | None:
+    options = {}
+    if previous is not None and (supplement := dst.supplements(previous, message, "jev")):
+        options["supplement"] = supplement
     decision = (_DECIDER or _default_decider)(
-        message, conversation_context=context, current_target=current
+        message, conversation_context=context, current_target=current, **options
     )
     target = decision.target
     if target == config.entry_profile:
@@ -681,6 +773,18 @@ def _route(
 
     switched = target != current
     hint = _build_handoff(context, key) if switched else None
+    supplement = dst.supplements(previous, message, target) if previous is not None else None
+    public_company = None
+    clarify_company = False
+    if demo_enabled() and target == "researcher":
+        names = dst.requested_companies(message)
+        if supplement is not None and previous is not None:
+            names = tuple(item.name for item in previous.company_candidates)
+        clarify_company = len(names) > 1 or (
+            not names and previous is not None and dst.can_use_prior_company(message)
+            and len(previous.company_candidates) > 1
+        )
+        public_company = names[0] if len(names) == 1 else ""
     with _STATE_LOCK:
         state = _thread_state(key, config)
         slot = TurnEntry("assistant", target, None, max_chars=config.handoff_max_chars)
@@ -695,6 +799,11 @@ def _route(
             decision=decision,
             conversation_hint=hint,
             reply_slot=slot,
+            ticket=ticket,
+            supplement=supplement,
+            public_company=public_company,
+            clarify_company=clarify_company,
+            image_paths=image_paths,
         )
     )
     with _STATE_LOCK:
@@ -723,20 +832,61 @@ def _await_general_reply(key: tuple[str, str, str], config: Any, given: str, hin
         )
 
 
+def _schedule_extraction(ticket: dst.Ticket, message: str) -> None:
+    if not _EXTRACTION_SLOTS.acquire(blocking=False):
+        return
+
+    def extract() -> None:
+        try:
+            _DST.apply_user(ticket, dst.extract_user_patch(message, ticket.received_at))
+        except Exception as exc:  # noqa: BLE001 - extraction is best-effort
+            logger.warning("router_dialog_extraction_failed error=%s", type(exc).__name__)
+
+    try:
+        future = _EXTRACTOR.submit(extract)
+    except RuntimeError:
+        _EXTRACTION_SLOTS.release()
+    else:
+        future.add_done_callback(lambda _: _EXTRACTION_SLOTS.release())
+
+
+def _admitted_images(media: dict[str, Any]) -> tuple[Path, ...]:
+    candidates = []
+    for field in ("image_paths", "media_paths", "media_urls", "attachments"):
+        values = media.get(field)
+        if not isinstance(values, (tuple, list)):
+            continue
+        for value in values:
+            if field == "attachments" and isinstance(value, dict):
+                value = value.get("local_path") or value.get("path")
+            candidates.append(value)
+    return local_image_paths(candidates)
+
+
 def _post_gateway_admission(
-    *, session_key, platform, source, message_id=None, text="", **_
+    *, session_key, platform, source, message_id=None, text="", **media
 ) -> dict[str, str] | None:
     del message_id
     recorded: tuple[tuple[str, str, str], Any, str] | None = None
     try:
         if not isinstance(source, dict) or source.get("profile") != "general":
             return None
-        message = text
-        if not isinstance(message, str) or not message.strip():
+        images = _admitted_images(media)
+        # Hermes' --image is single-valued; let General keep all the attachments.
+        if len(images) > 1:
             return None
+        if not isinstance(text, str) or (not text.strip() and not images):
+            return None
+        message = text if text.strip() else IMAGE_ONLY_MESSAGE
 
         config = load_router_config()
         key = _history_key(platform, source.get("chat_id"), session_key)
+        ticket, previous = None, None
+        owner = source.get("user_id")
+        if demo_enabled() and isinstance(owner, str) and owner and key[1]:
+            lane = (owner, key[0], key[1], str(source.get("thread_id") or key[1]))
+            ticket, previous = _DST.begin(lane, datetime.now(dst.JST), message)
+            _schedule_extraction(ticket, message)
         with _STATE_LOCK:
             state = _thread_state(key, config)
             current = state.current_target
@@ -745,7 +895,9 @@ def _post_gateway_admission(
             context = _build_conversation_context(state, config)
             state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
         recorded = (key, config, message)
-        result = _route(key, source, message, context, current, config)
+        if current not in config.candidates:
+            current = None
+        result = _route(key, source, message, context, current, config, ticket, previous, image_paths=images)
     except RouterError as exc:
         logger.info("router_fallback reason=policy_denied error=%s", type(exc).__name__)
         result = None
@@ -828,7 +980,19 @@ def _post_llm_call(**kwargs: Any) -> None:
     return None
 
 
+def _pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
+    company = os.getenv("HERMES_ROUTER_PUBLIC_COMPANY")
+    if company is None or allows_public_search(kwargs.get("tool_name"), kwargs.get("args"), company):
+        return None
+    return {
+        "action": "block",
+        "message": "検索は公開社名と製品・公式サイトの語だけを指定してください。"
+                   "会社名が特定できないときは質問してください。",
+    }
+
+
 def register(ctx) -> None:
     ctx.register_hook("post_gateway_admission", _post_gateway_admission)
     ctx.register_hook("pre_llm_call", _pre_llm_call)
     ctx.register_hook("post_llm_call", _post_llm_call)
+    ctx.register_hook("pre_tool_call", _pre_tool_call)

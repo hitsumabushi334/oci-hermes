@@ -133,6 +133,41 @@ class _Messenger:
         return self.result
 
 
+def test_admitted_image_only_post_reaches_specialist_without_paths_in_classifier(tmp_path) -> None:
+    plugin = _load_plugin("secretary_router")
+    hook, jobs, decided = _hook(plugin, decision=_decision("calendar"))
+    image = tmp_path / "calendar photo.png"
+    image.touch()
+
+    assert hook(
+        **_event(""),
+        image_paths=[image],
+        media_paths=[str(tmp_path / "missing.png")],
+        media_urls=[image.as_uri(), "https://example.invalid/photo.png"],
+        attachments=[{"local_path": str(image)}],
+    ) == {"action": "handled"}
+
+    [job] = jobs
+    assert decided == [plugin.IMAGE_ONLY_MESSAGE]
+    messenger = _Messenger({"success": True, "output": "予定"})
+    plugin.run_job(job, messenger=messenger)
+    [call] = messenger.calls
+    assert call["image_paths"] == (image.resolve(),)
+
+
+def test_unsupported_image_only_posts_stay_with_general(tmp_path) -> None:
+    plugin = _load_plugin("secretary_router")
+    hook, jobs, decided = _hook(plugin, decision=_decision("calendar"))
+    image, other = tmp_path / "first.png", tmp_path / "second.png"
+    image.touch()
+    other.touch()
+
+    assert hook(**_event(""), media_urls=["https://example.invalid/photo.png", "file://remote/photo.png"]) is None
+    assert hook(**_event(""), media_paths=[image, other]) is None
+    assert decided == []
+    assert jobs == []
+
+
 class _Renderer:
     def render(self, text: str) -> str:
         return "［整形］" + text
