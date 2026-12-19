@@ -125,7 +125,8 @@ def test_research_period_without_a_company_reference_is_not_a_calendar_scope():
 @pytest.mark.parametrize(
     "suffix",
     ("", "について調べて", "の主力製品を調べて", "を調べて", "は有名ですか",
-     "が対象です", "に関する情報", "で検索して", "と比較して", "を"),
+     "が対象です", "に関する情報", "で検索して", "と比較して", "を",
+     "の正しい製品情報を教えて", "の最新の事業概要を知りたい"),
 )
 def test_research_request_extracts_company_without_the_clause(suffix):
     company = "株式会社アストロン"
