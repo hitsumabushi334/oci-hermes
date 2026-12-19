@@ -27,8 +27,8 @@ _COMPANY_SUFFIX = re.compile(
 )
 _CORRECTION = re.compile(r"訂正|ではなく|じゃなく|会社名(?:は|を)|別の会社|変更|違う")
 _COMPANY_REFERENCE = re.compile(r"(?:その|あの|同じ|さっきの|先ほどの)(?:会社|企業)|同社")
-_CALENDAR_CONTEXT = re.compile(r"予定|日程|面接|面談|会議|空き|カレンダー")
-_RESEARCH_CONTEXT = re.compile(r"製品|サービス|出典|発表|公開|発売|事業|売上|検索")
+_CALENDAR_CONTEXT = re.compile(r"予定|日程|面接|面談|会議|空き|スケジュール|カレンダー")
+_RESEARCH_CONTEXT = re.compile(r"製品|サービス|出典|発表|公開|発売|事業|売上")
 _REPLACES = re.compile(r"ではなく|じゃなく")
 _EVENT_FIELDS = ("event_id", "reference_id", "title", "start_jst", "end_jst")
 

@@ -105,6 +105,32 @@ def test_new_calendar_scope_keeps_an_explicit_time_filter():
     assert dst.extract_user_patch("来週の午前", NOW) == {"target_date_jst": None, "time_filter": "午前"}
 
 
+@pytest.mark.parametrize("text", [
+    "明後日の午前の面接予定を検索して",
+    "明後日の午前のその会社のスケジュールを調べて",
+    "明後日の午前を検索して",
+])
+def test_calendar_search_uses_new_date_and_passes_new_company_to_researcher(text):
+    store = dst.Store()
+    original = "明日の午後の面接"
+    first, _ = store.begin(LANE, NOW, original)
+    assert store.apply_user(first, dst.extract_user_patch(original, NOW))
+    assert store.apply_events(first, [row("株式会社旧名 面接")])
+
+    second, before = store.begin(LANE, NOW, text)
+    assert dst.supplements(before, text, "calendar") is None
+    assert store.apply_user(second, dst.extract_user_patch(text, NOW))
+    new_event = row("株式会社新名 面接", 10)
+    new_event["start_jst"] = "2026-12-25T10:00:00+09:00"
+    new_event["end_jst"] = "2026-12-25T10:30:00+09:00"
+    assert store.apply_events(second, [new_event])
+    state = store.snapshot(LANE)
+    assert (state.target_date_jst, state.time_filter) == ("2026-12-25", "午前")
+    assert dst.supplements(state, "その会社が先月発表した主力製品を検索して", "researcher") == (
+        "公開社名: 株式会社新名"
+    )
+
+
 @pytest.mark.parametrize("reference", ["その会社", "同社", "さっきの会社"])
 def test_research_period_does_not_change_calendar_or_lose_company(reference):
     store = dst.Store()
