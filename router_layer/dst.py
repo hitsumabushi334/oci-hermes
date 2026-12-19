@@ -26,7 +26,9 @@ _COMPANY_SUFFIX = re.compile(
     r"|(?<![ぁ-ゖ])[はがをのでにと](?=\Z)"
 )
 _CORRECTION = re.compile(r"訂正|ではなく|じゃなく|会社名(?:は|を)|別の会社|変更|違う")
-_COMPANY_REFERENCE = re.compile(r"(?:その|あの|同じ)(?:会社|企業)")
+_COMPANY_REFERENCE = re.compile(r"(?:その|あの|同じ|さっきの|先ほどの)(?:会社|企業)|同社")
+_CALENDAR_CONTEXT = re.compile(r"予定|日程|面接|面談|会議|空き|カレンダー")
+_RESEARCH_CONTEXT = re.compile(r"製品|サービス|出典|発表|公開|発売|事業|売上|検索")
 _REPLACES = re.compile(r"ではなく|じゃなく")
 _EVENT_FIELDS = ("event_id", "reference_id", "title", "start_jst", "end_jst")
 
@@ -93,27 +95,34 @@ def is_company_reference(text: str) -> bool:
     return bool(_COMPANY_REFERENCE.search(text))
 
 
+def _calendar_scope(text: str) -> tuple[str | None, str | None]:
+    if _RESEARCH_CONTEXT.search(text) or (
+        is_company_reference(text) and not _CALENDAR_CONTEXT.search(text)
+    ):
+        return None, None
+    days, periods = _DAY.findall(text), _PERIOD.findall(text)
+    return days[-1] if days else None, periods[-1] if periods else None
+
+
 def can_use_prior_company(text: str) -> bool:
-    return is_company_reference(text) and not (_company_update(text) or _DAY.search(text) or _PERIOD.search(text))
+    return is_company_reference(text) and not (_company_update(text) or any(_calendar_scope(text)))
 
 
 def extract_user_patch(text: str, received_at: datetime) -> dict[str, object]:
     patch: dict[str, object] = {}
-    day = _DAY.findall(text)
-    if day:
-        last = day[-1]
+    day, period = _calendar_scope(text)
+    if day is not None:
         relative = {"今日": 0, "明日": 1, "明後日": 2}
         try:
             target = (
-                received_at.astimezone(JST).date() + timedelta(days=relative[last])
-                if last in relative else date.fromisoformat(last) if "-" in last else None
+                received_at.astimezone(JST).date() + timedelta(days=relative[day])
+                if day in relative else date.fromisoformat(day) if "-" in day else None
             )
             patch["target_date_jst"] = target.isoformat() if target is not None else None
         except ValueError:
             patch["target_date_jst"] = None
-    period = _PERIOD.findall(text)
-    if period:
-        patch["time_filter"] = None if period[-1] == "終日" else period[-1]
+    if period is not None:
+        patch["time_filter"] = None if period == "終日" else period
     if _company_update(text):
         patch["company_candidates"] = tuple(
             Company(name, "user", "confirmed") for name in requested_companies(text)[:10]
@@ -179,10 +188,11 @@ class Store:
             ticket = Ticket(lane, self._turn, previous.version, received_at)
             current = previous
             explicit_company = _company_update(text)
-            if _DAY.search(text):
+            day, period = _calendar_scope(text)
+            if day is not None:
                 current = replace(current, target_date_jst=None, time_filter=None, event_refs=(),
                                   company_candidates=())
-            elif _PERIOD.search(text):
+            elif period is not None:
                 current = replace(current, time_filter=None, company_candidates=tuple(
                     company for company in current.company_candidates if company.confidence == "confirmed"
                 ))
@@ -262,9 +272,10 @@ class Store:
 def supplements(state: State, text: str, target: str) -> str | None:
     lines = []
     if target in ("jev", "calendar"):
-        if state.target_date_jst and not _DAY.search(text):
+        day, period = _calendar_scope(text)
+        if state.target_date_jst and day is None:
             lines.append(f"対象日 (JST): {state.target_date_jst}")
-        if state.time_filter and not (_DAY.search(text) or _PERIOD.search(text)):
+        if state.time_filter and day is None and period is None:
             lines.append(f"時間帯: {state.time_filter}")
     if target == "jev" and can_use_prior_company(text) and state.company_candidates:
         lines.append("会社参照: " + ("候補複数" if len(state.company_candidates) > 1 else "候補1件"))

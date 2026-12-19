@@ -105,6 +105,23 @@ def test_new_calendar_scope_keeps_an_explicit_time_filter():
     assert dst.extract_user_patch("来週の午前", NOW) == {"target_date_jst": None, "time_filter": "午前"}
 
 
+@pytest.mark.parametrize("reference", ["その会社", "同社", "さっきの会社"])
+def test_research_period_does_not_change_calendar_or_lose_company(reference):
+    store = dst.Store()
+    first, _ = store.begin(LANE, NOW, "明日の午後の面接")
+    assert store.apply_user(first, dst.extract_user_patch("明日の午後の面接", NOW))
+    assert store.apply_events(first, [row("株式会社サンプル 面接")])
+    text = f"{reference}が先月の午前に発表した主力製品を調べて"
+    _, before = store.begin(LANE, NOW, text)
+    assert dst.extract_user_patch(text, NOW) == {}
+    assert store.snapshot(LANE) == replace(before, turn=before.turn + 1)
+    assert dst.supplements(before, text, "researcher") == "公開社名: 株式会社サンプル"
+
+
+def test_research_period_without_a_company_reference_is_not_a_calendar_scope():
+    assert dst.extract_user_patch("来月発売の主力製品を調べて", NOW) == {}
+
+
 @pytest.mark.parametrize(
     "suffix",
     ("", "について調べて", "の主力製品を調べて", "を調べて", "は有名ですか",
