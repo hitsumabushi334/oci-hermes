@@ -100,6 +100,7 @@ def test_company_extraction_preserves_internal_kana_and_multiple_names():
     assert dst.company_names("株式会社ほけんの窓口と合同会社とまとを調べて") == (
         "株式会社ほけんの窓口", "合同会社とまと",
     )
+    assert allows_public_search("web_search", {"query": "合同会社とまと 公式"}, "合同会社とまと")
     assert dst.requested_companies("その会社について調べて") == ()
 
 
