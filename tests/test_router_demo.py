@@ -226,6 +226,33 @@ def test_specialist_messenger_passes_ipc_only_to_intended_child(tmp_path):
     assert calls[1]["child_env"] == {"HERMES_ROUTER_PUBLIC_COMPANY": ""}
 
 
+@pytest.mark.parametrize("detail_tool", ["calendar_get_event", "calendar_resolve_reference"])
+def test_calendar_ipc_narrows_after_a_later_single_event(detail_tool, tmp_path):
+    path = tmp_path / "events.jsonl"
+    job = "job"
+    morning = row("株式会社午前テスト 面接", 10)
+    afternoon = row("合同会社午後テスト 面接")
+
+    def write(*calls):
+        path.write_text("".join(
+            json.dumps({"job_id": job, "tool": tool, "events": events}) + "\n" for tool, events in calls
+        ), encoding="utf-8")
+
+    listing = ("calendar_list_events", [morning, afternoon])
+    detail = (detail_tool, [afternoon])
+    write(listing, detail)
+    rows = read_events(path, job)
+    assert rows == [afternoon]
+    store = dst.Store()
+    ticket, _ = store.begin(LANE, NOW)
+    assert store.apply_events(ticket, rows)
+    assert dst.supplements(store.snapshot(LANE), "その会社の主力製品は？", "researcher") == (
+        "公開社名: 合同会社午後テスト"
+    )
+    write(detail, listing, (detail_tool, []))
+    assert read_events(path, job) == [morning, afternoon]
+
+
 def test_demo_only_keeps_configured_candidates(monkeypatch, tmp_path):
     path = tmp_path / "router.yml"
     path.write_text("candidates: {general: General, calendar: Calendar, mail: Mail}", encoding="utf-8")

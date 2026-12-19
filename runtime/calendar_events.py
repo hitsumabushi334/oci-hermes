@@ -72,6 +72,6 @@ def read_events(path: Path, job: str) -> list[dict[str, object]] | None:
         if tool == "calendar_list_events":
             rows = items
             seen_list = True
-        elif not seen_list:
+        elif not seen_list or len(items) == 1:
             rows = items
     return rows
