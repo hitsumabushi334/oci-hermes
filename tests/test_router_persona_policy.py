@@ -136,17 +136,18 @@ def test_persona_service_model_resolves_through_the_provider_registry() -> None:
     }
 
 
-def test_briefing_can_call_persona_render_before_scheduled_delivery() -> None:
+def test_briefing_does_not_render_replies_through_persona() -> None:
     toolsets = _load("config/toolsets.yml")
 
-    assert toolsets["toolset_catalog"]["secretary_persona"]["plugin"] == "secretary_persona"
-    assert "secretary_persona" in toolsets["profile_toolsets"]["briefing"]["allow"]
+    assert "secretary_persona" not in toolsets["toolset_catalog"]
+    assert "secretary_persona" not in toolsets["profile_toolsets"]["briefing"]["allow"]
 
 
-def test_router_and_persona_plugins_are_enabled_in_gateway_config() -> None:
+def test_router_but_not_persona_is_enabled_in_gateway_config() -> None:
     from runtime.config import RuntimeSettings, render_gateway_config
 
     gateway = render_gateway_config(RuntimeSettings(discord_guild_id="g", general_channel_id="c", calendar_channel_id="k"))
 
     assert "secretary_router" in gateway["plugins"]["enabled"]
-    assert "secretary_persona" in gateway["plugins"]["enabled"]
+    assert "secretary_persona" not in gateway["plugins"]["enabled"]
+    assert _load("config/models.yml")["service_models"]["approval_reviewer"]["default_alias"] == "opencodex-gemini-flash@1"

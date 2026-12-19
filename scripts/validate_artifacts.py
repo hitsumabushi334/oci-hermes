@@ -155,6 +155,9 @@ def _validate_string_list(value: Any, path: str, errors: list[str]) -> list[str]
 def validate_profiles(
     root: Path, profiles_doc: dict[str, Any], errors: list[str]
 ) -> set[str]:
+    persona = root / "profiles" / "persona.md"
+    if not persona.is_file() or not persona.read_text(encoding="utf-8").strip():
+        add_error(errors, "profiles/persona.md", "must be a non-empty shared persona")
     _reject_forbidden_fields(profiles_doc, "config/profiles.yml", errors)
     if profiles_doc.get("registry_version") != 3:
         add_error(errors, "config/profiles.yml.registry_version", "must equal 3")

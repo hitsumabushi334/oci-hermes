@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import base64
+import mimetypes
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .config import RouterConfig
+
+_MAX_INLINE_IMAGE_BYTES = 14 * 1024 * 1024
+_GEMINI_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif", "image/gif", "image/bmp", "image/tiff"}
 
 
 def _field(value: Any, name: str) -> Any:
@@ -17,10 +23,35 @@ def _field(value: Any, name: str) -> Any:
 
 @dataclass(frozen=True)
 class ClassifierAnswer:
-    """One System One request: the route choice distribution and an optional noul."""
+    """The route choice distribution and an optional domain-change noul."""
 
     probabilities: Mapping[str, Any]
     domain_change: Any = None
+
+
+def _questions(
+    question_id: str, domain_id: str, candidates: Mapping[str, str],
+    instructions: str, domain_instructions: str | None,
+) -> dict[str, Any]:
+    questions: dict[str, Any] = {
+        question_id: {"type": "choice", "instructions": instructions, "criteria": dict(candidates)}
+    }
+    if domain_instructions:
+        questions[domain_id] = {"type": "noul", "instructions": domain_instructions}
+    return questions
+
+
+def _answer(response: Any, question_id: str, domain_id: str | None) -> ClassifierAnswer:
+    answers = _field(response, "answers")
+    if not isinstance(answers, Mapping):
+        return ClassifierAnswer({})
+    probabilities = _field(answers.get(question_id), "probabilities")
+    return ClassifierAnswer(
+        probabilities={str(key): value for key, value in probabilities.items()}
+        if isinstance(probabilities, Mapping)
+        else {},
+        domain_change=_field(answers.get(domain_id), "noul") if domain_id is not None else None,
+    )
 
 
 class TypeSafeJevClient:
@@ -67,31 +98,89 @@ class TypeSafeJevClient:
         candidates: Mapping[str, str],
         instructions: str,
         domain_change_instructions: str | None = None,
+        image_paths: Sequence[str | Path] = (),
     ) -> ClassifierAnswer:
-        questions: dict[str, Any] = {
-            self.question_id: {
-                "type": "choice",
-                "instructions": instructions,
-                "criteria": dict(candidates),
-            }
-        }
-        if domain_change_instructions:
-            # Same request as the choice: no extra round trip for sticky routing.
-            questions[self.domain_question_id] = {
-                "type": "noul",
-                "instructions": domain_change_instructions,
-            }
-        response = self._sdk.system_one(model=self.model, state=state, questions=questions)
-        answers = _field(response, "answers")
-        if not isinstance(answers, Mapping):
-            answers = {}
-        probabilities = _field(answers.get(self.question_id), "probabilities")
-        domain_change = None
-        if domain_change_instructions:
-            domain_change = _field(answers.get(self.domain_question_id), "noul")
-        return ClassifierAnswer(
-            probabilities={str(key): value for key, value in probabilities.items()}
-            if isinstance(probabilities, Mapping)
-            else {},
-            domain_change=domain_change,
+        del image_paths  # System One does not interpret images.
+        questions = _questions(
+            self.question_id, self.domain_question_id, candidates, instructions, domain_change_instructions
         )
+        response = self._sdk.system_one(model=self.model, state=state, questions=questions)
+        return _answer(response, self.question_id, self.domain_question_id if domain_change_instructions else None)
+
+
+def _gemini_input(state: str, image_paths: Sequence[str | Path]) -> str | list[dict[str, str]]:
+    parts = [{"type": "text", "text": state}]
+    remaining = _MAX_INLINE_IMAGE_BYTES
+    for value in image_paths:
+        path = Path(value)
+        mime_type = mimetypes.guess_type(path)[0] or "image/jpeg"
+        if mime_type not in _GEMINI_IMAGE_TYPES or not path.is_file():
+            continue
+        try:
+            with path.open("rb") as file:
+                data = file.read(remaining + 1)
+        except OSError:
+            continue
+        if not data or len(data) > remaining:
+            continue
+        remaining -= len(data)
+        parts.append({
+            "type": "image",
+            "data": base64.b64encode(data).decode("ascii"),
+            "mime_type": mime_type,
+            "resolution": "low",
+        })
+    return parts if len(parts) > 1 else state
+
+
+class GeminiDecisionClient:
+    """Google Decisions choice and optional domain-change evaluation."""
+
+    def __init__(self, *, model: str, sdk_client: Any) -> None:
+        self.model = model
+        self._sdk = sdk_client
+
+    @classmethod
+    def from_environment(cls, config: RouterConfig) -> GeminiDecisionClient:
+        api_key = os.getenv(config.api_key_env, "").strip() or os.getenv("GOOGLE_API_KEY", "").strip()
+        if not api_key:
+            raise RuntimeError(f"{config.api_key_env} or GOOGLE_API_KEY is required")
+        try:
+            from google import genai
+        except ImportError:
+            raise RuntimeError("Gemini Decisions requires google-genai>=3.2") from None
+        sdk = genai.Client(
+            api_key=api_key,
+            vertexai=False,
+            http_options={
+                "api_version": "v1beta",
+                "timeout": round(config.timeout_seconds * 1000),
+                "retry_options": {"attempts": 1},
+            },
+        )
+        return cls(model=config.model, sdk_client=sdk)
+
+    def classify(self, *, state: str, candidates: Mapping[str, str], instructions: str) -> dict[str, Any]:
+        return dict(self.classify_route(state=state, candidates=candidates, instructions=instructions).probabilities)
+
+    def classify_route(
+        self,
+        *,
+        state: str,
+        candidates: Mapping[str, str],
+        instructions: str,
+        domain_change_instructions: str | None = None,
+        image_paths: Sequence[str | Path] = (),
+    ) -> ClassifierAnswer:
+        questions = _questions("route", "domain_change", candidates, instructions, domain_change_instructions)
+        response = self._sdk.decisions.create(
+            model=self.model, input=_gemini_input(state, image_paths), questions=questions
+        )
+        # Routing uses the full distribution, not the selected choice or its confidence.
+        return _answer(response, "route", "domain_change" if domain_change_instructions else None)
+
+
+def classifier_from_environment(config: RouterConfig) -> GeminiDecisionClient | TypeSafeJevClient:
+    if config.provider == "typesafe":
+        return TypeSafeJevClient.from_environment(config)
+    return GeminiDecisionClient.from_environment(config)

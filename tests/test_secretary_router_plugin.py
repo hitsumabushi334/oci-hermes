@@ -57,7 +57,7 @@ def _hook(plugin, *, decision=None, error: Exception | None = None):
     jobs: list = []
     decided: list[str] = []
 
-    def decider(message, conversation_context=None, current_target=None):
+    def decider(message, conversation_context=None, current_target=None, image_paths=()):
         decided.append(message)
         if error is not None:
             raise error
@@ -168,11 +168,6 @@ def test_unsupported_image_only_posts_stay_with_general(tmp_path) -> None:
     assert jobs == []
 
 
-class _Renderer:
-    def render(self, text: str) -> str:
-        return "［整形］" + text
-
-
 class _Poster:
     def __init__(self) -> None:
         self.posts: list[tuple] = []
@@ -181,7 +176,7 @@ class _Poster:
         self.posts.append((platform, chat_id, thread_id, text))
 
 
-def test_run_job_sends_as_router_renders_and_posts_to_origin_thread() -> None:
+def test_run_job_sends_as_router_and_posts_verbatim_to_origin_thread() -> None:
     plugin = _load_plugin("secretary_router")
     messenger = _Messenger({"success": True, "status": "completed", "output": "10:00 定例会議", "error": None})
     poster = _Poster()
@@ -194,12 +189,12 @@ def test_run_job_sends_as_router_renders_and_posts_to_origin_thread() -> None:
         decision=_decision("calendar"),
     )
 
-    plugin.run_job(job, messenger=messenger, renderer=_Renderer(), poster=poster)
+    plugin.run_job(job, messenger=messenger, poster=poster)
 
     [call] = messenger.calls
     assert call["target"] == "calendar"
     assert call["message"] == "明日の予定"
-    assert poster.posts == [("discord", "general-1", "thread-9", "［整形］10:00 定例会議")]
+    assert poster.posts == [("discord", "general-1", "thread-9", "10:00 定例会議")]
 
 
 def test_run_job_reports_specialist_failure_factually() -> None:
@@ -217,7 +212,7 @@ def test_run_job_reports_specialist_failure_factually() -> None:
         decision=_decision("mail"),
     )
 
-    plugin.run_job(job, messenger=messenger, renderer=_Renderer(), poster=poster)
+    plugin.run_job(job, messenger=messenger, poster=poster)
 
     [(_, _, _, text)] = poster.posts
     assert "mail" in text

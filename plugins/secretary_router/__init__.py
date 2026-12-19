@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Route general-gateway messages to policy-approved specialists via Jev.
+"""Route general-gateway messages to policy-approved specialists.
 
 The router runs on Hermes' ``post_gateway_admission`` hook, after authorization,
 bot admission, pause and slash-command dispatch, once per admitted message.
@@ -8,7 +8,7 @@ Returning ``{"action": "handled"}`` consumes the message; anything else leaves
 the turn to General.
 
 Routing is sticky per Hermes session: the session keeps its current agent until
-Jev gives strong evidence for another one, and only a switch carries a bounded
+the classifier gives strong evidence for another one, and only a switch carries a bounded
 handoff of the thread's recent turns.  Hermes sessions and Bot Chats stay the
 canonical conversation state.
 
@@ -16,7 +16,7 @@ The sticky-routing metadata of a lane (current agent, turn counter, last switch
 turn) is persisted to SQLite when ``SECRETARY_ROUTER_STATE_DB`` or
 ``HERMES_HOME`` is set, so a Gateway restart keeps each thread with its agent;
 rows expire after ``state.ttl_seconds``.  Only metadata is stored: the
-transcript buffer (Jev context and switch handoff) stays process-local and is
+transcript buffer (classifier context and switch handoff) stays process-local and is
 lost on restart.  Without a database path all state is process-local.
 """
 
@@ -426,12 +426,14 @@ def configure(
 
 
 def _default_decider(
-    message: str, conversation_context=None, current_target=None, supplement=None
+    message: str, conversation_context=None, current_target=None, supplement=None,
+    image_paths: tuple[Path, ...] = (),
 ) -> RoutingDecision:
-    from router_layer import TypeSafeJevClient, decide
+    from router_layer import decide
+    from router_layer.client import classifier_from_environment
 
     config = load_router_config()
-    client = TypeSafeJevClient.from_environment(config)
+    client = classifier_from_environment(config)
     return decide(
         message,
         client=client,
@@ -439,6 +441,7 @@ def _default_decider(
         conversation_context=conversation_context,
         current_target=current_target,
         supplement=supplement,
+        image_paths=image_paths,
     )
 
 
@@ -447,13 +450,7 @@ def default_messenger() -> SpecialistMessenger:
 
 
 def _default_job_runner(job: RouteJob) -> None:
-    from runtime.persona import render_or_original
-
-    class _Renderer:
-        def render(self, text: str) -> str:
-            return render_or_original(text)
-
-    run_job(job, messenger=default_messenger(), renderer=_Renderer(), poster=HermesSendPoster())
+    run_job(job, messenger=default_messenger(), poster=HermesSendPoster())
 
 
 def _split_for_discord(text: str, limit: int = DISCORD_CHUNK_CHARS) -> list[str]:
@@ -563,7 +560,6 @@ def run_job(
     job: RouteJob,
     *,
     messenger: Any | None = None,
-    renderer: Any | None = None,
     poster: Any | None = None,
 ) -> None:
     """Deliver one routed message and always attempt a reply to the origin thread.
@@ -590,7 +586,7 @@ def run_job(
         if output.strip() in ("", "[SILENT]"):
             return
         _fill_reply(job, output)
-        text = renderer.render(output) if renderer is not None else output
+        text = output
         profile = job.target.replace("_", " ").title()
     else:
         text = f"{job.target} への依頼は完了しませんでした（status={status}）。"
@@ -750,6 +746,8 @@ def _route(
     image_paths: tuple[Path, ...] = (),
 ) -> dict[str, str] | None:
     options = {}
+    if image_paths:
+        options["image_paths"] = image_paths
     if previous is not None and (supplement := dst.supplements(previous, message, "jev")):
         options["supplement"] = supplement
     decision = (_DECIDER or _default_decider)(

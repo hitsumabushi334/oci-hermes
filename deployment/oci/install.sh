@@ -407,19 +407,6 @@ fi
 install -d -o root -g root -m 0755 /etc/systemd/system
 install -o root -g root -m 0644   "${REPO_ROOT}/deployment/systemd/opencodex.service"   /etc/systemd/system/opencodex.service
 
-# Hermes reads only <profile home>/SOUL.md. Copy the source file when the
-# profile has none; an existing (possibly operator-edited) SOUL.md is kept.
-install_profile_assets() {
-  local profile_name="$1"
-  local profile_dir="${HERMES_HOME}/profiles/${profile_name}"
-  local source_soul="${REPO_ROOT}/profiles/${profile_name}/SOUL.md"
-
-  install -d -o hermes -g hermes -m 0750 "${profile_dir}"
-  if [[ ! -f "${profile_dir}/SOUL.md" && -f "${source_soul}" ]]; then
-    install -o hermes -g hermes -m 0640 "${source_soul}" "${profile_dir}/SOUL.md"
-  fi
-}
-
 # The env file is shell-compatible and is only sourced in this process for
 # preflight/config generation; it is never copied into the repository or logs.
 set -a
@@ -572,17 +559,19 @@ check_opencodex_readiness() {
 }
 
 
-# Install assets for every profile declared in config/profiles.yml.
-mapfile -t PROFILE_NAMES < <(
-  "${PYTHON_BIN}" - <<'PY'
-from runtime.config import list_profile_ids
-for profile_id in list_profile_ids():
-    print(profile_id)
-PY
-)
-for profile_name in "${PROFILE_NAMES[@]}"; do
-  install_profile_assets "${profile_name}"
-done
+if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE}" ]]; then
+  # The gateway runs as hermes; keep the credential root-owned but readable by that group.
+  chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"
+  chmod 0640 "${GOOGLE_SERVICE_ACCOUNT_FILE}"
+fi
+if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
+  "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
+    -r "${REPO_ROOT}/runtime/requirements.txt"
+fi
+"${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
+chown -R hermes:hermes "${HERMES_HOME}"
+# Renders each SOUL with the shared persona and installs Wiki assets in enabled homes.
+runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 # Hermes runs cron pre-run scripts only from the profile's scripts/ dir. The
 # github-pr-review job uses this shim for deterministic head-SHA dedupe.
 if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
@@ -595,19 +584,6 @@ if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
     "${REPO_ROOT}/services/scripts/github_review_pending.py" \
     "${HERMES_HOME}/profiles/reviewer/scripts/github_review_pending.py"
 fi
-if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE}" ]]; then
-  # The gateway runs as hermes; keep the credential root-owned but readable by that group.
-  chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"
-  chmod 0640 "${GOOGLE_SERVICE_ACCOUNT_FILE}"
-fi
-if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
-  "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
-    -r "${REPO_ROOT}/runtime/requirements.txt"
-fi
-"${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
-chown -R hermes:hermes "${HERMES_HOME}"
-# Renders the Wiki provider and installs its skill only in enabled homes.
-runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 verify_generated_model_providers() {
   # Generated configs come from config/models.yml/profile inheritance.  A
   # provider env value is only an explicit legacy override and is normalized

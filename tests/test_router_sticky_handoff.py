@@ -391,7 +391,7 @@ class _Harness:
             def send(self, **kwargs):
                 return {"success": True, "status": "completed", "output": text}
 
-        self.plugin.run_job(job, messenger=_Messenger(), renderer=None, poster=None)
+        self.plugin.run_job(job, messenger=_Messenger(), poster=None)
 
 
 @pytest.fixture(autouse=True)
@@ -677,7 +677,7 @@ def test_run_job_passes_hint_to_messenger(harness) -> None:
     h.say("調べて", R)
     h.reply(h.jobs[-1], "結果")
     h.say("表にして", A)
-    h.plugin.run_job(h.jobs[-1], messenger=_Messenger(), renderer=None, poster=None)
+    h.plugin.run_job(h.jobs[-1], messenger=_Messenger(), poster=None)
 
     assert calls[0]["conversation_hint"] == h.jobs[-1].conversation_hint
     assert calls[0]["target"] == "analysis"

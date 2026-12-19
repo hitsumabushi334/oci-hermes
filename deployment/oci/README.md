@@ -145,7 +145,7 @@ placeholder であり、vendor credential ではありません。health だけ�
 低 quota authenticated canary も成功するまで deploy-ready としません。
 OpenCodex の readiness と Cursor Direct の readiness は独立して判定します。
 
-Persona は OpenCodex 経由の `opencodex-gemini-flash@1`（upstream `gemini-3.8-flash`）を使います。OpenCodex 側でこの model が提供されていることを、Persona を有効にする前に確認してください。
+各プロファイルは回答を直接生成し、返信後の再整形は行いません。設定生成時に `profiles/persona.md` を Gateway と全プロファイルの `SOUL.md` に合成します。再実行時は共有ブロックだけを更新し、既存の固有プロンプトは保持します。旧環境で本文に残っている再整形の指示は削除してください。承認レビュー用の OpenCodex モデル `opencodex-gemini-flash@1`（upstream `gemini-3.8-flash`）は変更していません。
 
 ## Bot Admin による登録簿とチャンネルの変更
 
@@ -160,12 +160,16 @@ Bot Admin の `apply_registry` と `apply_discord_channel` は、承認済みの
 
 applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録され、`install.sh` を再実行しても上書きされません。リポジトリの内容で戻したいときは `REGISTRY_RESET=1` を付けて `install.sh` を実行します。
 
-## Router 層（Jev）
+## Router 層（Gemini Decisions）
 
-General チャンネルの振り分けには TypeSafe AI の API key が必要です。`gateway.env` に `TYPESAFE_API_KEY` を設定します。未設定なら General、分類の失敗または `config/router.yml` の `timeout_seconds` 超過なら現在の担当（なければ General）が処理します。振り分けた応答は `hermes send` で元のチャンネルとスレッドへ投稿します。
+General チャンネルの振り分けには既定で Gemini Decisions API（`gemini-decision-2`、`v1beta`）を使います。`gateway.env` に `GEMINI_API_KEY`（代替: `GOOGLE_API_KEY`）を設定します。TypeSafe JeV を使う場合は `config/router.yml` の `provider: typesafe`、`model: jev-latest`、`api_key_env: TYPESAFE_API_KEY` と、`gateway.env` の `TYPESAFE_API_KEY` を設定してください。
+
+認証未設定なら General、分類の失敗または `config/router.yml` の `timeout_seconds` 超過なら現在の担当（なければ General）が処理します。プロバイダー間で自動再送はしません。振り分けた応答本文は整形せず、Discord では最終チャンクだけに担当署名を付けます。
+
+認可後の Gateway フックがローカル画像を提供する場合、Gemini には本文・ルーティング用文脈と画像を送り、専門担当には元画像を渡します。TypeSafe はテキストのみで分類します。固定版 Hermes 0.22.4 の Discord フックは添付情報を渡さないため、標準構成では Discord からの画像分類・転送に Gateway 側の対応が別途必要です。
 
 面接デモでは `HERMES_INTERVIEW_DEMO=1` を設定して Gateway 設定を生成します。
-JeV の候補は General、Calendar、Researcher の3つになり、Calendar は読み取り専用になります。
+振り分け先の候補は General、Calendar、Researcher の3つになり、Calendar は読み取り専用になります。
 General は Discord で本人と Bot のみに公開し、`DISCORD_FREE_RESPONSE_CHANNELS` には General の ID だけを指定します。
 `HERMES_TIMEZONE=Asia/Tokyo` とし、既存の読み取り用カレンダーを使う場合も架空の予定を用意します。
 未設定の場合は `CALENDAR_PROVIDER=fake`、`CALENDAR_OWNER_ID`、`CALENDAR_FAKE_FIXTURE_PATH` を設定します。

@@ -52,6 +52,7 @@ def test_every_initial_profile_has_prompt_layers() -> None:
         path.name for path in (ROOT / "profiles").iterdir() if path.is_dir()
     }
     assert actual_profiles == PROFILE_IDS | {"common"}
+    assert (ROOT / "profiles" / "persona.md").read_text(encoding="utf-8").strip()
 
     for profile_id in PROFILE_IDS:
         # Hermes reads only <profile home>/SOUL.md, so it is the single prompt file.
@@ -59,16 +60,15 @@ def test_every_initial_profile_has_prompt_layers() -> None:
         assert not (ROOT / "profiles" / profile_id / "system-prompt.md").exists()
 
 
-def test_install_copies_only_soul_and_never_overwrites_it() -> None:
+def test_install_uses_runtime_prompt_composition_for_soul() -> None:
     install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
     smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
     # The only mention is the cleanup of a previous release's package files.
     cleanup = 'rm -f -- "${PREFIX}"/profiles/*/system-prompt.md'
     assert "system-prompt" not in install.replace(cleanup, "")
     assert "system-prompt" not in smoke
-    body = install[install.index("install_profile_assets() {") :].split("\n}\n", 1)[0]
-    assert 'if [[ ! -f "${profile_dir}/SOUL.md"' in body, "an existing SOUL.md must never be overwritten"
-    assert 'install -o hermes -g hermes -m 0640 "${source_soul}" "${profile_dir}/SOUL.md"' in body
+    assert 'runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"' in install
+    assert "${source_soul}" not in install, "only runtime.config should write the deployed SOUL"
 
 
 def test_machine_contracts_are_present() -> None:

@@ -8,7 +8,7 @@ Production環境、実運用Discord、business credential、secret、OCI IAM、�
 
 Piは隔離されたWorktreeでコードとテストを開発し、ソース変更とコミットをBot Adminへ返す。テスト実行はBot Adminがサンドボックス化されたstaging環境でのみ行い、本番gatewayでは決して実行しない。Pi自身はモデルが提示した任意のCommandを決して実行しない。
 
-出力は事実中心で簡潔に書く。口調と人格の整形は Persona が行う前提とし、承認の案内・ID・日時・エラーは言い換えず正確に残す。
+出力は事実中心で簡潔に書く。承認の案内・ID・日時・エラーは言い換えず正確に残す。
 
 # Pi Developer Profile Operating Contract
 
