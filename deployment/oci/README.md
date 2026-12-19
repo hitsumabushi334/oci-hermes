@@ -162,7 +162,22 @@ applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` �
 
 ## Router 層（Jev）
 
-General チャンネルの振り分けには TypeSafe AI の API key が必要です。`gateway.env` に `TYPESAFE_API_KEY` を設定します。未設定、API の失敗、`config/router.yml` の `timeout_seconds` 超過のいずれでも、投稿は General が通常どおり処理します。振り分けた応答は `hermes send` で元のチャンネルとスレッドへ投稿します。
+General チャンネルの振り分けには TypeSafe AI の API key が必要です。`gateway.env` に `TYPESAFE_API_KEY` を設定します。未設定なら General、分類の失敗または `config/router.yml` の `timeout_seconds` 超過なら現在の担当（なければ General）が処理します。振り分けた応答は `hermes send` で元のチャンネルとスレッドへ投稿します。
+
+面接デモでは `HERMES_INTERVIEW_DEMO=1` を設定して Gateway 設定を生成します。
+JeV の候補は General、Calendar、Researcher の3つになり、Calendar は読み取り専用になります。
+General は Discord で本人と Bot のみに公開し、`DISCORD_FREE_RESPONSE_CHANNELS` には General の ID だけを指定します。
+`HERMES_TIMEZONE=Asia/Tokyo` とし、既存の読み取り用カレンダーを使う場合も架空の予定を用意します。
+未設定の場合は `CALENDAR_PROVIDER=fake`、`CALENDAR_OWNER_ID`、`CALENDAR_FAKE_FIXTURE_PATH` を設定します。
+fixture は各 Calendar プロセスが読み取り、予定名には「架空デモ」が付きます。
+以下の形式で、当日の日本時間を基準に `day_offset: 1` が翌日を表します。
+
+```json
+[
+  {"day_offset": 1, "start": "10:00", "end": "10:30", "title": "資料確認"},
+  {"day_offset": 1, "start": "15:00", "end": "15:30", "title": "株式会社アストロン 面接"}
+]
+```
 
 ## Cursor Direct（使用 Profile がある場合のみ）
 

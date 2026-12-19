@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -8,11 +9,16 @@ import yaml
 
 DESIGN_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG_PATH = DESIGN_ROOT / "config" / "router.yml"
+DEMO_PROFILES = ("general", "calendar", "researcher")
 DEFAULT_DOMAIN_CHANGE_INSTRUCTIONS = (
     "直前の担当は「{current}」（{description}）。"
     "最新の依頼は、この担当の能力範囲を明確に離れ、別の担当の能力を必要とするか"
 )
 DEFAULT_STATE_TTL_SECONDS = 604800
+
+
+def demo_enabled() -> bool:
+    return os.getenv("HERMES_INTERVIEW_DEMO") == "1"
 
 
 @dataclass(frozen=True)
@@ -57,6 +63,8 @@ def load_router_config(path: str | Path | None = None) -> RouterConfig:
     if not isinstance(candidates_raw, Mapping):
         raise ValueError("router candidates must be a mapping")
     candidates = {str(k): str(v) for k, v in candidates_raw.items()}
+    if path is None and demo_enabled():
+        candidates = {profile: candidates[profile] for profile in DEMO_PROFILES}
     timeout = float(raw.get("timeout_seconds", 3.0))
     if not (0 < timeout <= 3.0):
         raise ValueError("timeout_seconds must be in (0, 3.0]")

@@ -143,6 +143,7 @@ class GoogleCalendarProvider:
         base_url: str = "https://www.googleapis.com/calendar/v3",
         timeout: float = 20.0,
         session: Any | None = None,
+        read_only: bool = False,
     ) -> None:
         self.default_calendar_id = default_calendar_id or os.getenv(
             "GOOGLE_CALENDAR_ID", "primary"
@@ -153,6 +154,7 @@ class GoogleCalendarProvider:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self._session = session
+        self._scope = "https://www.googleapis.com/auth/calendar" + (".readonly" if read_only else "")
         self._service_account_json = service_account_json or os.getenv(
             "GOOGLE_SERVICE_ACCOUNT_JSON"
         )
@@ -181,12 +183,12 @@ class GoogleCalendarProvider:
             if credentials_info is not None:
                 credentials = Credentials.from_service_account_info(
                     credentials_info,
-                    scopes=["https://www.googleapis.com/auth/calendar"],
+                    scopes=[self._scope],
                 )
             elif self._service_account_file:
                 credentials = Credentials.from_service_account_file(
                     self._service_account_file,
-                    scopes=["https://www.googleapis.com/auth/calendar"],
+                    scopes=[self._scope],
                 )
             else:
                 raise GoogleCalendarError(
@@ -350,4 +352,3 @@ class GoogleCalendarProvider:
             params={"sendUpdates": "none"},
             expected=(200, 204),
         )
-

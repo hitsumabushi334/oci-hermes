@@ -180,6 +180,11 @@ def _free_response_channels(settings: RuntimeSettings) -> list[str]:
     ]
 
 
+_DEMO_EXTERNAL_TOOLS = [
+    "web", "browser", "secretary_bridge", "secretary_research_browser", "secretary_social_search",
+]
+
+
 def _config_path(filename: str, config_dir: str | Path | None = None) -> Path:
     directory = Path(config_dir) if config_dir is not None else CONFIG_DIR
     return directory / filename
@@ -685,6 +690,9 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         "timezone": settings.timezone,
     }
     config.update(_governance_sections(None, load_approvals_doc(), load_models_doc()))
+    if os.getenv("HERMES_INTERVIEW_DEMO") == "1":
+        disabled = config["agent"]["disabled_toolsets"]
+        disabled.extend(tool for tool in _DEMO_EXTERNAL_TOOLS if tool not in disabled)
     _apply_memory(config, root_memory, memory_doc)
     # Custom providers are intentionally legacy-only and are never emitted by
     # the normal registry path.  A model/base-url/provider override explicitly
@@ -733,6 +741,12 @@ def _profile_toolsets(
         raise ValueError(
             f"toolsets.yml profile_toolsets.{profile_id}.disabled_tools must be a list"
         )
+    demo = os.getenv("HERMES_INTERVIEW_DEMO") == "1"
+    if profile_id == "researcher" and demo:
+        return ["hermes-cli", "web"], [
+            *disabled, "browser", "secretary_research_browser",
+            "secretary_social_search", "secretary_attachment_read", "secretary_reference_read",
+        ]
 
     rendered = ["hermes-cli"]
     for value in allow:
@@ -742,6 +756,9 @@ def _profile_toolsets(
         toolset_name = _render_toolset_name(toolset_id, catalog)
         if toolset_name and toolset_name not in rendered:
             rendered.append(toolset_name)
+    if profile_id == "general" and demo:
+        rendered = [name for name in rendered if name not in _DEMO_EXTERNAL_TOOLS]
+        disabled = [*disabled, *(name for name in _DEMO_EXTERNAL_TOOLS if name not in disabled)]
     return rendered, [str(value) for value in disabled]
 
 

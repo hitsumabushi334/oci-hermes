@@ -11,6 +11,8 @@ from typing import Any
 
 import yaml
 
+from runtime.calendar_events import EVENT_FILE, JOB_ID
+
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 CLASSIFICATION_RANK = {
@@ -209,6 +211,10 @@ class SpecialistMessenger:
         caller_profile_id: str | None = None,
         classification: Any = _OMITTED,
         conversation_hint: str | None = None,
+        supplement: str | None = None,
+        calendar_event_file: Path | None = None,
+        calendar_job_id: str | None = None,
+        public_search_company: str | None = None,
         **transport_args: Any,
     ) -> dict[str, Any]:
         message_class = DEFAULT_MESSAGE_CLASSIFICATION
@@ -243,6 +249,8 @@ class SpecialistMessenger:
         caller = caller_profile_id or self.caller_profile_id
         assert caller is not None
         payload = format_conversation_hint(conversation_hint, message)
+        if supplement:
+            payload = f"[dialog_state]\n{supplement}\n[/dialog_state]\n{payload}"
         query_file = self._write_query_file(payload)
         argv = [
             self.hermes_bin,
@@ -259,8 +267,16 @@ class SpecialistMessenger:
             str(query_file),
         ]
         started = time.monotonic()
+        child_env = {}
+        if target == "calendar" and calendar_event_file is not None and calendar_job_id:
+            child_env.update({EVENT_FILE: str(calendar_event_file), JOB_ID: calendar_job_id})
+        if target == "researcher" and public_search_company is not None:
+            child_env["HERMES_ROUTER_PUBLIC_COMPANY"] = public_search_company
         try:
-            raw_result = self._runner(argv, timeout=self.timeout)
+            runner_args: dict[str, Any] = {"timeout": self.timeout}
+            if child_env:
+                runner_args["child_env"] = child_env
+            raw_result = self._runner(argv, **runner_args)
         except (subprocess.TimeoutExpired, TimeoutError) as exc:
             return self._result(
                 target=target,
@@ -376,8 +392,13 @@ class SpecialistMessenger:
             raise
         return query_file
 
-    def _run_cli(self, argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    def _run_cli(
+        self, argv: list[str], timeout: float, child_env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
+        for name in (EVENT_FILE, JOB_ID, "HERMES_ROUTER_PUBLIC_COMPANY"):
+            env.pop(name, None)
+        env.update(child_env or {})
         if self.hermes_home:
             env["HERMES_HOME"] = self.hermes_home
         return subprocess.run(
