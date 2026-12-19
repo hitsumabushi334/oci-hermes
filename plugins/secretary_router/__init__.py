@@ -44,7 +44,13 @@ from router_layer.config import demo_enabled
 from router_layer.discord_output import sign_final_chunk
 from router_layer.research_boundary import allows_public_search
 from runtime.calendar_events import read_events
-from runtime.router import RouterError, SpecialistMessenger, format_hint_block
+from runtime.router import (
+    IMAGE_ONLY_MESSAGE,
+    RouterError,
+    SpecialistMessenger,
+    format_hint_block,
+    local_image_paths,
+)
 
 logger = logging.getLogger("oci_hermes.router")
 
@@ -341,6 +347,7 @@ class RouteJob:
         supplement: str | None = None,
         public_company: str | None = None,
         clarify_company: bool = False,
+        image_paths: tuple[Path, ...] = (),
     ) -> None:
         self.target = target
         self.message = message
@@ -354,6 +361,7 @@ class RouteJob:
         self.supplement = supplement
         self.public_company = public_company
         self.clarify_company = clarify_company
+        self.image_paths = image_paths
 
 
 class BoundedDispatcher:
@@ -525,6 +533,8 @@ def _send_to_specialist(job: RouteJob, messenger: Any) -> dict[str, Any]:
         args["supplement"] = job.supplement
     if job.public_company is not None:
         args["public_search_company"] = job.public_company
+    if job.image_paths:
+        args["image_paths"] = job.image_paths
     if job.target != "calendar" or job.ticket is None:
         return messenger.send(**args)
     try:
@@ -737,6 +747,7 @@ def _route(
     config: Any,
     ticket: dst.Ticket | None = None,
     previous: dst.State | None = None,
+    image_paths: tuple[Path, ...] = (),
 ) -> dict[str, str] | None:
     options = {}
     if previous is not None and (supplement := dst.supplements(previous, message, "jev")):
@@ -792,6 +803,7 @@ def _route(
             supplement=supplement,
             public_company=public_company,
             clarify_company=clarify_company,
+            image_paths=image_paths,
         )
     )
     with _STATE_LOCK:
@@ -838,17 +850,34 @@ def _schedule_extraction(ticket: dst.Ticket, message: str) -> None:
         future.add_done_callback(lambda _: _EXTRACTION_SLOTS.release())
 
 
+def _admitted_images(media: dict[str, Any]) -> tuple[Path, ...]:
+    candidates = []
+    for field in ("image_paths", "media_paths", "media_urls", "attachments"):
+        values = media.get(field)
+        if not isinstance(values, (tuple, list)):
+            continue
+        for value in values:
+            if field == "attachments" and isinstance(value, dict):
+                value = value.get("local_path") or value.get("path")
+            candidates.append(value)
+    return local_image_paths(candidates)
+
+
 def _post_gateway_admission(
-    *, session_key, platform, source, message_id=None, text="", **_
+    *, session_key, platform, source, message_id=None, text="", **media
 ) -> dict[str, str] | None:
     del message_id
     recorded: tuple[tuple[str, str, str], Any, str] | None = None
     try:
         if not isinstance(source, dict) or source.get("profile") != "general":
             return None
-        message = text
-        if not isinstance(message, str) or not message.strip():
+        images = _admitted_images(media)
+        # Hermes' --image is single-valued; let General keep all the attachments.
+        if len(images) > 1:
             return None
+        if not isinstance(text, str) or (not text.strip() and not images):
+            return None
+        message = text if text.strip() else IMAGE_ONLY_MESSAGE
 
         config = load_router_config()
         key = _history_key(platform, source.get("chat_id"), session_key)
@@ -868,7 +897,7 @@ def _post_gateway_admission(
         recorded = (key, config, message)
         if current not in config.candidates:
             current = None
-        result = _route(key, source, message, context, current, config, ticket, previous)
+        result = _route(key, source, message, context, current, config, ticket, previous, image_paths=images)
     except RouterError as exc:
         logger.info("router_fallback reason=policy_denied error=%s", type(exc).__name__)
         result = None

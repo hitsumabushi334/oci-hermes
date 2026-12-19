@@ -73,6 +73,45 @@ def test_unregistered_caller_is_still_denied() -> None:
         SpecialistMessenger(caller_profile_id="persona").check("calendar", classification="CONFIDENTIAL")
 
 
+def test_specialist_messenger_attaches_one_existing_local_image(tmp_path) -> None:
+    from subprocess import CompletedProcess
+
+    from runtime.router import IMAGE_ONLY_MESSAGE, SpecialistMessenger
+
+    image = tmp_path / "calendar photo.png"
+    image.touch()
+    directory = tmp_path / "directory.jpg"
+    directory.mkdir()
+    calls = []
+
+    def run(argv, *, timeout):
+        calls.append(argv)
+        assert Path(argv[argv.index("--query-file") + 1]).read_text(encoding="utf-8") == IMAGE_ONLY_MESSAGE
+        return CompletedProcess(argv, 0, stdout="予定", stderr="")
+
+    messenger = SpecialistMessenger(caller_profile_id="router", runner=run)
+    result = messenger.send(target="calendar", message="", image_paths=[tmp_path / "missing.png", image, directory])
+
+    assert result["success"]
+    [argv] = calls
+    assert argv[1:4] == ["-p", "calendar", "chat"]
+    assert argv[argv.index("--image"):] == ["--image", str(image.resolve())]
+
+
+def test_specialist_messenger_rejects_empty_or_multiple_attachments(tmp_path) -> None:
+    from runtime.router import RouterError, SpecialistMessenger
+
+    image, other = tmp_path / "first.png", tmp_path / "second.png"
+    image.touch()
+    other.touch()
+    messenger = SpecialistMessenger(caller_profile_id="router", runner=lambda *args, **kwargs: pytest.fail("unexpected CLI call"))
+
+    with pytest.raises(RouterError, match="non-empty"):
+        messenger.send(target="calendar", message="", image_paths=[tmp_path / "missing.png"])
+    with pytest.raises(RouterError, match="only one image"):
+        messenger.send(target="calendar", message="確認して", image_paths=[image, other])
+
+
 def test_persona_uses_gemini_flash_through_opencodex_for_confidential_text() -> None:
     models = _load("config/models.yml")
     alias = models["model_aliases"]["opencodex-gemini-flash@1"]

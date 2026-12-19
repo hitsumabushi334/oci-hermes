@@ -5,9 +5,11 @@ import re
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import yaml
 
@@ -23,6 +25,37 @@ CLASSIFICATION_RANK = {
 }
 DEFAULT_MESSAGE_CLASSIFICATION = "CONFIDENTIAL"
 MAX_MESSAGE_CHARS = 32768
+IMAGE_ONLY_MESSAGE = "[画像が添付されています]"
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif", ".svg", ".ico"})
+
+
+def local_image_paths(values: Sequence[str | Path]) -> tuple[Path, ...]:
+    paths: dict[Path, None] = {}
+    for value in values:
+        if not isinstance(value, (str, Path)):
+            continue
+        try:
+            raw = str(value)
+            if "://" in raw:
+                uri = urlsplit(raw)
+                if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment:
+                    continue
+                raw = url2pathname(uri.path)
+            path = Path(raw)
+            if not path.is_absolute() or path.drive.startswith("\\\\") or path.suffix.lower() not in _IMAGE_SUFFIXES:
+                continue
+            if path.is_symlink():
+                continue
+            path = path.resolve(strict=True)
+            name = str(path)
+            # Hermes expands environment variables and unescapes backslash-space in --image.
+            if path.drive.startswith("\\\\") or "$" in name or (os.name == "nt" and "%" in name) or "\\ " in name:
+                continue
+            if path.is_file():
+                paths[path] = None
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return tuple(paths)
 
 
 class RouterError(RuntimeError):
@@ -215,6 +248,7 @@ class SpecialistMessenger:
         calendar_event_file: Path | None = None,
         calendar_job_id: str | None = None,
         public_search_company: str | None = None,
+        image_paths: Sequence[str | Path] | None = None,
         **transport_args: Any,
     ) -> dict[str, Any]:
         message_class = DEFAULT_MESSAGE_CLASSIFICATION
@@ -227,7 +261,10 @@ class SpecialistMessenger:
             self._validate_target_and_caller(
                 target, caller_profile_id, message_class=message_class
             )
-            if not isinstance(message, str) or not message.strip():
+            images = local_image_paths(image_paths or ())
+            if len(images) > 1:
+                raise RouterError("specialist CLI supports only one image per request")
+            if not isinstance(message, str) or (not message.strip() and not images):
                 raise RouterError("message must be a non-empty string")
             if len(message) > MAX_MESSAGE_CHARS:
                 raise RouterError("message is too long")
@@ -248,7 +285,7 @@ class SpecialistMessenger:
 
         caller = caller_profile_id or self.caller_profile_id
         assert caller is not None
-        payload = format_conversation_hint(conversation_hint, message)
+        payload = format_conversation_hint(conversation_hint, message if message.strip() else IMAGE_ONLY_MESSAGE)
         if supplement:
             payload = f"[dialog_state]\n{supplement}\n[/dialog_state]\n{payload}"
         query_file = self._write_query_file(payload)
@@ -266,6 +303,8 @@ class SpecialistMessenger:
             "--query-file",
             str(query_file),
         ]
+        if images:
+            argv.extend(("--image", str(images[0])))
         started = time.monotonic()
         child_env = {}
         if target == "calendar" and calendar_event_file is not None and calendar_job_id:
