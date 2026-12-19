@@ -16,6 +16,12 @@ _COMPANY = re.compile(
     r"(?:株式会社|合同会社)[ \t]*"
     r"(?:(?!(?:と|や|または)(?:株式会社|合同会社))[\w・＆&ー]){1,60}"
 )
+_COMPANY_SUFFIX = re.compile(
+    r"面接|について|に関(?:する|して)|では|じゃ|です|との|と(?:の比較|比較|取引)"
+    r"|の(?:主力|製品|事業|会社概要|公式|売上|情報|概要)"
+    r"|[をはがにで](?=主力|製品|正し|調べ|検索|比較|知り|教え|確認|有名|候補|対象|合って|違う)"
+    r"|[はがをのでにと](?=\Z)"
+)
 _CORRECTION = re.compile(r"訂正|ではなく|じゃなく|会社名(?:は|を)|別の会社|変更|違う")
 _COMPANY_REFERENCE = re.compile(r"(?:その|あの|同じ)(?:会社|企業)")
 _REPLACES = re.compile(r"ではなく|じゃなく")
@@ -67,9 +73,7 @@ class _Entry:
 def company_names(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(
         name for match in _COMPANY.findall(text)
-        if (name := re.split(
-            r"面接|との|では|じゃ|です|[のがをには](?=主力|製品|正し|調べ)", match, maxsplit=1
-        )[0].strip())
+        if (name := _COMPANY_SUFFIX.split(match, maxsplit=1)[0].strip())
         not in ("株式会社", "合同会社")
     ))
 

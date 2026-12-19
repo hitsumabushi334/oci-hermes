@@ -13,6 +13,7 @@ from _support import load_plugin
 from router_layer import RoutingDecision, dst, load_router_config
 from router_layer import config as router_config
 from router_layer.discord_output import sign_final_chunk, strip_own_bot_signature
+from router_layer.research_boundary import allows_public_search
 from runtime.calendar_events import EVENT_FILE, JOB_ID, read_events, write_event
 from runtime.config import (
     RuntimeSettings,
@@ -78,6 +79,28 @@ def test_dialog_state_masks_pending_corrections_and_rejects_stale_or_invalid_pat
     assert store.snapshot(LANE).company_candidates == (dst.Company("株式会社新名", "user", "confirmed"),)
     assert store.snapshot(("other", *LANE[1:])).company_candidates == ()
     assert store.snapshot((*LANE[:3], "other-thread")).company_candidates == ()
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    ("", "について調べて", "の主力製品を調べて", "を調べて", "は有名ですか",
+     "が対象です", "に関する情報", "で検索して", "と比較して", "を"),
+)
+def test_research_request_extracts_company_without_the_clause(suffix):
+    company = "株式会社アストロン"
+    request = company + suffix
+    assert dst.requested_companies(request) == (company,)
+    assert dst.extract_user_patch(request, NOW)["company_candidates"] == (
+        dst.Company(company, "user", "confirmed"),
+    )
+    assert allows_public_search("web_search", {"query": company + " 主力製品"}, company)
+
+
+def test_company_extraction_preserves_internal_kana_and_multiple_names():
+    assert dst.company_names("株式会社ほけんの窓口と合同会社とまとを調べて") == (
+        "株式会社ほけんの窓口", "合同会社とまと",
+    )
+    assert dst.requested_companies("その会社について調べて") == ()
 
 
 def test_jev_does_not_wait_for_pending_extraction(monkeypatch):
