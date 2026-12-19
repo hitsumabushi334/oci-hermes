@@ -10,7 +10,10 @@ from zoneinfo import ZoneInfo
 
 JST = ZoneInfo("Asia/Tokyo")
 Lane = tuple[str, str, str, str]
-_DAY = re.compile(r"明後日|明日|今日|\d{4}-\d{2}-\d{2}")
+_DAY = re.compile(
+    r"明後日|明日|今日|\d{4}-\d{2}-\d{2}"
+    r"|(?:再来|来|今|先)(?:週|月)|週末|\d{1,2}月\s*\d{1,2}日"
+)
 _PERIOD = re.compile(r"午前|午後|終日")
 _COMPANY = re.compile(
     r"(?:株式会社|合同会社)[ \t]*"
@@ -103,9 +106,9 @@ def extract_user_patch(text: str, received_at: datetime) -> dict[str, object]:
         try:
             target = (
                 received_at.astimezone(JST).date() + timedelta(days=relative[last])
-                if last in relative else date.fromisoformat(last)
+                if last in relative else date.fromisoformat(last) if "-" in last else None
             )
-            patch["target_date_jst"] = target.isoformat()
+            patch["target_date_jst"] = target.isoformat() if target is not None else None
         except ValueError:
             patch["target_date_jst"] = None
     period = _PERIOD.findall(text)

@@ -81,6 +81,30 @@ def test_dialog_state_masks_pending_corrections_and_rejects_stale_or_invalid_pat
     assert store.snapshot((*LANE[:3], "other-thread")).company_candidates == ()
 
 
+@pytest.mark.parametrize("scope", ["来週", "今週", "来月", "今月", "1月8日", "週末"])
+def test_new_calendar_scope_clears_old_date_and_time_without_waiting(scope):
+    store = dst.Store()
+    first, _ = store.begin(LANE, NOW, "明日の午後の面接")
+    assert store.apply_user(first, dst.extract_user_patch("明日の午後の面接", NOW))
+    assert store.apply_events(first, [row("株式会社旧名 面接")])
+    text = f"{scope}のその会社の面接"
+    second, before = store.begin(LANE, NOW, text)
+    for target in ("jev", "calendar", "researcher"):
+        assert dst.supplements(before, text, target) is None
+    pending = store.snapshot(LANE)
+    assert pending.target_date_jst is None and pending.time_filter is None
+    assert not pending.event_refs and not pending.company_candidates
+    later = {key: value.replace("2026-12-24", "2027-01-08") if value else value
+             for key, value in row("株式会社新名 面接", 10).items()}
+    assert store.apply_events(second, [later])
+    assert store.apply_user(second, dst.extract_user_patch(text, NOW))
+    assert store.snapshot(LANE).company_candidates[0].name == "株式会社新名"
+
+
+def test_new_calendar_scope_keeps_an_explicit_time_filter():
+    assert dst.extract_user_patch("来週の午前", NOW) == {"target_date_jst": None, "time_filter": "午前"}
+
+
 @pytest.mark.parametrize(
     "suffix",
     ("", "について調べて", "の主力製品を調べて", "を調べて", "は有名ですか",
