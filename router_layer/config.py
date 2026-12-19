@@ -64,7 +64,7 @@ def load_router_config(path: str | Path | None = None) -> RouterConfig:
         raise ValueError("router candidates must be a mapping")
     candidates = {str(k): str(v) for k, v in candidates_raw.items()}
     if path is None and demo_enabled():
-        candidates = {profile: candidates[profile] for profile in DEMO_PROFILES}
+        candidates = {profile: candidates[profile] for profile in DEMO_PROFILES if profile in candidates}
     timeout = float(raw.get("timeout_seconds", 3.0))
     if not (0 < timeout <= 3.0):
         raise ValueError("timeout_seconds must be in (0, 3.0]")

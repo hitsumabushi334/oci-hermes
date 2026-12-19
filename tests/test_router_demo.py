@@ -11,6 +11,7 @@ import pytest
 from _support import load_plugin
 
 from router_layer import RoutingDecision, dst, load_router_config
+from router_layer import config as router_config
 from router_layer.discord_output import sign_final_chunk, strip_own_bot_signature
 from runtime.calendar_events import EVENT_FILE, JOB_ID, read_events, write_event
 from runtime.config import (
@@ -175,6 +176,17 @@ def test_specialist_messenger_passes_ipc_only_to_intended_child(tmp_path):
     messenger.send(target="researcher", message="調査", public_search_company="")
     assert calls[0]["child_env"] == {EVENT_FILE: str(tmp_path / "ipc"), JOB_ID: "id"}
     assert calls[1]["child_env"] == {"HERMES_ROUTER_PUBLIC_COMPANY": ""}
+
+
+def test_demo_only_keeps_configured_candidates(monkeypatch, tmp_path):
+    path = tmp_path / "router.yml"
+    path.write_text("candidates: {general: General, calendar: Calendar, mail: Mail}", encoding="utf-8")
+    monkeypatch.setattr(router_config, "DEFAULT_CONFIG_PATH", path)
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    assert load_router_config().candidates == {"general": "General", "calendar": "Calendar"}
+    assert "mail" in load_router_config(path).candidates
+    path.write_text("candidates: {}", encoding="utf-8")
+    assert load_router_config().candidates == {}
 
 
 def test_demo_config_and_research_tool_guard_are_fail_closed(monkeypatch):
