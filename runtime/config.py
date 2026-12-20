@@ -942,6 +942,17 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         _write_profile_soul(profile_dir, souls / profile_id / "SOUL.md", persona)
         _write_memory_assets(profile_dir, _profile_memory(profile_id, memory_doc, profiles_doc))
         _write_opencode_go_credentials(profile_dir, config)
+        if profile_id == "general" and "secretary_router" in config["plugins"]["enabled"]:
+            _link_profile_router(root, profile_dir)
+
+
+def _link_profile_router(root: Path, profile_dir: Path) -> None:
+    name = "secretary_router"
+    source = root / "plugins" / name
+    target = profile_dir / "plugins" / name
+    if source.is_dir() and not (target.exists() or target.is_symlink()):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(Path("..", "..", "..", "plugins", name), target_is_directory=True)
 
 
 def _write_memory_assets(home, settings, *, root=False):
