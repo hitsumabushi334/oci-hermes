@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 import types
@@ -444,7 +445,7 @@ def test_native_media_send_env_enables_strict_mode_and_allows_artifact_root(
         {"ARTIFACT_ROOT": str(tmp_path), "HERMES_MEDIA_ALLOW_DIRS": "/existing/dir"},
     )
     assert env["HERMES_MEDIA_DELIVERY_STRICT"] == "1"
-    allow_dirs = env["HERMES_MEDIA_ALLOW_DIRS"].split(":")
+    allow_dirs = env["HERMES_MEDIA_ALLOW_DIRS"].split(os.pathsep)
     assert "/existing/dir" in allow_dirs
     assert str(tmp_path.resolve()) in allow_dirs
 
@@ -468,7 +469,7 @@ def test_hermes_send_poster_default_runner_passes_strict_media_env(
     env = captured["env"]
     assert isinstance(env, dict)
     assert env["HERMES_MEDIA_DELIVERY_STRICT"] == "1"
-    assert str(tmp_path.resolve()) in env["HERMES_MEDIA_ALLOW_DIRS"].split(":")
+    assert str(tmp_path.resolve()) in env["HERMES_MEDIA_ALLOW_DIRS"].split(os.pathsep)
 
 
 def test_gateway_env_example_configures_strict_native_media_delivery() -> None:
