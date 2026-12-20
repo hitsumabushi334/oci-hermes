@@ -985,6 +985,25 @@ def validate_toolsets(
         add_error(errors, "config/toolsets.yml.toolset_catalog.secretary_bridge", "must use secretary_bridge plugin")
     if not isinstance(bridge, dict) or bridge.get("tool_name") != "message_specialist":
         add_error(errors, "config/toolsets.yml.toolset_catalog.secretary_bridge", "must expose message_specialist")
+    general_artifacts = catalog_map.get("secretary_general_artifacts")
+    if not isinstance(general_artifacts, dict) or general_artifacts.get("only_profiles") != ["general"]:
+        add_error(
+            errors,
+            "config/toolsets.yml.toolset_catalog.secretary_general_artifacts.only_profiles",
+            "must equal [general]",
+        )
+    for toolset_id, entry in catalog_map.items():
+        if not isinstance(entry, dict) or "only_profiles" not in entry:
+            continue
+        only_profiles = entry["only_profiles"]
+        if not isinstance(only_profiles, list) or not all(
+            isinstance(profile, str) and profile in profile_ids for profile in only_profiles
+        ):
+            add_error(
+                errors,
+                f"config/toolsets.yml.toolset_catalog.{toolset_id}.only_profiles",
+                "must be a list of registered profile IDs",
+            )
     _reject_forbidden_fields(toolsets_doc, "config/toolsets.yml", errors)
     catalog = set(catalog_map)
     policies_value = toolsets_doc.get("profile_toolsets", {})
@@ -1025,6 +1044,15 @@ def validate_toolsets(
         unknown = allowed - catalog
         if unknown:
             add_error(errors, f"profile_toolsets.{profile_id}.allow", f"unknown toolsets: {sorted(unknown)}")
+        for toolset_id in sorted(allowed & catalog):
+            entry = catalog_map[toolset_id]
+            only_profiles = entry.get("only_profiles") if isinstance(entry, dict) else None
+            if isinstance(only_profiles, list) and profile_id not in only_profiles:
+                add_error(
+                    errors,
+                    f"profile_toolsets.{profile_id}.allow",
+                    f"cannot include {toolset_id}: not permitted by only_profiles",
+                )
         overlap = allowed & disabled
         if overlap:
             add_error(errors, f"profile_toolsets.{profile_id}", f"allowed tools are also disabled: {sorted(overlap)}")

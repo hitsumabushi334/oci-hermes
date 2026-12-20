@@ -200,6 +200,7 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "secretary_reference_read",
         "web",
         "code_execution",
+        "secretary_general_artifacts",
     ]
     assert profiles["calendar"]["toolsets"] == [
         "hermes-cli",

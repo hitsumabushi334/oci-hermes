@@ -21,6 +21,8 @@ lost on restart.  Without a database path all state is process-local.
 """
 
 import hashlib
+import importlib
+import json
 import logging
 import os
 import queue
@@ -35,6 +37,7 @@ import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -44,11 +47,18 @@ from router_layer.config import demo_enabled
 from router_layer.discord_output import discord_signature, sign_final_chunk
 from router_layer.research_boundary import allows_public_search
 from runtime.calendar_events import read_events
+from runtime.caller import (
+    CallerResolutionError,
+    is_root_general_turn,
+    resolve_caller_profile,
+)
 from runtime.discord_media import (
+    AuthorizedDiscordDocument,
     contains_media_directive,
     native_media_send_env,
     prepare_discord_outbound,
 )
+from runtime.persona import render_or_original
 from runtime.router import (
     IMAGE_ONLY_MESSAGE,
     RouterError,
@@ -353,6 +363,8 @@ class RouteJob:
         public_company: str | None = None,
         clarify_company: bool = False,
         image_paths: tuple[Path, ...] = (),
+        caller_user_id: str | None = None,
+        caller_session_id: str | None = None,
     ) -> None:
         self.target = target
         self.message = message
@@ -367,6 +379,8 @@ class RouteJob:
         self.public_company = public_company
         self.clarify_company = clarify_company
         self.image_paths = image_paths
+        self.caller_user_id = caller_user_id
+        self.caller_session_id = caller_session_id
 
 
 class BoundedDispatcher:
@@ -472,10 +486,26 @@ def _split_for_discord(text: str, limit: int = DISCORD_CHUNK_CHARS) -> list[str]
     return chunks
 
 
+def _render_attachment_caption(text: str) -> str:
+    if not text.strip():
+        return text
+    rendered = render_or_original(text)
+    return text if contains_media_directive(rendered) else rendered
+
+
+class HermesSendError(RuntimeError):
+    pass
+
+
+class AttachmentSendError(HermesSendError):
+    pass
+
+
 class HermesSendPoster:
     def __init__(self, *, hermes_bin: str = "hermes", runner: Callable[..., Any] | None = None) -> None:
         self.hermes_bin = hermes_bin or "hermes"
         self._runner = runner or self._run
+        self._requires_receipt = runner is None
 
     @staticmethod
     def _run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
@@ -495,11 +525,19 @@ class HermesSendPoster:
         text: str,
         profile: str | None = None,
         image_artifacts: Sequence[str] = (),
-    ) -> list[str]:
+        caller_profile: str | None = None,
+        caller_user_id: str | None = None,
+        caller_session_id: str | None = None,
+    ) -> list[tuple[str, bool]]:
         if platform != "discord":
-            return _split_for_discord(text)
+            if image_artifacts or contains_media_directive(text):
+                raise AttachmentSendError("attachments require a Discord destination")
+            return [(chunk, False) for chunk in _split_for_discord(text)]
 
-        prepared = prepare_discord_outbound(text, extra_artifacts=image_artifacts)
+        prepared = prepare_discord_outbound(
+            text, extra_artifacts=image_artifacts, caller_profile=caller_profile,
+            caller_user_id=caller_user_id, caller_session_id=caller_session_id,
+        )
         if prepared.stripped_raw_media_count:
             logger.warning(
                 "router_discord_raw_media_stripped count=%d",
@@ -511,56 +549,106 @@ class HermesSendPoster:
                 rejected.reference,
                 rejected.reason,
             )
+        if prepared.rejected:
+            raise AttachmentSendError("one or more requested attachments could not be authorized")
         if not prepared.has_deliverable:
             return []
 
-        if not prepared.images:
+        if not prepared.attachments:
             chunks = _split_for_discord(prepared.text)
             if profile is not None:
                 chunks = sign_final_chunk(chunks, profile=profile, limit=DISCORD_CHUNK_CHARS)
-            return chunks
+            return [(chunk, False) for chunk in chunks]
 
-        chunks = _split_for_discord(prepared.text) if prepared.text.strip() else []
+        body = _render_attachment_caption(prepared.text)
+        chunks = _split_for_discord(body) if body.strip() else []
         if profile is not None:
             if chunks:
                 chunks = sign_final_chunk(chunks, profile=profile, limit=DISCORD_CHUNK_CHARS)
             else:
                 chunks = [discord_signature(profile)]
 
-        payloads: list[str] = list(chunks[:-1])
-        first_directive = prepared.images[0].format_native_media_directive()
+        payloads = [(chunk, False) for chunk in chunks[:-1]]
+        first_directive = prepared.attachments[0].format_native_media_directive()
         if chunks:
-            payloads.append(f"{chunks[-1]}\n{first_directive}")
+            payloads.append((f"{chunks[-1]}\n{first_directive}", True))
         else:
-            payloads.append(first_directive)
-        for extra_image in prepared.images[1:]:
-            payloads.append(extra_image.format_native_media_directive())
+            payloads.append((first_directive, True))
+        for attachment in prepared.attachments[1:]:
+            payloads.append((attachment.format_native_media_directive(), True))
         return payloads
 
     def post(
         self, *, platform: str, chat_id: str, thread_id: str | None, text: str,
         profile: str | None = None,
         image_artifacts: Sequence[str] = (),
+        caller_profile: str | None = None,
+        caller_user_id: str | None = None,
+        caller_session_id: str | None = None,
     ) -> None:
+        if platform == "webhook" or not re.fullmatch(r"[a-z][a-z0-9_]*", platform) or not chat_id:
+            raise HermesSendError("invalid origin destination")
+        if platform == "discord" and any(
+            not re.fullmatch(r"[A-Za-z0-9_-]+", item) for item in (chat_id, thread_id) if item is not None
+        ):
+            raise HermesSendError("invalid Discord origin destination")
         destination = f"{platform}:{chat_id}:{thread_id}" if thread_id else f"{platform}:{chat_id}"
         payloads = self._build_payloads(
             platform=platform,
             text=text,
             profile=profile,
             image_artifacts=image_artifacts,
+            caller_profile=caller_profile,
+            caller_user_id=caller_user_id,
+            caller_session_id=caller_session_id,
         )
-        for payload in payloads:
+        if not payloads:
+            raise HermesSendError("no deliverable reply")
+        for payload, attachment in payloads:
+            error = AttachmentSendError if attachment else HermesSendError
+            argv = [self.hermes_bin, "send"]
+            if self._requires_receipt:
+                argv.append("--json")
+            argv.extend(["--to", destination, "--", payload])
             for attempt in (1, 2):
                 try:
-                    # "--" keeps a body that starts with "-" from being parsed as an option.
-                    result = self._runner([self.hermes_bin, "send", "--to", destination, "--", payload])
-                    returncode = getattr(result, "returncode", 0)
-                    if returncode != 0:
-                        raise RuntimeError(f"hermes send exited with {returncode}")
+                    result = self._runner(argv)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise error("hermes send outcome is unconfirmed") from exc
+                receipt = self._receipt(result)
+                if receipt is None or any(receipt.get(flag) for flag in (
+                    "delivery_unconfirmed", "partial_success", "skipped", "media_dropped",
+                )):
+                    raise error("hermes send outcome is incomplete or unconfirmed")
+                if getattr(result, "returncode", 0 if not self._requires_receipt else None) == 0 and (
+                    (not receipt and not self._requires_receipt)
+                    or self._send_confirmed(receipt, attachment=attachment)
+                ):
                     break
-                except Exception:
-                    if attempt == 2:
-                        raise
+                safe_retry = receipt.get("retryable") is True and not (
+                    receipt.get("message_id") or receipt.get("delivered_message_ids")
+                )
+                if not receipt and not self._requires_receipt:
+                    safe_retry = bool(re.search(r"(?<!\d)429(?!\d)", getattr(result, "stderr", "")))
+                if attempt == 2 or not safe_retry:
+                    raise error("hermes send failed")
+
+    @staticmethod
+    def _send_confirmed(receipt: dict[str, Any], *, attachment: bool = False) -> bool:
+        return bool(
+            receipt.get("success") and not receipt.get("error")
+            and (not attachment or (receipt.get("message_id") and not receipt.get("warnings")))
+        )
+
+    def _receipt(self, result: Any) -> dict[str, Any] | None:
+        stdout = getattr(result, "stdout", "")
+        if not stdout and not self._requires_receipt:
+            return {}
+        try:
+            value = json.loads(stdout)
+        except (TypeError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
 
 
 def _post_with_retry(
@@ -574,11 +662,14 @@ def _post_with_retry(
     options: dict[str, Any] = {}
     if native:
         options["profile"] = profile
+        options["caller_profile"] = job.target
+        options["caller_user_id"] = job.caller_user_id
+        options["caller_session_id"] = job.caller_session_id
         if image_artifacts:
             options["image_artifacts"] = image_artifacts
     elif image_artifacts:
         options["image_artifacts"] = image_artifacts
-    for attempt in ((1,) if native else (1, 2)):
+    for attempt in ((1,) if native or image_artifacts or contains_media_directive(text) else (1, 2)):
         try:
             poster.post(
                 platform=job.platform,
@@ -661,28 +752,42 @@ def run_job(
     artifacts: tuple[str, ...] = ()
     if result.get("success"):
         output = str(result.get("output") or "")
-        raw_artifacts = result.get("image_artifacts") or result.get("artifacts") or ()
+        raw_artifacts = result.get("artifacts") or result.get("image_artifacts") or ()
         if isinstance(raw_artifacts, (list, tuple)):
             artifacts = tuple(
-                item.strip() for item in raw_artifacts if isinstance(item, str) and item.strip()
+                ref.strip()
+                for item in raw_artifacts
+                if isinstance(ref := (item.get("artifact_id") if isinstance(item, dict) else item), str)
+                and ref.strip()
             )
         if output.strip() == "[SILENT]" or (not output.strip() and not artifacts):
             return
         if job.platform == "discord" and (contains_media_directive(output) or artifacts):
-            prepared = prepare_discord_outbound(output, extra_artifacts=artifacts)
-            if not prepared.has_deliverable:
+            prepared = prepare_discord_outbound(
+                output, extra_artifacts=artifacts, caller_profile=job.target,
+                caller_user_id=job.caller_user_id, caller_session_id=job.caller_session_id,
+            )
+            if not prepared.has_deliverable and not prepared.rejected:
                 return
-            _fill_reply(job, prepared.text if prepared.text.strip() else "[画像添付]")
+            reply = prepared.text if prepared.text.strip() else (
+                "[ファイル添付]" if any(isinstance(item, AuthorizedDiscordDocument) for item in prepared.attachments)
+                else "[画像添付]"
+            )
         else:
-            _fill_reply(job, output)
+            reply = output
         text = output
         profile = job.target.replace("_", " ").title()
     else:
         text = f"{job.target} への依頼は完了しませんでした（status={status}）。"
+        reply = text
 
     posted = poster is not None and _post_with_retry(
         poster, job, text, profile, image_artifacts=artifacts
     )
+    if posted or poster is None:
+        _fill_reply(job, reply)
+    elif poster is not None and result.get("success"):
+        _post_with_retry(poster, job, "返信または添付ファイルの配信を確認できませんでした。")
     logger.info(
         "router_job target=%s status=%s posted=%s duration_ms=%d",
         job.target,
@@ -893,6 +998,8 @@ def _route(
             public_company=public_company,
             clarify_company=clarify_company,
             image_paths=image_paths,
+            caller_user_id=source.get("user_id"),
+            caller_session_id=source.get("session_id"),
         )
     )
     with _STATE_LOCK:
@@ -1089,12 +1196,32 @@ def _transform_llm_output(
     **_: Any,
 ) -> str | None:
     """Authorize ``ARTIFACT_MEDIA:`` directives and strip raw ``MEDIA:`` on gateway replies."""
-    del session_id, model
+    del model
     if platform != "gateway" or not isinstance(response_text, str):
         return None
     if not contains_media_directive(response_text):
         return None
-    prepared = prepare_discord_outbound(response_text)
+    try:
+        caller_profile = resolve_caller_profile({"session_id": session_id})
+    except CallerResolutionError:
+        caller_profile = None
+    caller_user_id = None
+    try:
+        bound_session_env = importlib.import_module("gateway.session_context").bound_session_env
+    except ImportError:
+        pass
+    else:
+        caller_user_id = bound_session_env("HERMES_SESSION_ACTOR_ID") or None
+        if not caller_profile:
+            caller_profile = bound_session_env("HERMES_SESSION_PROFILE") or None
+            if caller_profile in (None, "default") and is_root_general_turn(session_id):
+                caller_profile = "general"
+        if bound_session_env("HERMES_SESSION_PLATFORM") not in ("", "discord"):
+            caller_user_id = None
+    prepared = prepare_discord_outbound(
+        response_text, caller_profile=caller_profile, caller_user_id=caller_user_id,
+        caller_session_id=session_id or None,
+    )
     if prepared.stripped_raw_media_count:
         logger.warning(
             "gateway_discord_raw_media_stripped count=%d",
@@ -1106,6 +1233,10 @@ def _transform_llm_output(
             rejected.reference,
             rejected.reason,
         )
+    if prepared.rejected and (caller_profile == "general" or prepared.has_deliverable):
+        return "添付ファイルを確認できなかったため、配信できませんでした。"
+    if prepared.attachments:
+        prepared = replace(prepared, text=_render_attachment_caption(prepared.text))
     rendered = prepared.render_for_gateway()
     if not rendered.strip():
         return "[SILENT]"

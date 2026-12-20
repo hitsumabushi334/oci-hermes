@@ -5,6 +5,8 @@ profiles:
       conversation: true
       web: true
       code_execution: true
+      create_text_artifact: true
+      run_general_python_sandbox: true
       specialist_message: true
       control_plane: false
       calendar: false

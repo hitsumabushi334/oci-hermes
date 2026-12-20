@@ -1,6 +1,6 @@
 name: secretary_artifacts
 version: 1.0.0
-description: "Artifact identity registration and resolution bounded to the configured root."
+description: "Artifact identity and General-owned creation bounded to the configured root."
 author: Hermes Secretary
 kind: standalone
 compatibility:
@@ -10,3 +10,5 @@ compatibility:
 provides_tools:
   - artifact_register
   - artifact_resolve
+  - create_text_artifact
+  - run_general_python_sandbox

@@ -195,6 +195,21 @@ def test_resolve_authorized_image_rejects_symlinks_and_registry_traversal(
     assert exc2.value.reason == "path_outside_artifact_root"
 
 
+def test_legacy_image_resolver_rejects_general_workspace(tmp_path: Path) -> None:
+    path = tmp_path / "general" / "artifact_owned" / "chart.png"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(PNG_BYTES)
+    with sqlite3.connect(tmp_path / "registry.db") as conn:
+        conn.execute("CREATE TABLE artifact_registry (artifact_id TEXT, relative_path TEXT, mime_type TEXT)")
+        conn.execute(
+            "INSERT INTO artifact_registry VALUES (?, ?, ?)",
+            ("artifact_owned", "general/artifact_owned/chart.png", "image/png"),
+        )
+    with pytest.raises(ArtifactAuthorizationError) as exc:
+        resolve_authorized_image("artifact_owned", artifact_root=tmp_path)
+    assert exc.value.reason == "artifact_owner_context_required"
+
+
 def test_prepare_discord_outbound_strips_raw_media_and_preserves_code_examples(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

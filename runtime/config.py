@@ -265,7 +265,9 @@ def _enabled_plugin_names(
         if not isinstance(entry, Mapping):
             continue
         only_profiles = entry.get("only_profiles")
-        if only_profiles is not None and profile_id not in only_profiles:
+        if only_profiles is not None and (
+            not isinstance(only_profiles, list) or profile_id not in only_profiles
+        ):
             continue
         if entry.get("kind") != "hermes_plugin":
             continue
@@ -643,7 +645,12 @@ def _media_delivery_gateway_settings() -> dict[str, Any]:
 
 def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     """Render non-secret Hermes settings for one default multiplex gateway."""
-    enabled_plugins = _enabled_plugin_names()
+    toolsets_doc = load_toolsets_doc()
+    enabled_plugins = _enabled_plugin_names(toolsets_doc, profile_id="general")
+    general_toolsets, _ = _profile_toolsets("general", toolsets_doc)
+    gateway_toolsets = ["hermes-cli", *enabled_plugins]
+    if "secretary_general_artifacts" in general_toolsets:
+        gateway_toolsets.append("secretary_general_artifacts")
     profile_routes = _discord_profile_routes(settings)
     memory_doc = load_memory_doc()
     # The root home serves the general gateway, so it follows the general policy.
@@ -651,7 +658,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     root_memory = _profile_memory("general", memory_doc, profiles_doc)
     config: dict[str, Any] = {
         "model": _model_block(settings, "general"),
-        "toolsets": ["hermes-cli", *enabled_plugins],
+        "toolsets": gateway_toolsets,
         "plugins": {
             "enabled": _with_extra_plugins(enabled_plugins, root_memory, memory_doc),
         },
@@ -755,20 +762,28 @@ def _profile_toolsets(
             f"toolsets.yml profile_toolsets.{profile_id}.disabled_tools must be a list"
         )
     demo = os.getenv("HERMES_INTERVIEW_DEMO") == "1"
-    if profile_id == "researcher" and demo:
-        return ["hermes-cli", "web"], [
-            *disabled, "browser", "secretary_research_browser",
-            "secretary_social_search", "secretary_attachment_read", "secretary_reference_read",
-        ]
-
     rendered = ["hermes-cli"]
     for value in allow:
         toolset_id = str(value).strip()
         if not toolset_id:
             raise ValueError(f"toolsets.yml profile_toolsets.{profile_id}.allow has an empty id")
+        entry = catalog.get(toolset_id)
+        only_profiles = entry.get("only_profiles") if isinstance(entry, Mapping) else None
+        if only_profiles is not None and (
+            not isinstance(only_profiles, list) or profile_id not in only_profiles
+        ):
+            raise ValueError(
+                f"toolsets.yml profile_toolsets.{profile_id}.allow cannot include {toolset_id}: "
+                "not permitted by only_profiles"
+            )
         toolset_name = _render_toolset_name(toolset_id, catalog)
         if toolset_name and toolset_name not in rendered:
             rendered.append(toolset_name)
+    if profile_id == "researcher" and demo:
+        return ["hermes-cli", "web"], [
+            *disabled, "browser", "secretary_research_browser",
+            "secretary_social_search", "secretary_attachment_read", "secretary_reference_read",
+        ]
     if profile_id == "general" and demo:
         rendered = [name for name in rendered if name not in _DEMO_EXTERNAL_TOOLS]
         disabled = [*disabled, *(name for name in _DEMO_EXTERNAL_TOOLS if name not in disabled)]
