@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -249,6 +251,35 @@ def test_refresh_managed_profile_pins_preserves_registration(root: Path, tmp_pat
     assert manifest.read_bytes() == managed
     for operation, candidate in candidates.items():
         assert plane.preview(operation, candidate)["status"] == "preview"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires Unix ownership, file modes and umask")
+def test_refresh_managed_profile_pins_preserves_metadata_and_repairs_root_only_modes(root: Path) -> None:
+    (root / ".registry-managed").write_text(f"{PROFILES}\n{POLICY_PROFILES}\n", encoding="utf-8")
+    stale = root / PROFILES
+    document = yaml.safe_load(stale.read_text(encoding="utf-8"))
+    document["hermes"]["version"] = "0.22.4"
+    stale.write_text(yaml.safe_dump(document), encoding="utf-8")
+    other_group = next((group for group in os.getgroups() if group != stale.stat().st_gid), None)
+    if other_group is not None:
+        os.chown(stale, -1, other_group)
+    stale.chmod(0o664)
+    current = root / POLICY_PROFILES
+    current_bytes = current.read_bytes()
+    current.chmod(0o600)
+    owners = {path: (path.stat().st_uid, path.stat().st_gid) for path in (stale, current)}
+
+    previous_umask = os.umask(0o077)
+    try:
+        refresh_managed_profile_pins(root)
+    finally:
+        os.umask(previous_umask)
+
+    assert yaml.safe_load(stale.read_text(encoding="utf-8"))["hermes"]["version"] != "0.22.4"
+    assert stat.S_IMODE(stale.stat().st_mode) == 0o664
+    assert stat.S_IMODE(current.stat().st_mode) == 0o644
+    assert current.read_bytes() == current_bytes
+    assert {path: (path.stat().st_uid, path.stat().st_gid) for path in (stale, current)} == owners
 
 
 # --- approval verification at the privileged boundary -------------------------------

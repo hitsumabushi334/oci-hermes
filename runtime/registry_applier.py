@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -424,10 +425,17 @@ def _record_managed(root: Path, relatives: list[str]) -> None:
     _atomic_write(manifest, "".join(f"{line}\n" for line in lines))
 
 
-def _atomic_write(path: Path, content: str) -> None:
+def _atomic_write(path: Path, content: str, *, preserve_metadata: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    metadata = path.stat() if preserve_metadata else None
     temporary = path.with_name(f".{path.name}.registry-tmp")
     temporary.write_text(content, encoding="utf-8")
+    if metadata is not None:
+        owner = (metadata.st_uid, metadata.st_gid)
+        temporary_metadata = temporary.stat()
+        if (temporary_metadata.st_uid, temporary_metadata.st_gid) != owner:
+            os.chown(temporary, *owner)
+        temporary.chmod(stat.S_IMODE(metadata.st_mode))
     os.replace(temporary, path)
 
 
@@ -448,7 +456,14 @@ def refresh_managed_profile_pins(root: Path) -> None:
         updated_pin = {**document["hermes"], **pin}
         if document["hermes"] != updated_pin:
             document["hermes"] = updated_pin
-            _atomic_write(path, yaml.safe_dump(document, sort_keys=False, allow_unicode=True))
+            _atomic_write(
+                path,
+                yaml.safe_dump(document, sort_keys=False, allow_unicode=True),
+                preserve_metadata=True,
+            )
+        # The gateway must be able to read registries left root-only by an earlier refresh.
+        if stat.S_IMODE(path.stat().st_mode) == 0o600:
+            path.chmod(0o644)
 
 
 def apply_request(
