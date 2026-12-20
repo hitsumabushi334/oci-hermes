@@ -439,7 +439,7 @@ def _atomic_write(path: Path, content: str, *, preserve_metadata: bool = False) 
     os.replace(temporary, path)
 
 
-def refresh_managed_profile_pins(root: Path) -> None:
+def refresh_managed_profile_metadata(root: Path, release_profiles: Path) -> None:
     manifest = root / MANAGED_MANIFEST
     if not manifest.is_file():
         return
@@ -454,8 +454,20 @@ def refresh_managed_profile_pins(root: Path) -> None:
         path = root / relative
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
         updated_pin = {**document["hermes"], **pin}
-        if document["hermes"] != updated_pin:
-            document["hermes"] = updated_pin
+        changed = document["hermes"] != updated_pin
+        document["hermes"] = updated_pin
+        if relative == PROFILES:
+            release = yaml.safe_load(release_profiles.read_text(encoding="utf-8"))
+            allowed = release["profile_defaults"]["allowed_model_providers"]
+            defaults = document["profile_defaults"]
+            if defaults.get("allowed_model_providers") != allowed:
+                defaults["allowed_model_providers"] = allowed
+                changed = True
+            for profile in document["profiles"].values():
+                if "allowed_model_providers" in profile and profile["allowed_model_providers"] != allowed:
+                    profile["allowed_model_providers"] = allowed
+                    changed = True
+        if changed:
             _atomic_write(
                 path,
                 yaml.safe_dump(document, sort_keys=False, allow_unicode=True),

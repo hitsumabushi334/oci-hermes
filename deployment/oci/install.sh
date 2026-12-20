@@ -571,12 +571,13 @@ if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
   "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
     -r "${REPO_ROOT}/runtime/requirements.txt"
 fi
-"${PYTHON_BIN}" - <<'PY'
+"${PYTHON_BIN}" - "${REPO_ROOT}/config/profiles.yml" <<'PY'
+import sys
 from pathlib import Path
 
-from runtime.registry_applier import refresh_managed_profile_pins
+from runtime.registry_applier import refresh_managed_profile_metadata
 
-refresh_managed_profile_pins(Path.cwd())
+refresh_managed_profile_metadata(Path.cwd(), Path(sys.argv[1]))
 PY
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 chown -R hermes:hermes "${HERMES_HOME}"
