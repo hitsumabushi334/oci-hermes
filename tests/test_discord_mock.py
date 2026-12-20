@@ -12,6 +12,7 @@ import pytest
 from aiohttp import ClientSession, ClientTimeout, FormData, WSMsgType
 from discord.gateway import DiscordWebSocket
 from discord.http import Route
+from discord.webhook.async_ import AsyncWebhookAdapter, interaction_response_params
 from yarl import URL
 
 from tests.discord_mock import (
@@ -234,6 +235,18 @@ def test_interaction_callback_uses_url_token_and_optional_response():
             }
             await request(client, "POST", f"{callback}?with_response=true", 400, auth=None, json=[])
             await request(client, "POST", f"{callback}?with_response=false", 204, auth=None, json={"type": 5})
+
+    asyncio.run(scenario())
+
+
+def test_discord_py_adapter_can_receive_interaction_callback_response(monkeypatch):
+    async def scenario():
+        async with DebugDiscordMock(bot_token=TOKEN) as mock, session() as client:
+            monkeypatch.setattr(Route, "BASE", mock.api_base_url)
+            result = await AsyncWebhookAdapter().create_interaction_response(
+                123, "fixture-interaction-token", session=client, params=interaction_response_params(type=5),
+            )
+            assert result == {"interaction": {"id": "123", "type": 5}}
 
     asyncio.run(scenario())
 

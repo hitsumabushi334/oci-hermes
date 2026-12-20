@@ -295,7 +295,7 @@ class DebugDiscordMock:
         return web.Response(status=204)
 
     async def _interaction_callback(self, request: web.Request) -> web.Response:
-        if request.query.get("with_response", "").lower() != "true":
+        if request.query.get("with_response", "").lower() not in {"true", "1"}:
             return web.Response(status=204)
         try:
             payload = self._json_object(await request.json()) if request.can_read_body else {}
