@@ -442,6 +442,7 @@ def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, dat
         assert headers["x-opencode-session"]
         payload = json.loads(request.data)
         assert payload["model"] == "hy4-flash"
+        assert payload["reasoning_effort"] == "none"
         assert json.loads(payload["messages"][1]["content"]) == {
             "message": message,
             "received_at_jst": NOW.astimezone(dst.JST).isoformat(),

@@ -216,16 +216,19 @@ def request_dst_patch(state_input: Mapping[str, Any]) -> str | None:
     key = os.getenv(provider["api_key_env"], "").strip()
     if not key:
         return None
+    payload = {
+        "model": block["default"],
+        "messages": [
+            {"role": "system", "content": _DST_INSTRUCTIONS},
+            {"role": "user", "content": json.dumps(state_input, ensure_ascii=False)},
+        ],
+        "max_tokens": 512,
+    }
+    if block["default"] == "hy4-flash":
+        payload["reasoning_effort"] = "none"
     request = urllib.request.Request(
         f"{block['base_url'].rstrip('/')}/chat/completions",
-        data=json.dumps({
-            "model": block["default"],
-            "messages": [
-                {"role": "system", "content": _DST_INSTRUCTIONS},
-                {"role": "user", "content": json.dumps(state_input, ensure_ascii=False)},
-            ],
-            "max_tokens": 512,
-        }, ensure_ascii=False).encode("utf-8"),
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
