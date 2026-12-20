@@ -662,10 +662,8 @@ def validate_environment(
     registry_profile_count, registry_provider, used_providers = _validate_model_registry()
     custom_providers, explicit_provider, legacy_custom = _validate_model_provider(values)
 
-    # Legacy provider override participates in used-provider health/credential gating.
-    gated_providers = set(used_providers)
-    if explicit_provider:
-        gated_providers.add(explicit_provider)
+    # The renderer applies an explicit provider override to every profile.
+    gated_providers = {explicit_provider} if explicit_provider else used_providers
 
     cursor_direct_status = "not_required"
     if "cursor" in gated_providers:

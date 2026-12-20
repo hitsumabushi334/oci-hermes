@@ -419,8 +419,7 @@ cd "${PREFIX}"
 OPENCODEX_PREFIX="${OPENCODEX_PREFIX:-/opt/opencodex}"
 OPENCODEX_HOME="${OPENCODEX_HOME:-/var/lib/opencodex}"
 OPENCODEX_BIN="${OPENCODEX_BIN:-${OPENCODEX_PREFIX}/bin/ocx}"
-# Resolve the same registry-backed provider set used by preflight.  Explicit
-# legacy provider overrides participate in conditional readiness gates too.
+# Resolve effective providers for the same conditional gates as preflight.
 USED_PROVIDER_LIST="$("${PYTHON_BIN}" - <<'PY'
 import os
 
@@ -431,14 +430,15 @@ from runtime.config import (
     resolve_model_block,
 )
 
-models_doc = load_models_doc()
-used = {
-    str(resolve_model_block(profile_id, models_doc)["provider"]).strip().lower()
-    for profile_id in list_profile_ids()
-}
 legacy_provider = str(os.environ.get("HERMES_MODEL_PROVIDER", "")).strip()
 if legacy_provider:
-    used.add(normalize_model_provider(legacy_provider, allow_legacy=True))
+    used = {normalize_model_provider(legacy_provider, allow_legacy=True)}
+else:
+    models_doc = load_models_doc()
+    used = {
+        str(resolve_model_block(profile_id, models_doc)["provider"]).strip().lower()
+        for profile_id in list_profile_ids()
+    }
 for provider_id in sorted(used):
     print(provider_id)
 PY

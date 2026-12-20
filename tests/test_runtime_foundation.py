@@ -671,6 +671,22 @@ def test_preflight_requires_opencode_go_subscription_key_when_used(tmp_path: Pat
         validate_environment(env)
 
 
+def test_preflight_only_requires_the_overridden_model_provider(tmp_path: Path) -> None:
+    env = {
+        **_base_preflight_env(tmp_path),
+        "CALENDAR_PROVIDER": "fake",
+        "HERMES_MODEL_PROVIDER": "opencodex",
+    }
+    del env["OPENCODE_GO_API_KEY"]
+
+    result = validate_environment(env)
+
+    assert result["used_model_providers"] == "opencodex"
+    del env["HERMES_OPENCODEX_KEY"]
+    with pytest.raises(PreflightError, match="HERMES_OPENCODEX_KEY"):
+        validate_environment(env)
+
+
 def test_preflight_missing_opencodex_key_fails_when_opencodex_used(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
