@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -41,9 +41,14 @@ from typing import Any
 
 from router_layer import RoutingDecision, dst, load_router_config
 from router_layer.config import demo_enabled
-from router_layer.discord_output import sign_final_chunk
+from router_layer.discord_output import discord_signature, sign_final_chunk
 from router_layer.research_boundary import allows_public_search
 from runtime.calendar_events import read_events
+from runtime.discord_media import (
+    contains_media_directive,
+    native_media_send_env,
+    prepare_discord_outbound,
+)
 from runtime.router import (
     IMAGE_ONLY_MESSAGE,
     RouterError,
@@ -474,21 +479,81 @@ class HermesSendPoster:
 
     @staticmethod
     def _run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(argv, capture_output=True, check=False, text=True, timeout=60)
+        return subprocess.run(
+            argv,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=60,
+            env=native_media_send_env(),
+        )
+
+    @staticmethod
+    def _build_payloads(
+        *,
+        platform: str,
+        text: str,
+        profile: str | None = None,
+        image_artifacts: Sequence[str] = (),
+    ) -> list[str]:
+        if platform != "discord":
+            return _split_for_discord(text)
+
+        prepared = prepare_discord_outbound(text, extra_artifacts=image_artifacts)
+        if prepared.stripped_raw_media_count:
+            logger.warning(
+                "router_discord_raw_media_stripped count=%d",
+                prepared.stripped_raw_media_count,
+            )
+        for rejected in prepared.rejected:
+            logger.warning(
+                "router_discord_artifact_rejected ref=%s reason=%s",
+                rejected.reference,
+                rejected.reason,
+            )
+        if not prepared.has_deliverable:
+            return []
+
+        if not prepared.images:
+            chunks = _split_for_discord(prepared.text)
+            if profile is not None:
+                chunks = sign_final_chunk(chunks, profile=profile, limit=DISCORD_CHUNK_CHARS)
+            return chunks
+
+        chunks = _split_for_discord(prepared.text) if prepared.text.strip() else []
+        if profile is not None:
+            if chunks:
+                chunks = sign_final_chunk(chunks, profile=profile, limit=DISCORD_CHUNK_CHARS)
+            else:
+                chunks = [discord_signature(profile)]
+
+        payloads: list[str] = list(chunks[:-1])
+        first_directive = prepared.images[0].format_native_media_directive()
+        if chunks:
+            payloads.append(f"{chunks[-1]}\n{first_directive}")
+        else:
+            payloads.append(first_directive)
+        for extra_image in prepared.images[1:]:
+            payloads.append(extra_image.format_native_media_directive())
+        return payloads
 
     def post(
         self, *, platform: str, chat_id: str, thread_id: str | None, text: str,
         profile: str | None = None,
+        image_artifacts: Sequence[str] = (),
     ) -> None:
         destination = f"{platform}:{chat_id}:{thread_id}" if thread_id else f"{platform}:{chat_id}"
-        chunks = _split_for_discord(text)
-        if platform == "discord" and profile is not None:
-            chunks = sign_final_chunk(chunks, profile=profile, limit=DISCORD_CHUNK_CHARS)
-        for chunk in chunks:
+        payloads = self._build_payloads(
+            platform=platform,
+            text=text,
+            profile=profile,
+            image_artifacts=image_artifacts,
+        )
+        for payload in payloads:
             for attempt in (1, 2):
                 try:
                     # "--" keeps a body that starts with "-" from being parsed as an option.
-                    result = self._runner([self.hermes_bin, "send", "--to", destination, "--", chunk])
+                    result = self._runner([self.hermes_bin, "send", "--to", destination, "--", payload])
                     returncode = getattr(result, "returncode", 0)
                     if returncode != 0:
                         raise RuntimeError(f"hermes send exited with {returncode}")
@@ -498,9 +563,21 @@ class HermesSendPoster:
                         raise
 
 
-def _post_with_retry(poster: Any, job: RouteJob, text: str, profile: str | None = None) -> bool:
+def _post_with_retry(
+    poster: Any,
+    job: RouteJob,
+    text: str,
+    profile: str | None = None,
+    image_artifacts: Sequence[str] = (),
+) -> bool:
     native = isinstance(poster, HermesSendPoster)
-    options = {"profile": profile} if native else {}
+    options: dict[str, Any] = {}
+    if native:
+        options["profile"] = profile
+        if image_artifacts:
+            options["image_artifacts"] = image_artifacts
+    elif image_artifacts:
+        options["image_artifacts"] = image_artifacts
     for attempt in ((1,) if native else (1, 2)):
         try:
             poster.post(
@@ -581,17 +658,31 @@ def run_job(
 
     status = str(result.get("status") or ("completed" if result.get("success") else "failed"))
     profile = None
+    artifacts: tuple[str, ...] = ()
     if result.get("success"):
         output = str(result.get("output") or "")
-        if output.strip() in ("", "[SILENT]"):
+        raw_artifacts = result.get("image_artifacts") or result.get("artifacts") or ()
+        if isinstance(raw_artifacts, (list, tuple)):
+            artifacts = tuple(
+                item.strip() for item in raw_artifacts if isinstance(item, str) and item.strip()
+            )
+        if output.strip() == "[SILENT]" or (not output.strip() and not artifacts):
             return
-        _fill_reply(job, output)
+        if job.platform == "discord" and (contains_media_directive(output) or artifacts):
+            prepared = prepare_discord_outbound(output, extra_artifacts=artifacts)
+            if not prepared.has_deliverable:
+                return
+            _fill_reply(job, prepared.text if prepared.text.strip() else "[画像添付]")
+        else:
+            _fill_reply(job, output)
         text = output
         profile = job.target.replace("_", " ").title()
     else:
         text = f"{job.target} への依頼は完了しませんでした（status={status}）。"
 
-    posted = poster is not None and _post_with_retry(poster, job, text, profile)
+    posted = poster is not None and _post_with_retry(
+        poster, job, text, profile, image_artifacts=artifacts
+    )
     logger.info(
         "router_job target=%s status=%s posted=%s duration_ms=%d",
         job.target,
@@ -989,8 +1080,41 @@ def _pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
     }
 
 
+def _transform_llm_output(
+    *,
+    response_text: str,
+    session_id: str = "",
+    model: str = "",
+    platform: str = "",
+    **_: Any,
+) -> str | None:
+    """Authorize ``ARTIFACT_MEDIA:`` directives and strip raw ``MEDIA:`` on gateway replies."""
+    del session_id, model
+    if platform != "gateway" or not isinstance(response_text, str):
+        return None
+    if not contains_media_directive(response_text):
+        return None
+    prepared = prepare_discord_outbound(response_text)
+    if prepared.stripped_raw_media_count:
+        logger.warning(
+            "gateway_discord_raw_media_stripped count=%d",
+            prepared.stripped_raw_media_count,
+        )
+    for rejected in prepared.rejected:
+        logger.warning(
+            "gateway_discord_artifact_rejected ref=%s reason=%s",
+            rejected.reference,
+            rejected.reason,
+        )
+    rendered = prepared.render_for_gateway()
+    if not rendered.strip():
+        return "[SILENT]"
+    return rendered if rendered != response_text else None
+
+
 def register(ctx) -> None:
     ctx.register_hook("post_gateway_admission", _post_gateway_admission)
     ctx.register_hook("pre_llm_call", _pre_llm_call)
     ctx.register_hook("post_llm_call", _post_llm_call)
     ctx.register_hook("pre_tool_call", _pre_tool_call)
+    ctx.register_hook("transform_llm_output", _transform_llm_output)
