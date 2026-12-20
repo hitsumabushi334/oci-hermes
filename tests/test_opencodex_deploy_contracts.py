@@ -31,6 +31,7 @@ def test_opencodex_service_uses_ocx_execstart() -> None:
 
     assert "/opt/opencodex/bin/ocx" in text
     assert "start --port 10100" in text
+    assert "EnvironmentFile=-/etc/hermes-secretary/opencodex.env" in text
     assert "opencodex-gateway" not in text
 
 
@@ -55,7 +56,9 @@ def test_hermes_secretary_minimal_wants_after_opencodex_not_requires() -> None:
 def test_install_sh_pins_opencodex_package_and_enables_service() -> None:
     text = INSTALL_SH.read_text(encoding="utf-8")
 
-    assert "@bitkyc08/opencodex@2.9.1" in text
+    assert 'OPENCODEX_VERSION="$(read_lock_value opencodex version)"' in text
+    assert 'OPENCODEX_PACKAGE="$(read_lock_value opencodex package)"' in text
+    assert 'npm install -g --prefix "${OPENCODEX_PREFIX}" "${OPENCODEX_PACKAGE}@${OPENCODEX_VERSION}"' in text
     assert "systemctl enable opencodex.service" in text or "systemctl enable opencodex" in text
     assert "opencodex-gateway" not in text
 
@@ -100,6 +103,6 @@ def test_smoke_test_checks_opencodex_responses_canary() -> None:
 def test_versions_lock_opencodex_pin_fields() -> None:
     lock = yaml.safe_load(LOCK.read_text(encoding="utf-8"))
 
-    assert lock["opencodex"]["version"] == "2.9.1"
+    assert lock["opencodex"]["version"] == "2.100.29"
     assert lock["opencodex"]["package"] == "@bitkyc08/opencodex"
     assert lock["opencodex"]["binary"] == "ocx"

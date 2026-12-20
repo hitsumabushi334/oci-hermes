@@ -12,6 +12,7 @@ Group=opencodex
 WorkingDirectory=/var/lib/opencodex
 Environment=OPENCODEX_HOME=/var/lib/opencodex
 Environment=OCX_SERVICE=1
+EnvironmentFile=-/etc/hermes-secretary/opencodex.env
 Environment=PATH=/opt/opencodex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/opt/opencodex/bin/ocx start --port 10100
 Restart=on-failure

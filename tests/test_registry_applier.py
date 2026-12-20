@@ -268,6 +268,12 @@ def test_managed_provider_allowlist_refresh_unblocks_preflight(
 ) -> None:
     request = enqueue_request(plan_registry(root, TRAVEL), tmp_path / "spool", approval=APPROVAL)
     assert _run(root, request)["status"] == "applied"
+    models_path = root / "config" / "models.yml"
+    models = yaml.safe_load(models_path.read_text(encoding="utf-8"))
+    models["model_aliases"]["opencode-go-deepseek-v4-1-flash@1"].update(
+        provider_id="opencode-go", upstream_model="deepseek-v4.1-flash"
+    )
+    models_path.write_text(yaml.safe_dump(models), encoding="utf-8")
     path = root / PROFILES
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     document["profile_defaults"]["allowed_model_providers"] = old_providers

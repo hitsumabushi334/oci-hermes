@@ -137,7 +137,7 @@ When profiles resolve to `opencodex`, install the pinned package from
 `versions.lock.yml` and authenticate it as its service user:
 
 ```bash
-sudo npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.9.1
+sudo npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.100.29
 sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx init
 sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx login
 sudo systemctl daemon-reload
@@ -149,7 +149,10 @@ curl --fail http://127.0.0.1:10100/v1/responses
 `HERMES_OPENCODEX_KEY` is a Hermes-local placeholder for the provider
 runtime. It is not an upstream vendor credential. A healthy process without a
 successful authenticated canary is not deploy-ready. OpenCodex health is
-independent of Cursor Direct health.
+independent of Cursor Direct health. Researcher and Calendar use the
+`opencode-go/deepseek-v4.1-flash` route; follow the
+[OpenCode Go setup](oci/README.md#opencode-goresearcher--calendar) to
+register and authenticate that upstream in OpenCodex.
 
 ### Cursor Direct (conditional)
 
