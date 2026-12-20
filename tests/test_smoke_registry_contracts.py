@@ -26,6 +26,7 @@ def test_smoke_test_uses_registry_and_independent_provider_health() -> None:
     assert 'for field in ("provider", "default", "base_url", "api_mode")' in text
     assert "uses_opencodex" in text
     assert "uses_cursor" in text
+    assert "uses_claude_directsdk" in text
     assert "opencodex readiness failed; profiles using opencodex are not ready" in text
     assert "cursor /health failed; profiles using cursor are not ready" in text
     assert "cursor direct runtime is required for OCI minimal smoke" not in text
@@ -46,8 +47,12 @@ def test_standard_deploy_registry_emits_api_mode_for_all_profiles(tmp_path: Path
     assert len(profile_ids) == 14
     for profile_id in profile_ids:
         expected = resolve_model_block(profile_id)
-        assert expected["provider"] == "opencodex"
-        assert expected["api_mode"] == "codex_responses"
+        if profile_id == "general":
+            assert expected["provider"] == "claude-subscription-directsdk-experimental"
+            assert expected["api_mode"] == "chat_completions"
+        else:
+            assert expected["provider"] == "opencodex"
+            assert expected["api_mode"] == "codex_responses"
         parsed = cast(
             dict[str, object],
             yaml.safe_load(

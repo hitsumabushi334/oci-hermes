@@ -20,7 +20,7 @@ class PreflightError(ValueError):
     """Deployment input is incomplete or still contains a placeholder."""
 
 _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
-_ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
+_ALLOWED_PROVIDERS = runtime_config.ALLOWED_PROVIDERS
 _VERSIONS_LOCK_PATH = _CONFIG_DIR.parent / "versions.lock.yml"
 _HERMES_VERSION_TIMEOUT_SECONDS = 10
 REQUIRED_SUBCOMMANDS = (

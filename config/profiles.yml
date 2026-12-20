@@ -8,6 +8,7 @@ profile_defaults:
   allowed_model_providers:
   - opencodex
   - cursor
+  - claude-subscription-directsdk-experimental
 profiles:
   general:
     display_name: General Agent

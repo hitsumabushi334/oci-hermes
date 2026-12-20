@@ -185,6 +185,7 @@ PY
 
 uses_opencodex=0
 uses_cursor=0
+uses_claude_directsdk=0
 for provider_name in "${USED_PROVIDERS[@]}"; do
   if [[ "${provider_name}" == "opencodex" ]]; then
     uses_opencodex=1
@@ -192,7 +193,49 @@ for provider_name in "${USED_PROVIDERS[@]}"; do
   if [[ "${provider_name}" == "cursor" ]]; then
     uses_cursor=1
   fi
+  if [[ "${provider_name}" == "claude-subscription-directsdk-experimental" ]]; then
+    uses_claude_directsdk=1
+  fi
 done
+
+claude_directsdk_ready=0
+if [[ "${uses_claude_directsdk}" -eq 1 ]]; then
+  if runuser -u hermes -- env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
+      SMOKE_REGISTRY_JSON="${SMOKE_REGISTRY_JSON}" "${PYTHON_BIN}" - <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+provider_id = "claude-subscription-directsdk-experimental"
+root = Path(os.environ["HERMES_HOME"])
+profiles = json.loads(os.environ["SMOKE_REGISTRY_JSON"])["expected_by_profile"]
+homes = [root / "profiles" / name for name, provider in profiles.items() if provider == provider_id]
+if profiles.get("general") == provider_id:
+    homes.insert(0, root)
+
+for home in homes:
+    result = subprocess.run(
+        [sys.executable, "-c", """
+from providers import get_provider_profile
+
+profile = get_provider_profile("claude-subscription-directsdk-experimental")
+if profile is None:
+    raise SystemExit("Claude DirectSDK plugin not installed")
+status = profile.setup_status(timeout=10)
+raise SystemExit(0 if status.get("logged_in") else 1)
+"""],
+        env={**os.environ, "HERMES_HOME": str(home)},
+        check=False,
+    )
+    if result.returncode:
+        raise SystemExit(f"Claude DirectSDK plugin or Claude Code login not ready in {home}")
+PY
+  then
+    claude_directsdk_ready=1
+  fi
+fi
 
 if [[ "${uses_opencodex}" -eq 1 ]]; then
   OPENCODEX_PLUGIN_DIR="${HERMES_HOME}/plugins/model-providers/opencodex"
@@ -419,6 +462,7 @@ SMOKE_READY_JSON="$(
   SMOKE_REGISTRY_JSON="${SMOKE_REGISTRY_JSON}" \
   OPENCODEX_READY="${opencodex_ready}" \
   CURSOR_READY="${cursor_ready}" \
+  CLAUDE_DIRECTSDK_READY="${claude_directsdk_ready}" \
   "${PYTHON_BIN}" - <<'PY'
 import json
 import os
@@ -434,6 +478,9 @@ cursor_ready = os.environ.get("CURSOR_READY", "0") == "1"
 provider_status = {
     "opencodex": "ready" if opencodex_ready else "not_ready",
     "cursor": "ready" if cursor_ready else "not_ready",
+    "claude-subscription-directsdk-experimental": (
+        "ready" if os.environ["CLAUDE_DIRECTSDK_READY"] == "1" else "not_ready"
+    ),
 }
 profile_ready = {}
 failures = []
@@ -468,7 +515,7 @@ if failures:
 PY
 )" || {
   printf '%s\n' "${SMOKE_READY_JSON}" >&2
-  echo "provider-specific readiness failed (OpenCodex and Cursor are judged independently)" >&2
+  echo "provider-specific readiness failed (providers are judged independently)" >&2
   exit 1
 }
 

@@ -47,7 +47,9 @@ FORBIDDEN_PROFILE_FIELDS = frozenset(
         "profile.invoke",
     }
 )
-ALLOWED_MODEL_PROVIDERS = frozenset({"cursor", "opencodex"})
+CLAUDE_DIRECTSDK_PROVIDER = "claude-subscription-directsdk-experimental"
+ALLOWED_MODEL_PROVIDERS = frozenset({"cursor", "opencodex", CLAUDE_DIRECTSDK_PROVIDER})
+MODEL_PROVIDER_SET = "{" + ", ".join(sorted(ALLOWED_MODEL_PROVIDERS)) + "}"
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 TEMPORAL_TOOL = "secretary_current_datetime"
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -172,7 +174,7 @@ def validate_profiles(
         add_error(
             errors,
             "config/profiles.yml.profile_defaults.allowed_model_providers",
-            "must equal exactly {cursor, opencodex}",
+            f"must equal exactly {MODEL_PROVIDER_SET}",
         )
 
     if "api" in profiles_doc:
@@ -229,7 +231,7 @@ def validate_profiles(
                 add_error(
                     errors,
                     f"profiles.{profile_id}.allowed_model_providers",
-                    "must equal exactly {cursor, opencodex}",
+                    f"must equal exactly {MODEL_PROVIDER_SET}",
                 )
         for field in ("allowed_capabilities", "allowed_initiators", "allowed_targets"):
             values = _validate_string_list(profile.get(field), f"profiles.{profile_id}.{field}", errors)
@@ -590,7 +592,7 @@ def validate_models(
         add_error(
             errors,
             "config/models.yml.providers",
-            "must define exactly {cursor, opencodex}",
+            f"must define exactly {MODEL_PROVIDER_SET}",
         )
 
     cursor_value = providers.get("cursor", {})
@@ -634,6 +636,32 @@ def validate_models(
                 f"config/models.yml.providers.opencodex.{field}",
                 f"must equal {expected!r}",
             )
+
+    claude_value = providers.get(CLAUDE_DIRECTSDK_PROVIDER, {})
+    claude = claude_value if isinstance(claude_value, dict) else {}
+    claude_contract = {
+        "type": "hermes_model_provider_plugin",
+        "plugin_name": CLAUDE_DIRECTSDK_PROVIDER,
+        "enabled": True,
+        "api_mode": "chat_completions",
+        "base_url": f"process://{CLAUDE_DIRECTSDK_PROVIDER}",
+        "auth_type": "external_process",
+        "supports_vision": False,
+        "supports_native_tools": True,
+    }
+    for field, expected in claude_contract.items():
+        if claude.get(field) != expected:
+            add_error(
+                errors,
+                f"config/models.yml.providers.{CLAUDE_DIRECTSDK_PROVIDER}.{field}",
+                f"must equal {expected!r}",
+            )
+    if "api_key_env" in claude:
+        add_error(
+            errors,
+            f"config/models.yml.providers.{CLAUDE_DIRECTSDK_PROVIDER}.api_key_env",
+            "Claude Code subscription auth must not use an API key",
+        )
 
     composer_alias = "cursor-model-composer-2-5@1"
     composer = aliases.get(composer_alias, {})

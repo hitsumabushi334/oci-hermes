@@ -17,7 +17,7 @@ from runtime.wiki_owner import owner_identities
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 DISCORD_ROUTES_PATH = CONFIG_DIR / "discord-routes.yml"
-ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
+ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor", "claude-subscription-directsdk-experimental"})
 LEGACY_PROVIDER_MAP = {
     "openai-api": "opencodex",
     "openai-codex": "opencodex",

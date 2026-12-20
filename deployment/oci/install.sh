@@ -453,6 +453,9 @@ while IFS= read -r provider_id; do
     opencodex)
       OPENCODEX_USED=1
       ;;
+    claude-subscription-directsdk-experimental)
+      echo "Claude Code CLI login and the Claude DirectSDK plugin must be provisioned as described in deployment/oci/README.md."
+      ;;
     "")
       ;;
     *)

@@ -126,6 +126,16 @@ name（例 `general-channel`、`calendar-channel`）と実際の Discord ID を
 混同しません。Guild / channel IDs は environment または生成済み runtime
 config にだけ置きます。
 
+## Claude Code サブスクリプション（General）
+
+公式 Claude Code CLI 2.1.280 以上を `hermes` ユーザーが実行できるようにインストールし、同じユーザーでサブスクリプションにログインします。`ANTHROPIC_API_KEY` は設定しません。Hermes の公式カタログから、Gateway と General の両方のホームにモデルプロバイダーをインストールしてください。
+
+```bash
+sudo -u hermes -H claude auth login
+sudo -u hermes -H env HERMES_HOME=/var/lib/hermes /opt/hermes/venv/bin/hermes plugins install claude-subscription-directsdk
+sudo -u hermes -H env HERMES_HOME=/var/lib/hermes/profiles/general /opt/hermes/venv/bin/hermes plugins install claude-subscription-directsdk
+```
+
 ## OpenCodex（使用 Profile がある場合のみ）
 
 `versions.lock.yml` の pin に従って install します。
