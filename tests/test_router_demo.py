@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from _support import load_plugin
+from jsonschema import Draft202012Validator
 
 from router_layer import GeminiDecisionClient, RoutingDecision, dst, load_router_config, working_memory
 from router_layer import client as classifier
@@ -214,7 +215,7 @@ def test_company_extraction_preserves_internal_kana_and_multiple_names():
 
 def test_jev_does_not_wait_for_pending_extraction(monkeypatch):
     monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
-    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
+    monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
     plugin = load_plugin("secretary_router")
     running, release, done = Event(), Event(), Event()
 
@@ -244,12 +245,12 @@ def test_jev_does_not_wait_for_pending_extraction(monkeypatch):
         assert done.wait(3)
 
 
-def test_dst_service_resolves_opencode_go_hy4_flash():
+def test_dst_service_resolves_opencode_go_hy4_flash_via_opencodex():
     assert resolve_service_model_block("dst") == {
-        "default": "hy4-flash",
-        "provider": "opencode-go",
-        "base_url": "https://opencode.ai/zen/go/v1",
-        "api_mode": "chat_completions",
+        "default": "opencode-go/hy4-flash",
+        "provider": "opencodex",
+        "base_url": "http://127.0.0.1:10100/v1",
+        "api_mode": "codex_responses",
     }
 
 
@@ -308,8 +309,8 @@ def test_dst_sends_only_bounded_prior_history_after_reply(monkeypatch, messages,
     with plugin._STATE_LOCK:
         plugin._thread_state(key, config).transcript.extend((
             plugin.TurnEntry("assistant", "general", "RESTRICTED (outside the DST history)", max_chars=100, lane=LANE),
-            plugin.TurnEntry("user", None, "予定一覧を教えて", max_chars=100, lane=LANE),
-            plugin.TurnEntry("assistant", "calendar", "1件目、2件目", max_chars=100, lane=LANE),
+            plugin.TurnEntry("user", None, "予定一覧を教えて", max_chars=100, lane=LANE, recorded_at=NOW),
+            plugin.TurnEntry("assistant", "calendar", "1件目、2件目", max_chars=100, lane=LANE, recorded_at=NOW),
             plugin.TurnEntry("assistant", "general", None, max_chars=100, lane=LANE),
         ))
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -318,7 +319,9 @@ def test_dst_sends_only_bounded_prior_history_after_reply(monkeypatch, messages,
         plugin._post_llm_call(user_message=event["text"], assistant_response="回答")
     [payload] = calls
     assert payload["latest_user_input"] == event["text"]
-    assert payload["recent_history"] == expected
+    assert payload["recent_history"] == tuple(
+        dict(turn, timestamp_jst="2026-12-23T00:05:00+09:00") for turn in expected
+    )
 
 
 def test_dst_restricted_assistant_history_falls_back_even_if_marker_was_clipped(monkeypatch):
@@ -338,6 +341,52 @@ def test_dst_restricted_assistant_history_falls_back_even_if_marker_was_clipped(
         plugin._post_llm_call(user_message=event["text"], assistant_response="回答")
     assert calls == []
     assert plugin._DST.snapshot(LANE).time_filter == "午後"
+
+
+@pytest.mark.parametrize("target", ["general", "calendar"])
+def test_dst_blocks_unmarked_reply_to_restricted_input_until_it_leaves_history(monkeypatch, target):
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    plugin = load_plugin("secretary_router")
+    jobs, calls = [], []
+    plugin.configure(decider=lambda *_, **__: decision(target), dispatcher=jobs.append)
+    config = replace(load_router_config(), history_messages=2)
+    monkeypatch.setattr(plugin, "load_router_config", lambda: config)
+    monkeypatch.setattr(plugin, "default_messenger", lambda: SimpleNamespace(check=lambda *a, **kw: None))
+    monkeypatch.setattr(plugin, "request_dst_patch", calls.append)
+    restricted = "RESTRICTED: 株式会社旧名との面接"
+    reply = "株式会社旧名との面接ですね。"
+    clean = "明日の予定"
+    event = hook_event(restricted)
+    key = plugin._history_key(event["platform"], event["source"]["chat_id"], event["session_key"])
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        plugin._post_gateway_admission(**event)
+
+        def finish(message, response):
+            if target == "general":
+                plugin._post_llm_call(user_message=message, assistant_response=response)
+            else:
+                plugin.run_job(jobs[-1], messenger=SimpleNamespace(
+                    check=lambda *a, **kw: None, send=lambda **kw: {"success": True, "output": response},
+                ))
+            worker.submit(lambda: None).result()
+
+        finish(restricted, reply)
+        plugin._post_gateway_admission(**hook_event(clean))
+        assert not plugin._DST.snapshot(LANE).contains_restricted
+        with plugin._STATE_LOCK:
+            transcript = [entry for entry in plugin._thread_state(key, config).transcript if entry.text]
+            assert [(entry.text, entry.restricted) for entry in transcript[-2:]] == [(reply, True), (clean, False)]
+        plugin._post_gateway_admission(**hook_event("午後だけ"))
+        finish("午後だけ", "午後を確認します")
+        assert calls == []
+        for i in range(2 * config.handoff_max_messages):
+            plugin._post_gateway_admission(**hook_event(f"予定の確認 {i}"))
+        plugin._post_gateway_admission(**hook_event("同じ日の予定は？"))
+        finish("同じ日の予定は？", "確認します")
+    [payload] = calls
+    assert payload["latest_user_input"] == "同じ日の予定は？"
 
 
 @pytest.mark.parametrize("message", ["午後だけ", "明日の午後の予定"])
@@ -383,9 +432,9 @@ def test_dst_empty_model_patch_keeps_repeated_scope(monkeypatch, message):
 def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, date, period, has_company):
     message = "午後の株式会社サンプルとの面接"
     if response is None:
-        monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
+        monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
     else:
-        monkeypatch.setenv("OPENCODE_GO_API_KEY", "go-test-key")
+        monkeypatch.setenv("HERMES_OPENCODEX_KEY", "local-test-key")
     plugin = load_plugin("secretary_router")
     initial, _ = plugin._DST.begin(LANE, NOW)
     assert plugin._DST.apply_user(initial, {"target_date_jst": "2026-12-25", "time_filter": "午前"})
@@ -420,14 +469,18 @@ def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, dat
     else:
         [(request, timeout)] = calls
         assert timeout == 6.0
-        assert request.full_url == "https://opencode.ai/zen/go/v1/chat/completions"
+        assert request.full_url == "http://127.0.0.1:10100/v1/chat/completions"
         headers = {name.lower(): value for name, value in request.header_items()}
-        assert headers["authorization"] == "Bearer go-test-key"
+        assert headers["authorization"] == "Bearer local-test-key"
         assert headers["user-agent"] == "HermesSecretary-DST/1.0"
         assert headers["x-opencode-session"]
         payload = json.loads(request.data)
-        assert payload["model"] == "hy4-flash"
+        assert payload["model"] == "opencode-go/hy4-flash"
         assert payload["reasoning_effort"] == "none"
+        assert payload["response_format"] == {
+            "type": "json_schema",
+            "json_schema": {"name": "dst_patch", "strict": True, "schema": classifier._DST_PATCH_SCHEMA},
+        }
         assert json.loads(payload["messages"][1]["content"]) == {
             "latest_user_input": message,
             "agent_reply": "確認しました",
@@ -483,10 +536,14 @@ def test_general_dst_runs_after_final_reply_and_uses_only_same_owner_history(mon
             assert started.wait(3)
             assert calls[1]["agent_reply"] == "変分法を調べます"
             assert calls[1]["latest_user_input"] == "前者について調べて"
-            assert calls[1]["recent_history"] == (
+            user_turn, reply_turn = calls[1]["recent_history"]
+            assert tuple({k: v for k, v in turn.items() if k != "timestamp_jst"}
+                         for turn in (user_turn, reply_turn)) == (
                 {"role": "user", "text": "候補は変分法と数値解析です"},
                 {"role": "assistant", "text": "両方を比較できます"},
             )
+            assert user_turn["timestamp_jst"] == calls[0]["received_at_jst"]
+            assert datetime.fromisoformat(reply_turn["timestamp_jst"]).utcoffset() == dst.JST.utcoffset(NOW)
             assert calls[1]["working_memory"]["current_goal"] == "研究テーマの検討"
             assert calls[1]["tool_results"] == [{
                 "title": "研究会議", "start_jst": "2026-12-22T15:00:00+09:00",
@@ -597,11 +654,36 @@ def test_empty_model_patch_restores_persisted_calendar_scope(monkeypatch, tmp_pa
     assert dst.supplements(previous, message, "calendar") == "対象日 (JST): 2026-12-25\n時間帯: 午後"
 
 
+def test_dst_structured_response_schema_constrains_patch_operations():
+    schema = classifier._DST_PATCH_SCHEMA
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid([])
+    assert validator.is_valid([
+        {"op": "add", "path": "/entities/-", "value": {"id": "e1", "type": "event", "name": "面接"}},
+        {"op": "replace", "path": "/focus", "value": ["e1"]},
+        {"op": "remove", "path": "/relations/0"},
+    ])
+    assert validator.is_valid([{"op": "add", "path": "/entities/0/attributes/a~1b", "value": True}])
+    assert validator.is_valid([{"op": "replace", "path": "/current_goal", "value": None}])
+    for operation in (
+        {"op": "move", "path": "/focus", "value": "e1"},
+        {"op": "remove", "path": "/event_refs"},
+        {"op": "remove", "path": "/focus/0", "value": None},
+        {"op": "replace", "path": "/target_date_jst", "value": "2026-12-22"},
+        {"op": "replace", "path": "/current_goal", "value": []},
+        {"op": "add", "path": "/entities/0/attributes/a~2b", "value": [42]},
+        {"op": "add", "path": "/focus_extra", "value": ["e1"]},
+    ):
+        assert not validator.is_valid([operation])
+    assert not validator.is_valid([{"op": "remove", "path": "/focus/0"}] * 51)
+
+
 @pytest.mark.parametrize("names", [(), ("株式会社サンプル",), ("株式会社サンプル", "合同会社候補")])
 def test_research_handoff_without_company_in_transcript(monkeypatch, names):
     monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
     plugin = load_plugin("secretary_router")
-    monkeypatch.setattr(plugin, "_schedule_extraction", lambda *_: None)
+    monkeypatch.setattr(plugin, "_schedule_extraction", lambda *_, **__: None)
     jobs = []
     active = "calendar"
     plugin.configure(decider=lambda *_, **__: decision(active), dispatcher=jobs.append)

@@ -69,8 +69,8 @@ model_aliases:
     - tools
     certified: false
   opencode-go-hy4-flash@1:
-    provider_id: opencode-go
-    upstream_model: hy4-flash
+    provider_id: opencodex
+    upstream_model: opencode-go/hy4-flash
     allowed_classifications:
     - PUBLIC
     - INTERNAL

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from runtime.config import OPENCODE_GO_PROVIDER, load_models_doc, resolve_service_model_block
+from runtime.config import load_models_doc, resolve_service_model_block
 
 from .config import RouterConfig
 
@@ -27,8 +27,10 @@ The root has four required fields:
   Put all other fields inside attributes, e.g. {"id":"e1","type":"event","name":"Meeting","attributes":{"date":"2026-12-22","time":"15:00"}}.
   Attribute values are scalars or short lists of scalars; use date (YYYY-MM-DD), time (HH:MM), and
   start_at/end_at (RFC 3339 with timezone) for concrete dates and times. Resolve relative dates from
-  received_at_jst and received_weekday_jst. For a focused calendar scope, use type event and, if clearly stated,
-  date and time_period (午前 or 午後). Do not confuse dates of unrelated topics with a calendar scope.
+  received_at_jst and received_weekday_jst for the latest turn. Resolve historical relative dates against
+  the historical turn's timestamp_jst; do not guess if it is missing. For a focused calendar scope,
+  use type event and, if clearly stated, date and time_period (午前 or 午後).
+  Do not confuse dates of unrelated topics with a calendar scope.
 - relations: [{source, relation, target}], with source and target being existing entity IDs.
 - focus: IDs currently relevant, in conversation order; current_goal: a concise string or null.
 Represent distinct named participants and events as separate, linked entities (use organization for a company).
@@ -43,6 +45,37 @@ Update only changed paths. Array indices are zero-based and operations apply in 
 new fields and to append at /entities/-, and replace only when the exact path exists.
 Keep references consistent when removing an entity.
 Use [] if nothing changed."""
+
+
+def _dst_operation_schema(
+    ops: list[str], path: str, value: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    properties: dict[str, Any] = {
+        "op": {"type": "string", "enum": ops},
+        "path": {"type": "string", "pattern": path},
+    }
+    if value is not None:
+        properties["value"] = value
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+_DST_COLLECTION_PATH = r"^/(entities|relations|focus)(/([^~/]|~[01])*){0,4}$"
+_DST_PATCH_SCHEMA = {
+    "type": "array",
+    "maxItems": 50,
+    "items": {"anyOf": [
+        _dst_operation_schema(["add", "replace"], r"^/current_goal$", {"type": ["string", "null"]}),
+        _dst_operation_schema(["add", "replace"], _DST_COLLECTION_PATH, {
+            "type": ["object", "array", "string", "number", "boolean", "null"],
+        }),
+        _dst_operation_schema(["remove"], r"^/(current_goal|(entities|relations|focus)(/([^~/]|~[01])*){0,4})$"),
+    ]},
+}
 
 _MAX_INLINE_IMAGE_BYTES = 14 * 1024 * 1024
 _GEMINI_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif", "image/gif", "image/bmp", "image/tiff"}
@@ -223,23 +256,29 @@ def classifier_from_environment(config: RouterConfig) -> GeminiDecisionClient | 
 def request_dst_patch(state_input: Mapping[str, Any]) -> str | None:
     models = load_models_doc()
     block = resolve_service_model_block("dst", models)
-    if block["provider"] != OPENCODE_GO_PROVIDER or block["api_mode"] != "chat_completions":
-        raise ValueError("DST requires OpenCode Go Chat Completions")
+    if block["provider"] != "opencodex" or not block["default"].startswith("opencode-go/"):
+        raise ValueError("DST requires OpenCode Go via OpenCodex")
     provider = models["providers"][block["provider"]]
     key = os.getenv(provider["api_key_env"], "").strip()
     if not key:
         return None
+    payload = {
+        "model": block["default"],
+        "messages": [
+            {"role": "system", "content": _DST_INSTRUCTIONS},
+            {"role": "user", "content": json.dumps(state_input, ensure_ascii=False)},
+        ],
+        "max_tokens": 512,
+        "reasoning_effort": "none",
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "dst_patch", "strict": True, "schema": _DST_PATCH_SCHEMA},
+        },
+    }
+    # OpenCodex's Chat endpoint preserves Hy4's reasoning_effort=none on the upstream wire.
     request = urllib.request.Request(
         f"{block['base_url'].rstrip('/')}/chat/completions",
-        data=json.dumps({
-            "model": block["default"],
-            "messages": [
-                {"role": "system", "content": _DST_INSTRUCTIONS},
-                {"role": "user", "content": json.dumps(state_input, ensure_ascii=False)},
-            ],
-            "max_tokens": 512,
-            "reasoning_effort": "none",
-        }, ensure_ascii=False).encode("utf-8"),
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
