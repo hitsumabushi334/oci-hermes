@@ -23,14 +23,25 @@ corrections, cancellations, topic shifts and the user's current goal. Do not per
 transcript text, tool IDs or assistant claims unsupported by the conversation or tool facts.
 Return only an RFC 6902 JSON Patch array (add, replace, remove) against working_memory, never prose.
 The root has four required fields:
-- entities: [{id, type, name, attributes?}]. Use short stable IDs with letters, numbers, _ or -.
-  Attributes are scalar values or short lists of scalars; use date (YYYY-MM-DD), time (HH:MM), and
+- entities: each entity has only id, type, name, and optional attributes (an object). Use short stable IDs.
+  Put all other fields inside attributes, e.g. {"id":"e1","type":"event","name":"Meeting","attributes":{"date":"2026-12-22","time":"15:00"}}.
+  Attribute values are scalars or short lists of scalars; use date (YYYY-MM-DD), time (HH:MM), and
   start_at/end_at (RFC 3339 with timezone) for concrete dates and times. Resolve relative dates from
   received_at_jst and received_weekday_jst. For a focused calendar scope, use type event and, if clearly stated,
   date and time_period (午前 or 午後). Do not confuse dates of unrelated topics with a calendar scope.
 - relations: [{source, relation, target}], with source and target being existing entity IDs.
 - focus: IDs currently relevant, in conversation order; current_goal: a concise string or null.
-Update only changed paths (e.g. add /entities/-). Keep references consistent when removing an entity.
+Represent distinct named participants and events as separate, linked entities (use organization for a company).
+When a new message narrows the topic to one known entity, focus on it and its relevant linked entities,
+even if no facts changed. Resolve ordinal references in the order the options were introduced in the dialogue.
+If the user selects one option, replace focus with that option and its linked entities, excluding unselected alternatives.
+When relative wording points to the most recently mentioned option, use that option. If still ambiguous,
+keep the possible referents and do not guess a fact or assign it to a different entity.
+Record explicit cancellations or outcomes even if the affected entity is not in focus. Remove an abandoned
+item and its references, or mark it inactive with the stated outcome. Keep the focus and goal for any ongoing work.
+Update only changed paths. Array indices are zero-based and operations apply in order. Use add for
+new fields and to append at /entities/-, and replace only when the exact path exists.
+Keep references consistent when removing an entity.
 Use [] if nothing changed."""
 
 _MAX_INLINE_IMAGE_BYTES = 14 * 1024 * 1024
@@ -227,6 +238,7 @@ def request_dst_patch(state_input: Mapping[str, Any]) -> str | None:
                 {"role": "user", "content": json.dumps(state_input, ensure_ascii=False)},
             ],
             "max_tokens": 512,
+            "reasoning_effort": "none",
         }, ensure_ascii=False).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {key}",

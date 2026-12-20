@@ -1137,7 +1137,7 @@ def _schedule_extraction(
     texts = (message, reply, *(value for row in tool_results for value in row.values()))
     if restricted or any(dst.is_restricted(text) or contains_secret_text(text) for text in texts):
         _DST.restrict(ticket.lane)
-    has_media = contains_media_directive(message) or contains_media_directive(reply)
+    has_media = any(contains_media_directive(text) for text in texts)
     if not _EXTRACTION_SLOTS.acquire(blocking=False):
         return
     raw_path = os.environ.get(STATE_DB_ENV, "").strip()
@@ -1195,15 +1195,22 @@ def _extract_working_memory(
         ):
             return
     before_event, event = _focused_event(memory), _focused_event(updated)
-    patch = {
-        field: value for field, value in dst.extract_user_patch(message, ticket.received_at).items()
-        if getattr(previous, field) == value
-    }
-    if before_event != event:
-        if before_event.get("date") != event.get("date"):
-            patch["target_date_jst"] = event.get("date")
-        if (period := event.get("time_period")) in ("午前", "午後") or before_event.get("time_period") in ("午前", "午後"):
-            patch["time_filter"] = period if period in ("午前", "午後") else None
+    explicit = dst.extract_user_patch(message, ticket.received_at)
+    patch = {field: value for field, value in explicit.items() if getattr(previous, field) == value}
+    local = _DST.snapshot(ticket.lane)
+    date = event.get("date")
+    before_date = before_event.get("date")
+    date_changed = date != before_date
+    if date != local.target_date_jst and (date_changed or (date is not None and "target_date_jst" not in explicit)):
+        patch["target_date_jst"] = date
+    period = event.get("time_period")
+    period = period if period in ("午前", "午後") else None
+    before_period = before_event.get("time_period")
+    before_period = before_period if before_period in ("午前", "午後") else None
+    if (period != local.time_filter or "target_date_jst" in patch) and (
+        period != before_period or (period is not None and not {"target_date_jst", "time_filter"} & explicit.keys())
+    ):
+        patch["time_filter"] = period
     focused = set(updated["focus"])
     explicit_companies = set(dst.requested_companies(message))
     companies = tuple(

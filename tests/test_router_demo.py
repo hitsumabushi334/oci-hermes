@@ -375,6 +375,7 @@ def test_dst_empty_model_patch_keeps_repeated_scope(monkeypatch, message):
         ([{"op": "test", "path": "/current_goal", "value": "午後"}], "2026-12-25", None, False),
         ([{"op": "replace", "path": "/focus", "value": ["missing"]}], "2026-12-25", None, False),
         ("malformed JSON", "2026-12-25", None, False),
+        ("truncated", "2026-12-25", None, False),
         ("timeout", "2026-12-25", "午後", True),
         (None, "2026-12-25", "午後", True),
     ],
@@ -396,8 +397,10 @@ def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, dat
         if response == "timeout":
             raise TimeoutError
         content = response if isinstance(response, str) else json.dumps(response)
+        if response == "truncated":
+            content = '[{"op":"replace","path":"/current_goal","value":"面接対策"}]'
         return BytesIO(json.dumps({
-            "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+            "choices": [{"finish_reason": "length" if response == "truncated" else "stop", "message": {"content": content}}],
         }).encode())
 
     monkeypatch.setattr(classifier.urllib.request, "urlopen", urlopen)
@@ -424,6 +427,7 @@ def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, dat
         assert headers["x-opencode-session"]
         payload = json.loads(request.data)
         assert payload["model"] == "hy4-flash"
+        assert payload["reasoning_effort"] == "none"
         assert json.loads(payload["messages"][1]["content"]) == {
             "latest_user_input": message,
             "agent_reply": "確認しました",
@@ -540,7 +544,7 @@ def test_general_dst_requires_the_bound_actor_in_a_shared_thread(monkeypatch):
     assert reply == "本人への回答" and facts == []
 
 
-@pytest.mark.parametrize("protected", ["reply", "history", "tool", "secret", "media"])
+@pytest.mark.parametrize("protected", ["reply", "history", "tool", "secret", "media", "tool_media"])
 def test_dst_blocks_protected_context_and_keeps_prior_database_state(monkeypatch, protected):
     plugin = load_plugin("secretary_router")
     calls = []
@@ -558,10 +562,39 @@ def test_dst_blocks_protected_context_and_keeps_prior_database_state(monkeypatch
             turn, {
                 "reply": "RESTRICTED reply", "media": "reply\nMEDIA:/local/attachment.pdf",
             }.get(protected, "reply"),
-            [{"title": "RESTRICTED tool"}] if protected == "tool" else [],
+            [{"title": "RESTRICTED tool"}] if protected == "tool" else [{
+                "title": "MEDIA:/local/attachment.pdf",
+                "start_jst": "2026-12-24T15:00:00+09:00", "end_jst": "2026-12-24T16:00:00+09:00",
+            }] if protected == "tool_media" else [],
         )
     assert calls == []
     assert plugin._MEMORY.snapshot(LANE) == (1, memory)
+
+
+def test_empty_model_patch_restores_persisted_calendar_scope(monkeypatch, tmp_path):
+    plugin = load_plugin("secretary_router")
+    state_path = tmp_path / "state.db"
+    monkeypatch.setenv("SECRETARY_ROUTER_STATE_DB", str(state_path))
+    memory = dict(working_memory.empty_memory(), entities=[{
+        "id": "event", "type": "event", "name": "面接",
+        "attributes": {"date": "2026-12-25", "time_period": "午後"},
+    }], focus=["event"])
+    store = working_memory.Store(tmp_path / "state.db.dst")
+    try:
+        assert store.commit(LANE, 0, memory)
+    finally:
+        store.close()
+
+    monkeypatch.setattr(plugin, "request_dst_patch", lambda _: "[]")
+    ticket, previous = plugin._DST.begin(LANE, NOW)
+    message = "その日の面接を教えて"
+    assert dst.supplements(previous, message, "calendar") is None
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        plugin._schedule_extraction(plugin.DialogueTurn(ticket, previous, message), "確認します", [])
+    next_ticket, previous = plugin._DST.begin(LANE, NOW)
+    assert next_ticket != ticket
+    assert dst.supplements(previous, message, "calendar") == "対象日 (JST): 2026-12-25\n時間帯: 午後"
 
 
 @pytest.mark.parametrize("names", [(), ("株式会社サンプル",), ("株式会社サンプル", "合同会社候補")])
