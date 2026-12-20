@@ -58,8 +58,8 @@ model_aliases:
     - tools
     certified: false
   opencode-go-deepseek-v4-1-flash@1:
-    provider_id: opencode-go
-    upstream_model: deepseek-v4.1-flash
+    provider_id: opencodex
+    upstream_model: opencode-go/deepseek-v4.1-flash
     allowed_classifications:
     - PUBLIC
     - INTERNAL

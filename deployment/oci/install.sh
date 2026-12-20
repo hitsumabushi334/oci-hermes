@@ -469,6 +469,8 @@ while IFS= read -r provider_id; do
 done <<< "${USED_PROVIDER_LIST}"
 
 if [[ "${OPENCODEX_USED}" == "1" ]]; then
+  OPENCODEX_VERSION="$(read_lock_value opencodex version)"
+  OPENCODEX_PACKAGE="$(read_lock_value opencodex package)"
   if ! getent group opencodex >/dev/null 2>&1; then
     groupadd --system opencodex
   fi
@@ -487,22 +489,22 @@ if [[ "${OPENCODEX_USED}" == "1" ]]; then
   if [[ -x "${OPENCODEX_BIN}" ]]; then
     opencodex_version="$("${OPENCODEX_BIN}" --version 2>&1 || true)"
   fi
-  if [[ "${opencodex_version}" != *"2.9.1"* ]]; then
+  if [[ "${opencodex_version}" != "opencodex ${OPENCODEX_VERSION}" ]]; then
     if ! command -v npm >/dev/null 2>&1; then
-      echo "npm is required to install OpenCodex 2.9.1." >&2
+      echo "npm is required to install OpenCodex ${OPENCODEX_VERSION}." >&2
       exit 1
     fi
-    npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.9.1
+    npm install -g --prefix "${OPENCODEX_PREFIX}" "${OPENCODEX_PACKAGE}@${OPENCODEX_VERSION}"
   else
-    echo "OpenCodex 2.9.1 is already installed; skipping npm install."
+    echo "OpenCodex ${OPENCODEX_VERSION} is already installed; skipping npm install."
   fi
   if [[ ! -x "${OPENCODEX_BIN}" ]]; then
     echo "OpenCodex binary not found at ${OPENCODEX_BIN} after installation." >&2
     exit 1
   fi
   opencodex_version="$("${OPENCODEX_BIN}" --version 2>&1 || true)"
-  if [[ "${opencodex_version}" != *"2.9.1"* ]]; then
-    echo "OpenCodex version check failed; expected 2.9.1, got: ${opencodex_version}" >&2
+  if [[ "${opencodex_version}" != "opencodex ${OPENCODEX_VERSION}" ]]; then
+    echo "OpenCodex version check failed; expected ${OPENCODEX_VERSION}, got: ${opencodex_version}" >&2
     exit 1
   fi
   echo "OpenCodex version: ${opencodex_version}"

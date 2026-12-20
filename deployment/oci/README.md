@@ -139,21 +139,32 @@ sudo -u hermes -H env HERMES_HOME=/var/lib/hermes/profiles/general /opt/hermes/v
 ## OpenCode Go（Researcher / Calendar）
 
 Researcher と Calendar の既定モデルは DeepSeek V4.1 Flash 1214
-（`deepseek-v4.1-flash`）です。Hermes 1.0.0 組み込みの `opencode-go`
-プロバイダーが `https://opencode.ai/zen/go/v1` の Chat Completions API に直接接続します。
-OpenCodex や追加のプラグインは経由しません。必要な `x-opencode-session` ヘッダーは Hermes が会話ごとに付与します。
+（`deepseek-v4.1-flash`）です。Hermes はモデル ID
+`opencode-go/deepseek-v4.1-flash` を OpenCodex のローカル Responses API に送り、
+OpenCodex が OpenCode Go にルーティングして必要な `x-opencode-session` を付けます。
 
-OpenCode Go のサブスクリプションキーを、権限 `0600` の
-`/etc/hermes-secretary/gateway.env` に `OPENCODE_GO_API_KEY` として設定します。
-設定生成時に対象プロファイルだけの `.env` へ反映します。キーは `config.yaml` に書きません。
-スモークテストは各対象プロファイルのホームから Hermes CLI を実行し、応答を検証します。
+OpenCodex に `opencode-go` が未登録なら、サービスユーザーが作成された後に次のように登録します。
+OpenCode Go のサブスクリプションキーは root 所有・権限 `0600` の
+`/etc/hermes-secretary/opencodex.env` に `OPENCODE_API_KEY` として設定します。
+`--api-key` にはキーの実値ではなく、以下の環境変数参照をそのまま指定します。
+
+```bash
+sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx \
+  provider add opencode-go --default-model deepseek-v4.1-flash --api-key '${OPENCODE_API_KEY}'
+sudo systemctl restart opencodex.service
+```
+
+旧構成からの移行後、Researcher / Calendar の `.env` から `OPENCODE_GO_API_KEY` を削除できます。
+面接デモの対話状態抽出（DST）やネイティブプロバイダーを使う場合は、`gateway.env` のキーを残してください。
+スモークテストは各対象プロファイルのホームから Hermes CLI を実行し、
+OpenCodex 経由の応答を検証します。
 
 ## OpenCodex（使用 Profile がある場合のみ）
 
 `versions.lock.yml` の pin に従って install します。
 
 ```bash
-sudo npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.9.1
+sudo npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.100.29
 sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx init
 sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx login
 sudo systemctl daemon-reload

@@ -427,7 +427,7 @@ def test_registry_model_provider_defaults_to_general_policy() -> None:
     assert gateway["model"]["provider"] == "claude-subscription-directsdk-experimental"
     assert gateway["model"]["default"] == "claude-opus-5-5"
     assert profiles["general"]["model"]["provider"] == "claude-subscription-directsdk-experimental"
-    assert profiles["calendar"]["model"]["provider"] == "opencode-go"
+    assert profiles["calendar"]["model"]["provider"] == "opencodex"
 
 
 def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> None:
@@ -473,6 +473,36 @@ def test_write_configs_exposes_deployed_router_to_the_routed_general_home(tmp_pa
     profile_plugins = tmp_path / "profiles" / "general" / "plugins"
     assert (profile_plugins / source.name / manifest.name).resolve() == manifest
     assert not (tmp_path / "profiles" / "calendar" / "plugins" / source.name).exists()
+
+
+@pytest.mark.parametrize("file_only", [False, True])
+def test_write_configs_provisions_opencodex_in_routed_profile_homes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_only: bool,
+) -> None:
+    plugin_path = Path("plugins", "model-providers", "opencodex")
+    source = tmp_path / plugin_path
+    source.mkdir(parents=True)
+    (source / "plugin.yaml").write_text("name: opencodex\n", encoding="utf-8")
+    monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
+    monkeypatch.delenv("HERMES_OPENCODEX_KEY_FILE", raising=False)
+    if file_only:
+        key_file = tmp_path / "placeholder.key"
+        key_file.write_text("local-placeholder\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_OPENCODEX_KEY_FILE", str(key_file))
+    else:
+        monkeypatch.setenv("HERMES_OPENCODEX_KEY", "local-placeholder")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    for profile_id in ("researcher", "calendar"):
+        home = tmp_path / "profiles" / profile_id
+        assert (home / plugin_path / "plugin.yaml").resolve() == source / "plugin.yaml"
+        assert (home / ".env").read_text(encoding="utf-8") == "HERMES_OPENCODEX_KEY=local-placeholder\n"
+    general = tmp_path / "profiles" / "general"
+    assert not (general / plugin_path).exists()
+    assert not (general / ".env").exists()
 
 
 def test_write_configs_composes_shared_persona_for_every_installed_soul(tmp_path: Path) -> None:
@@ -521,7 +551,7 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
     researcher_config = tmp_path / "profiles" / "researcher" / "config.yaml"
     assert researcher_config.is_file()
     parsed = yaml.safe_load(researcher_config.read_text(encoding="utf-8"))
-    assert parsed["model"]["provider"] == "opencode-go"
+    assert parsed["model"]["provider"] == "opencodex"
     assert parsed["toolsets"] == [
         "hermes-cli",
         "secretary_time",
@@ -621,7 +651,6 @@ def _base_preflight_env(tmp_path: Path) -> dict[str, str]:
         "DISCORD_CALENDAR_CHANNEL_ID": "calendar-1",
         "HERMES_API_KEY": "hermes-key",
         "GOOGLE_CALENDAR_ID": "primary",
-        "OPENCODE_GO_API_KEY": "go-test-key",
         **_cursor_preflight_files(tmp_path),
     }
 
@@ -676,13 +705,18 @@ def test_preflight_without_cursor_does_not_require_cursor_credentials(
     result = validate_environment(env)
     assert result["cursor_direct"] == "not_required"
     assert "opencodex" in str(result["used_model_providers"])
-    assert "opencode-go" in str(result["used_model_providers"]).split(",")
+    assert "opencode-go" not in str(result["used_model_providers"]).split(",")
     assert "claude-subscription-directsdk-experimental" in str(result["used_model_providers"])
 
 
 @pytest.mark.parametrize("key", ["", "  ", "<opencode-go-key>"])
 def test_preflight_requires_opencode_go_subscription_key_when_used(tmp_path: Path, key: str) -> None:
-    env = {**_base_preflight_env(tmp_path), "CALENDAR_PROVIDER": "fake", "OPENCODE_GO_API_KEY": key}
+    env = {
+        **_base_preflight_env(tmp_path),
+        "CALENDAR_PROVIDER": "fake",
+        "HERMES_MODEL_PROVIDER": "opencode-go",
+        "OPENCODE_GO_API_KEY": key,
+    }
     with pytest.raises(PreflightError, match="OPENCODE_GO_API_KEY"):
         validate_environment(env)
 
@@ -693,8 +727,6 @@ def test_preflight_only_requires_the_overridden_model_provider(tmp_path: Path) -
         "CALENDAR_PROVIDER": "fake",
         "HERMES_MODEL_PROVIDER": "opencodex",
     }
-    del env["OPENCODE_GO_API_KEY"]
-
     result = validate_environment(env)
 
     assert result["used_model_providers"] == "opencodex"
@@ -745,7 +777,7 @@ def test_opencodex_plugin_synthesizes_key_from_key_file(
 
     key_file = tmp_path / "opencodex.key"
     key_file.write_text("synthesized-key\n", encoding="utf-8")
-    monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
+    monkeypatch.setenv("HERMES_OPENCODEX_KEY", "")
     monkeypatch.setenv("HERMES_OPENCODEX_KEY_FILE", str(key_file))
 
     providers_mod = types.ModuleType("providers")

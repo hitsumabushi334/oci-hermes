@@ -32,7 +32,7 @@ opencli:
   update_gate: canary_contract_suite
 
 opencodex:
-  version: "2.9.1"
+  version: "2.100.29"
   package: "@bitkyc08/opencodex"
   binary: ocx
   install_prefix: /opt/opencodex
