@@ -250,6 +250,9 @@ def test_general_csv_allows_token_usage_but_rejects_api_credentials(artifact_too
     assert create("input_tokens,output_tokens\n1200,340\n")
     assert create("total_tokens,prompt_tokens,completion_tokens\n1234,0,42.5\n")
     assert create("token_count\n123456\n0\n42.5\n")
+    assert create("password\n[REDACTED]\n")
+    assert not create("password\n1234\n")
+    assert not create("api_key\nx\n")
     assert not create("api_token\nsupersecretvalue123456\n")
 
 
