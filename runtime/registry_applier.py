@@ -25,7 +25,9 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-from runtime.registry import RegistryPlan, file_hash, validate_root
+import yaml
+
+from runtime.registry import POLICY_PROFILES, PROFILES, RegistryPlan, file_hash, validate_root
 
 logger = logging.getLogger("oci_hermes.registry")
 
@@ -427,6 +429,26 @@ def _atomic_write(path: Path, content: str) -> None:
     temporary = path.with_name(f".{path.name}.registry-tmp")
     temporary.write_text(content, encoding="utf-8")
     os.replace(temporary, path)
+
+
+def refresh_managed_profile_pins(root: Path) -> None:
+    manifest = root / MANAGED_MANIFEST
+    if not manifest.is_file():
+        return
+    managed_profiles = {PROFILES, POLICY_PROFILES}.intersection(
+        manifest.read_text(encoding="utf-8").split()
+    )
+    if not managed_profiles:
+        return
+    lock = yaml.safe_load((root / "versions.lock.yml").read_text(encoding="utf-8"))
+    pin = {key: lock["hermes"][key] for key in ("version", "release", "commit")}
+    for relative in sorted(managed_profiles):
+        path = root / relative
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        updated_pin = {**document["hermes"], **pin}
+        if document["hermes"] != updated_pin:
+            document["hermes"] = updated_pin
+            _atomic_write(path, yaml.safe_dump(document, sort_keys=False, allow_unicode=True))
 
 
 def apply_request(

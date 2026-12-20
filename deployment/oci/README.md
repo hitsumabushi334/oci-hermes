@@ -158,7 +158,7 @@ Bot Admin の `apply_registry` と `apply_discord_channel` は、承認済みの
 
 結果は依頼と同じ場所の `*.result.json` に残ります。Discord Bot には「チャンネルの管理」権限が必要です。
 
-applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録され、`install.sh` を再実行しても上書きされません。リポジトリの内容で戻したいときは `REGISTRY_RESET=1` を付けて `install.sh` を実行します。
+applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録され、`install.sh` を再実行しても Bot Admin による変更は保持されます。プロファイル登録簿の Hermes バージョン情報だけはロックファイルに合わせて更新されます。リポジトリの内容で戻したいときは `REGISTRY_RESET=1` を付けて `install.sh` を実行します。
 
 ## Router 層（Gemini Decisions）
 
