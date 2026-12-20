@@ -262,6 +262,21 @@ def test_dst_never_sends_restricted_message_or_retained_state(monkeypatch):
     assert plugin._DST.snapshot(LANE).time_filter == "午後"
 
 
+def test_dst_resumes_after_nonrestricted_calendar_scope_replaces_old_state(monkeypatch):
+    plugin = load_plugin("secretary_router")
+    calls = []
+    monkeypatch.setattr(plugin, "request_dst_patch", calls.append)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        for message in ("RESTRICTED: 株式会社旧名との面接", "明日の午後の予定", "同じ日の予定は？"):
+            ticket, previous = plugin._DST.begin(LANE, NOW, message)
+            plugin._schedule_extraction(ticket, message, previous)
+            worker.submit(lambda: None).result()
+    [payload] = calls
+    assert payload["message"] == "同じ日の予定は？"
+    assert payload["state"] == {"target_date_jst": "2026-12-24", "time_filter": "午後", "company_candidates": []}
+
+
 @pytest.mark.parametrize("message", ["午後だけ", "明日の午後の予定"])
 def test_dst_empty_model_patch_keeps_repeated_scope(monkeypatch, message):
     plugin = load_plugin("secretary_router")

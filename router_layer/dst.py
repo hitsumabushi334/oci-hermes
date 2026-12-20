@@ -223,12 +223,13 @@ class Store:
             previous = entry.state if entry else State()
             self._turn += 1
             ticket = Ticket(lane, self._turn, previous.version, received_at)
-            current = replace(previous, contains_restricted=True) if is_restricted(text) else previous
+            restricted = is_restricted(text)
+            current = replace(previous, contains_restricted=True) if restricted else previous
             explicit_company = _company_update(text)
             day, period = _calendar_scope(text)
             if day is not None:
                 current = replace(current, target_date_jst=None, time_filter=None, event_refs=(),
-                                  company_candidates=())
+                                  company_candidates=(), contains_restricted=restricted)
             elif period is not None:
                 current = replace(current, time_filter=None, company_candidates=tuple(
                     company for company in current.company_candidates if company.confidence == "confirmed"
