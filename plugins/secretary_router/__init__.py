@@ -1438,7 +1438,7 @@ def _transform_llm_output(
 ) -> str | None:
     """Authorize ``ARTIFACT_MEDIA:`` directives and strip raw ``MEDIA:`` on gateway replies."""
     del model
-    if platform != "gateway" or not isinstance(response_text, str):
+    if platform not in ("discord", "gateway") or not isinstance(response_text, str):
         return None
     if not contains_media_directive(response_text):
         return None
@@ -1489,4 +1489,4 @@ def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", _pre_llm_call)
     ctx.register_hook("post_llm_call", _post_llm_call)
     ctx.register_hook("pre_tool_call", _pre_tool_call)
-    ctx.register_hook("transform_llm_output", _transform_llm_output)
+    ctx.register_hook("transform_llm_output", _transform_llm_output, hold_stream=True)

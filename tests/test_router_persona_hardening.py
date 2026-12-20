@@ -46,7 +46,7 @@ class _Context:
     def register_tool(self, **kwargs) -> None:
         self.tools[kwargs["name"]] = kwargs
 
-    def register_hook(self, hook_name, callback) -> None:
+    def register_hook(self, hook_name, callback, **options) -> None:
         self.hooks.setdefault(hook_name, []).append(callback)
 
 

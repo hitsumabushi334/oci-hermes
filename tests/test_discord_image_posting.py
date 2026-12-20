@@ -408,7 +408,7 @@ def test_gateway_transform_llm_output_authorizes_artifacts_and_strips_raw_media(
     record = _register_artifact(monkeypatch, tmp_path, "direct.png", PNG_BYTES)
     plugin = load_plugin("secretary_router")
     hooks: dict[str, list] = {}
-    plugin.register(SimpleNamespace(register_hook=lambda name, cb: hooks.setdefault(name, []).append(cb)))
+    plugin.register(SimpleNamespace(register_hook=lambda name, cb, **options: hooks.setdefault(name, []).append(cb)))
     [transform] = hooks["transform_llm_output"]
 
     # Non-gateway turns are untouched.

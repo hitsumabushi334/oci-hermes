@@ -58,7 +58,7 @@ class _Live:
 
         self.plugin.configure(decider=decider, dispatcher=self.jobs.append)
         self.hooks: dict[str, list] = {}
-        self.plugin.register(SimpleNamespace(register_hook=lambda name, cb: self.hooks.setdefault(name, []).append(cb)))
+        self.plugin.register(SimpleNamespace(register_hook=lambda name, cb, **options: self.hooks.setdefault(name, []).append(cb)))
         self.thread_id = thread_id
 
     def say(self, text: str):
