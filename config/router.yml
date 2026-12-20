@@ -13,13 +13,21 @@ state:
   ttl_seconds: 604800
 entry_profile: general
 caller_profile: router
-instructions: 担当を一つ選ぶ
-domain_change_instructions: 直前の担当は「{current}」（{description}）。最新の依頼は、この担当の能力範囲を明確に離れ、別の担当の能力を必要とするか
+instructions: >-
+  最新の依頼を実行できる担当を一つ選ぶ。
+  ファイル・文書などの成果物の作成、保存、エクスポート、出力を求める場合は general を選ぶ。
+  Markdown、PDF、CSV、HTML、レポートファイル、「ファイルを作って」「まとめて出力して」、
+  直前の調査結果をファイルにまとめる依頼も含む。
+  新たな調査や、会話内での説明・要約だけを求める場合はこの規則を適用しない。
+domain_change_instructions: >-
+  直前の担当は「{current}」（{description}）。最新の依頼は、この担当の能力範囲を明確に離れ、
+  別の担当の能力を必要とするか。researcher の調査結果を使う場合でも、
+  ファイルなどの成果物の作成・保存・出力は general への明確な担当変更と判定する。
 candidates:
-  general: 担当が不明、または複数の担当にまたがる依頼、エージェントの拡張、追加
+  general: ファイル・文書などの成果物の作成、保存、エクスポート。担当が不明、または複数の担当にまたがる依頼、エージェントの拡張、追加
   calendar: 予定・空き確認・カレンダー登録や変更
   mail: メールの確認・下書き・送信
-  researcher: 調査・Web検索・資料確認
+  researcher: 読み取り専用の調査・Web検索・資料確認。成果物のファイル作成・保存は行わない
   analysis: 計算・コード実行・データ分析
   librarian: 知識ベース・ノート・保管
   briefing: 定時ブリーフや定期配信の準備

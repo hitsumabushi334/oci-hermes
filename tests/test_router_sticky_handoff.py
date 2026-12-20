@@ -159,6 +159,27 @@ def test_decide_follow_up_keeps_current_specialist() -> None:
     assert decision.domain_change == pytest.approx(0.05)
 
 
+def test_file_follow_up_prompts_for_general_and_switches_from_researcher() -> None:
+    class Classifier:
+        def classify_route(self, *, state, candidates, instructions, domain_change_instructions):
+            assert "Current user request:\n調べてくれた内容をファイルにまとめて作って" in state
+            assert "ファイル・文書などの成果物" in instructions
+            assert "general" in instructions
+            assert "ファイル・文書などの成果物" in candidates["general"]
+            assert "読み取り専用" in candidates["researcher"]
+            assert "general への明確な担当変更" in domain_change_instructions
+            return ClassifierAnswer(probabilities={"researcher": 0.28, "general": 0.72}, domain_change=0.95)
+
+    decision = decide(
+        "調べてくれた内容をファイルにまとめて作って",
+        client=Classifier(),
+        config=load_router_config(),
+        current_target="researcher",
+        conversation_context="ASSISTANT via researcher: 調査結果を確認しました。",
+    )
+    assert (decision.target, decision.reason) == ("general", "domain_change")
+
+
 def test_decide_domain_change_switches_to_calendar() -> None:
     jev = _Jev({"calendar": 0.72, "researcher": 0.20, "general": 0.08}, domain_change=0.91)
 
