@@ -39,8 +39,8 @@ def test_router_is_a_registered_non_hermes_caller() -> None:
     assert router["kind"] == "routing_layer"
     assert router["classification_ceiling"] == "CONFIDENTIAL"
     targets = set(router["allowed_targets"])
-    assert {"calendar", "mail", "worker"} <= targets
-    assert not targets & {"router", "persona", "general", "discussion_moa", "pi", "ops", "bot_admin"}
+    assert {"general", "calendar", "mail", "worker"} <= targets
+    assert not targets & {"router", "persona", "discussion_moa", "pi", "ops", "bot_admin"}
 
 
 def test_router_targets_list_router_as_initiator_in_both_registries() -> None:

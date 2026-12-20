@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import types
+import json
+from subprocess import CompletedProcess
 from types import SimpleNamespace
 
 from _support import REPO_ROOT, prepend_path
@@ -9,6 +11,7 @@ from _support import load_plugin as _load_plugin
 prepend_path(REPO_ROOT)
 
 from router_layer import RoutingDecision  # noqa: E402
+from runtime.router import SpecialistMessenger  # noqa: E402
 
 
 
@@ -217,6 +220,63 @@ def test_run_job_reports_specialist_failure_factually() -> None:
     [(_, _, _, text)] = poster.posts
     assert "mail" in text
     assert "timed_out" in text
+
+
+def test_specialist_escalation_continues_original_turn_in_general() -> None:
+    plugin = _load_plugin("secretary_router")
+    hook, jobs, _ = _hook(plugin, decision=_decision("calendar"))
+    original = "面接日程を調整して、その旨を会社にメールを送って"
+    assert hook(**_event(original)) == {"action": "handled"}
+    [job] = jobs
+    escalation = _load_plugin("secretary_escalation")
+    handlers = {}
+    escalation.register(SimpleNamespace(
+        register_tool=lambda **kwargs: handlers.update({kwargs["name"]: kwargs["handler"]}),
+        session_surface=lambda: "cli",
+    ))
+    handler = handlers["escalate_to_general"]
+    sent = []
+
+    def runner(argv, **options):
+        payload = plugin.Path(argv[argv.index("--query-file") + 1]).read_text(encoding="utf-8")
+        sent.append((argv, payload))
+        if argv[2] == "calendar":
+            return CompletedProcess(argv, 0, "\n".join(map(json.dumps, (
+                {"type": "tool_result", "name": "escalate_to_general", "output": handler({"reason": "Email needed", "context": "No changes made"})},
+                {"type": "tool_result", "name": "escalate_to_general", "output": handler({"reason": "Duplicate"})},
+                {"type": "result", "text": "Specialist stopping", "exit_code": 0},
+            ))))
+        return CompletedProcess(argv, 0, "General response")
+
+    poster = _Poster()
+    messenger = SpecialistMessenger(caller_profile_id="router", runner=runner)
+    plugin.run_job(job, messenger=messenger, poster=poster)
+
+    assert [argv[2] for argv, _ in sent] == ["calendar", "general"]
+    assert "--format" in sent[0][0]
+    assert "-c" not in sent[1][0]
+    assert all(s in sent[1][1] for s in (original, "Email needed", "No changes made"))
+    assert "Duplicate" not in sent[1][1]
+    assert plugin._THREADS[job.lane_key].current_target == "general"
+    assert job.reply_slot.profile == "general"
+    assert poster.posts == [("discord", "general-1", "thread-9", "General response")]
+    assert plugin._continue_with_general(job, messenger, plugin.Escalation("Again", "")) is None
+    assert len(sent) == 2
+
+
+def test_escalation_tool_rejects_empty_reason_and_non_cli_turn() -> None:
+    plugin = _load_plugin("secretary_escalation")
+    surface = "cli"
+    handlers = {}
+    plugin.register(SimpleNamespace(
+        register_tool=lambda **kwargs: handlers.update({kwargs["name"]: kwargs["handler"]}),
+        session_surface=lambda: surface,
+    ))
+    handler = handlers["escalate_to_general"]
+    assert "error" in json.loads(handler({"reason": ""}))
+    assert json.loads(handler({"reason": "Needs another specialist"}))["context"] == ""
+    surface = "discord"
+    assert "error" in json.loads(handler({"reason": "Needs another specialist"}))
 
 
 def test_default_messenger_uses_router_caller_identity(monkeypatch) -> None:

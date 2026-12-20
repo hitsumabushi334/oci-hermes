@@ -204,12 +204,14 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
     ]
     assert profiles["calendar"]["toolsets"] == [
         "hermes-cli",
+        "secretary_escalation",
         "clarify",
         "secretary_time",
         "secretary_calendar",
     ]
     assert profiles["researcher"]["toolsets"] == [
         "hermes-cli",
+        "secretary_escalation",
         "secretary_time",
         "web",
         "secretary_research_browser",
@@ -475,6 +477,23 @@ def test_write_configs_exposes_deployed_router_to_the_routed_general_home(tmp_pa
     assert not (tmp_path / "profiles" / "calendar" / "plugins" / source.name).exists()
 
 
+def test_write_configs_links_escalation_only_in_specialists(tmp_path: Path) -> None:
+    source = tmp_path / "plugins" / "secretary_escalation"
+    source.mkdir(parents=True)
+    manifest = source / "plugin.yaml"
+    manifest.write_text("name: secretary_escalation\n", encoding="utf-8")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+
+    write_configs(tmp_path, settings)
+
+    configs = render_profile_configs(settings)
+    for profile in ("calendar", "researcher"):
+        assert source.name in configs[profile]["plugins"]["enabled"]
+        assert (tmp_path / "profiles" / profile / "plugins" / source.name / manifest.name).resolve() == manifest
+    assert source.name not in configs["general"]["plugins"]["enabled"]
+    assert not (tmp_path / "profiles" / "general" / "plugins" / source.name).exists()
+
+
 @pytest.mark.parametrize("file_only", [False, True])
 def test_write_configs_provisions_opencodex_in_routed_profile_homes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_only: bool,
@@ -554,6 +573,7 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
     assert parsed["model"]["provider"] == "opencodex"
     assert parsed["toolsets"] == [
         "hermes-cli",
+        "secretary_escalation",
         "secretary_time",
         "web",
         "secretary_research_browser",

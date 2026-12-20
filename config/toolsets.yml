@@ -84,6 +84,10 @@ toolset_catalog:
   secretary_router:
     kind: hermes_plugin
     plugin: secretary_router
+  secretary_escalation:
+    kind: hermes_plugin
+    plugin: secretary_escalation
+    only_profiles: [worker, calendar, mail, researcher, discussion, analysis, librarian, briefing]
   # Reviewer-only fixed-argv `gh` tools (PR view/diff, comment review post).
   # PR text is attacker-controlled, so the reviewer gets no shell.
   secretary_github_review:
@@ -125,6 +129,7 @@ profile_toolsets:
     - shared-reference-read
   worker:
     allow:
+    - secretary_escalation
     - clarify
     - memory
     - session_search
@@ -148,6 +153,7 @@ profile_toolsets:
     - kanban
   calendar:
     allow:
+    - secretary_escalation
     - clarify
     - secretary_current_datetime
     - secretary_calendar
@@ -166,6 +172,7 @@ profile_toolsets:
     - google-calendar
   mail:
     allow:
+    - secretary_escalation
     - clarify
     - secretary_current_datetime
     - secretary_mail
@@ -185,6 +192,7 @@ profile_toolsets:
     - gmail
   researcher:
     allow:
+    - secretary_escalation
     - secretary_current_datetime
     - web
     - secretary_research_browser
@@ -205,6 +213,7 @@ profile_toolsets:
     credential_scopes: []
   discussion:
     allow:
+    - secretary_escalation
     - clarify
     - secretary_current_datetime
     - secretary_bridge
@@ -256,6 +265,7 @@ profile_toolsets:
     skills: []
   analysis:
     allow:
+    - secretary_escalation
     - secretary_current_datetime
     - code_execution
     - secretary_artifact_workspace
@@ -273,6 +283,7 @@ profile_toolsets:
     - artifact-store
   librarian:
     allow:
+    - secretary_escalation
     - secretary_current_datetime
     - secretary_librarian
     - secretary_reference_read
@@ -294,6 +305,7 @@ profile_toolsets:
     - shared-reference-note
   briefing:
     allow:
+    - secretary_escalation
     - secretary_current_datetime
     - secretary_bridge
     - secretary_reference_read

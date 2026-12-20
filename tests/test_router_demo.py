@@ -872,7 +872,7 @@ def test_demo_config_and_research_tool_guard_are_fail_closed(monkeypatch):
     assert (config.initial_threshold, config.switch_threshold, config.domain_change_threshold,
             config.domain_change_target_threshold, config.timeout_seconds) == (0.6, 0.8, 0.8, 0.6, 3)
     settings = RuntimeSettings(discord_guild_id="guild", general_channel_id="general", calendar_channel_id="calendar")
-    assert render_profile_configs(settings)["researcher"]["toolsets"] == ["hermes-cli", "web"]
+    assert render_profile_configs(settings)["researcher"]["toolsets"] == ["hermes-cli", "secretary_escalation", "web"]
     assert "web" in render_gateway_config(settings)["agent"]["disabled_toolsets"]
     plugin = load_plugin("secretary_router")
     monkeypatch.setenv("HERMES_ROUTER_PUBLIC_COMPANY", "株式会社サンプル")
