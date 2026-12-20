@@ -43,6 +43,7 @@ class DebugDiscordMock:
         self.heartbeat_interval = heartbeat_interval
         self._channel_ids = list(channel_ids) if channel_ids is not None else [DEFAULT_CHANNEL_ID]
         self._channels: dict[str, dict] = {}
+        self._commands: dict[str, dict] = {}
         self._messages: list[dict] = []
         self._requests: list[dict] = []
         self._files: dict[tuple[str, str, str], tuple[bytes, str]] = {}
@@ -89,6 +90,11 @@ class DebugDiscordMock:
             web.get("/api/v10/gateway/bot", self._gateway_info),
             web.get("/api/v10/users/@me", self._current_user),
             web.get("/api/v10/oauth2/applications/@me", self._application_info),
+            web.get("/api/v10/applications/{application_id}/commands", self._list_commands),
+            web.post("/api/v10/applications/{application_id}/commands", self._upsert_command),
+            web.put("/api/v10/applications/{application_id}/commands", self._overwrite_commands),
+            web.patch("/api/v10/applications/{application_id}/commands/{command_id}", self._edit_command),
+            web.delete("/api/v10/applications/{application_id}/commands/{command_id}", self._delete_command),
             web.get("/api/v10/guilds/{guild_id}", self._get_guild),
             web.get("/api/v10/guilds/{guild_id}/channels", self._guild_channels),
             web.get("/api/v10/channels/{channel_id}", self._get_channel),
@@ -143,6 +149,7 @@ class DebugDiscordMock:
             for index, channel_id in enumerate(self._channel_ids)
         }
         self._messages.clear()
+        self._commands.clear()
         self._requests.clear()
         self._files.clear()
 
@@ -188,6 +195,77 @@ class DebugDiscordMock:
             "id": BOT_USER["id"], "name": BOT_USER["username"], "description": "", "icon": None,
             "bot_public": False, "bot_require_code_grant": False, "owner": BOT_USER, "verify_key": "", "flags": 0,
         })
+
+    async def _list_commands(self, request: web.Request) -> web.Response:
+        if request.match_info["application_id"] != BOT_USER["id"]:
+            return self._error(404, "Unknown Application", 10002)
+        return self._json(list(self._commands.values()))
+
+    async def _upsert_command(self, request: web.Request) -> web.Response:
+        application_id = request.match_info["application_id"]
+        if application_id != BOT_USER["id"]:
+            return self._error(404, "Unknown Application", 10002)
+        try:
+            payload = self._command_payload(await request.json())
+        except (TypeError, ValueError, KeyError):
+            return self._error(400, "Expected a valid command name and type")
+        command, existing_id = self._build_command(application_id, payload)
+        self._commands[command["id"]] = command
+        return self._json(command, status=200 if existing_id else 201)
+
+    async def _overwrite_commands(self, request: web.Request) -> web.Response:
+        application_id = request.match_info["application_id"]
+        if application_id != BOT_USER["id"]:
+            return self._error(404, "Unknown Application", 10002)
+        try:
+            data = await request.json()
+            if not isinstance(data, list):
+                raise TypeError
+            payloads = [self._command_payload(item) for item in data]
+        except (TypeError, ValueError, KeyError):
+            return self._error(400, "Expected a list of valid commands")
+        commands = [self._build_command(application_id, payload)[0] for payload in payloads]
+        self._commands = {command["id"]: command for command in commands}
+        return self._json(commands)
+
+    def _command_payload(self, data: object) -> dict:
+        payload = self._json_object(data)
+        name = payload["name"]
+        command_type = payload.get("type", 1)
+        if not isinstance(name, str) or not name or command_type not in (1, 2, 3):
+            raise ValueError
+        return {**payload, "type": command_type}
+
+    def _build_command(self, application_id: str, payload: dict) -> tuple[dict, str | None]:
+        existing_id = next(
+            (key for key, value in self._commands.items()
+             if (value["type"], value["name"]) == (payload["type"], payload["name"])),
+            None,
+        )
+        command = {**payload, "id": existing_id or self._new_id(), "application_id": application_id,
+                   "version": self._new_id()}
+        return command, existing_id
+
+    async def _edit_command(self, request: web.Request) -> web.Response:
+        if request.match_info["application_id"] != BOT_USER["id"]:
+            return self._error(404, "Unknown Application", 10002)
+        command = self._commands.get(request.match_info["command_id"])
+        if command is None:
+            return self._error(404, "Unknown Application Command", 10063)
+        try:
+            payload = self._json_object(await request.json())
+        except (TypeError, ValueError):
+            return self._error(400, "Expected a command object")
+        command.update({key: payload[key] for key in ("name", "description", "options") if key in payload})
+        command["version"] = self._new_id()
+        return self._json(command)
+
+    async def _delete_command(self, request: web.Request) -> web.Response:
+        if request.match_info["application_id"] != BOT_USER["id"]:
+            return self._error(404, "Unknown Application", 10002)
+        if self._commands.pop(request.match_info["command_id"], None) is None:
+            return self._error(404, "Unknown Application Command", 10063)
+        return web.Response(status=204)
 
     def _guild(self) -> dict:
         return {"id": self.guild_id, "name": "Debug guild", "owner_id": BOT_USER["id"], "roles": [],
