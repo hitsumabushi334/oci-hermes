@@ -654,6 +654,27 @@ def test_empty_model_patch_restores_persisted_calendar_scope(monkeypatch, tmp_pa
     assert dst.supplements(previous, message, "calendar") == "対象日 (JST): 2026-12-25\n時間帯: 午後"
 
 
+def test_undecided_focused_dates_do_not_narrow_calendar_handoff(monkeypatch):
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    plugin = load_plugin("secretary_router")
+    jobs = []
+    plugin.configure(decider=lambda *_, **__: decision("calendar"), dispatcher=jobs.append)
+    scopes = [
+        {"id": "first", "type": "event", "name": "面接候補1", "attributes": {"date": "2026-12-25"}},
+        {"id": "second", "type": "event", "name": "面接候補2", "attributes": {"date": "2026-12-28"}},
+    ]
+    monkeypatch.setattr(plugin, "request_dst_patch", lambda _: json.dumps([
+        {"op": "replace", "path": "/entities", "value": scopes},
+        {"op": "replace", "path": "/focus", "value": ["first", "second"]},
+    ]))
+    message = "面接の候補日は12月25日と12月28日で、まだ決めていません"
+    ticket, previous = plugin._DST.begin(LANE, NOW, message)
+    plugin._extract_working_memory(plugin.DialogueTurn(ticket, previous, message), "了解しました", [], None)
+    assert plugin._MEMORY.snapshot(LANE)[1]["focus"] == ["first", "second"]
+    assert plugin._post_gateway_admission(**hook_event("面接予定を確認して")) == {"action": "handled"}
+    assert jobs[-1].supplement is None
+
+
 def test_dst_structured_response_schema_constrains_patch_operations():
     schema = classifier._DST_PATCH_SCHEMA
     Draft202012Validator.check_schema(schema)
