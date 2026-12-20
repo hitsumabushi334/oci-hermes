@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import threading
 from collections import OrderedDict
@@ -31,6 +32,7 @@ _CALENDAR_CONTEXT = re.compile(r"予定|日程|面接|面談|会議|空き|ス�
 _RESEARCH_CONTEXT = re.compile(r"製品|サービス|出典|発表|公開|発売|事業|売上")
 _REPLACES = re.compile(r"ではなく|じゃなく")
 _EVENT_FIELDS = ("event_id", "reference_id", "title", "start_jst", "end_jst")
+_USER_FIELDS = frozenset({"target_date_jst", "time_filter", "company_candidates"})
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class State:
     time_filter: str | None = None
     event_refs: tuple[Event, ...] = ()
     company_candidates: tuple[Company, ...] = ()
+    contains_restricted: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,10 @@ class _Entry:
     ticket: Ticket
     explicit_company: bool = False
     events: tuple[Event, ...] | None = None
+
+
+def is_restricted(text: str) -> bool:
+    return "RESTRICTED" in text
 
 
 def company_names(text: str) -> tuple[str, ...]:
@@ -127,6 +134,36 @@ def extract_user_patch(text: str, received_at: datetime) -> dict[str, object]:
         patch["company_candidates"] = tuple(
             Company(name, "user", "confirmed") for name in requested_companies(text)[:10]
         )
+    return patch
+
+
+def parse_user_json_patch(raw: str, text: str) -> dict[str, object]:
+    operations = json.loads(raw)
+    if not isinstance(operations, list) or len(operations) > len(_USER_FIELDS):
+        raise ValueError("invalid DST patch")
+    patch: dict[str, object] = {}
+    for operation in operations:
+        if not isinstance(operation, dict):
+            raise ValueError("invalid DST patch operation")
+        op, path = operation.get("op"), operation.get("path")
+        if not isinstance(path, str) or not path.startswith("/") or path[1:] not in _USER_FIELDS:
+            raise ValueError("invalid DST patch path")
+        field = path[1:]
+        if field in patch:
+            raise ValueError("repeated DST patch path")
+        if op == "remove" and set(operation) == {"op", "path"}:
+            value = [] if field == "company_candidates" else None
+        elif op in ("add", "replace") and set(operation) == {"op", "path", "value"}:
+            value = operation["value"]
+        else:
+            raise ValueError("unsupported DST patch operation")
+        if field == "company_candidates":
+            if not isinstance(value, list) or len(value) > 10 or any(
+                not isinstance(name, str) or not name or name not in text for name in value
+            ):
+                raise ValueError("invalid DST company candidates")
+            value = tuple(Company(name, "user", "confirmed") for name in value)
+        patch[field] = value
     return patch
 
 
@@ -186,12 +223,13 @@ class Store:
             previous = entry.state if entry else State()
             self._turn += 1
             ticket = Ticket(lane, self._turn, previous.version, received_at)
-            current = previous
+            restricted = is_restricted(text)
+            current = replace(previous, contains_restricted=True) if restricted else previous
             explicit_company = _company_update(text)
             day, period = _calendar_scope(text)
             if day is not None:
                 current = replace(current, target_date_jst=None, time_filter=None, event_refs=(),
-                                  company_candidates=())
+                                  company_candidates=(), contains_restricted=restricted)
             elif period is not None:
                 current = replace(current, time_filter=None, company_candidates=tuple(
                     company for company in current.company_candidates if company.confidence == "confirmed"
@@ -213,7 +251,7 @@ class Store:
             return entry.state if entry else State()
 
     def apply_user(self, ticket: Ticket, patch: Mapping[str, object]) -> bool:
-        if not patch or set(patch) - {"target_date_jst", "time_filter", "company_candidates"}:
+        if not patch or set(patch) - _USER_FIELDS:
             return False
         target = patch.get("target_date_jst")
         if target is not None:
@@ -236,9 +274,13 @@ class Store:
                 return False
             old = entry.state
             state = replace(old, **patch, version=old.version + 1)
-            if state.target_date_jst != old.target_date_jst and "time_filter" not in patch:
-                state = replace(state, time_filter=None)
-            events = entry.events if entry.events is not None else old.event_refs
+            date_changed = state.target_date_jst != old.target_date_jst
+            if date_changed:
+                if "time_filter" not in patch:
+                    state = replace(state, time_filter=None)
+                if "company_candidates" not in patch:
+                    state = replace(state, company_candidates=())
+            events = entry.events if entry.events is not None else (() if date_changed else old.event_refs)
             state = replace(state, event_refs=_matching(state, events))
             if "company_candidates" in patch:
                 entry.explicit_company = True
