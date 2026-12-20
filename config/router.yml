@@ -1,7 +1,7 @@
 provider: gemini
 model: gemini-decision-2
 api_key_env: GEMINI_API_KEY
-initial_threshold: 0.6
+initial_threshold: 0.8
 switch_threshold: 0.8
 domain_change_threshold: 0.8
 domain_change_target_threshold: 0.6
@@ -15,13 +15,17 @@ entry_profile: general
 caller_profile: router
 instructions: >-
   最新の依頼を実行できる担当を一つ選ぶ。
+  専門担当を選ぶのは、最新の依頼全体がその担当だけで完結すると強く確信できる場合に限る。
+  判断に迷う場合、依頼が曖昧な場合、複数の担当領域にまたがる場合は general を選ぶ。
+  general は必要に応じて専門担当に委任できる。
   ファイル・文書などの成果物の作成、保存、エクスポート、出力を求める場合は general を選ぶ。
   Markdown、PDF、CSV、HTML、レポートファイル、「ファイルを作って」「まとめて出力して」、
   直前の調査結果をファイルにまとめる依頼も含む。
   新たな調査や、会話内での説明・要約だけを求める場合はこの規則を適用しない。
 domain_change_instructions: >-
   直前の担当は「{current}」（{description}）。最新の依頼は、この担当の能力範囲を明確に離れ、
-  別の担当の能力を必要とするか。researcher の調査結果を使う場合でも、
+  別の担当の能力を必要とするか。general から専門担当へ変更するのは、最新の依頼全体が
+  その専門担当だけで完結することが明確な場合に限る。researcher の調査結果を使う場合でも、
   ファイルなどの成果物の作成・保存・出力は general への明確な担当変更と判定する。
 candidates:
   general: ファイル・文書などの成果物の作成、保存、エクスポート。担当が不明、または複数の担当にまたがる依頼、エージェントの拡張、追加

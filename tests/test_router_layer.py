@@ -45,7 +45,7 @@ def test_shipped_router_config_uses_gemini_with_general_fallback_threshold() -> 
 
     assert config.provider == "gemini"
     assert config.model == "gemini-decision-2"
-    assert config.threshold == pytest.approx(0.6)
+    assert config.threshold == pytest.approx(0.8)
     assert config.caller_profile == "router"
     assert config.entry_profile == "general"
     assert config.api_key_env == "GEMINI_API_KEY"
@@ -93,7 +93,7 @@ def test_probability_below_threshold_falls_back_to_general() -> None:
 
 
 def test_threshold_boundary_is_inclusive() -> None:
-    jev = _FakeJev({"mail": 0.6, "general": 0.4})
+    jev = _FakeJev({"mail": 0.8, "general": 0.2})
 
     decision = decide("受信メールを確認して", client=jev, config=_config())
 

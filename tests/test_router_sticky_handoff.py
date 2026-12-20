@@ -55,7 +55,7 @@ class _Jev:
 def test_shipped_config_has_sticky_and_handoff_settings() -> None:
     config = load_router_config()
 
-    assert config.initial_threshold == pytest.approx(0.6)
+    assert config.initial_threshold == pytest.approx(0.8)
     assert config.threshold == pytest.approx(config.initial_threshold)
     assert config.switch_threshold == pytest.approx(0.8)
     assert config.domain_change_threshold == pytest.approx(0.8)
@@ -91,8 +91,8 @@ def test_switch_threshold_below_initial_is_rejected(tmp_path) -> None:
 def test_initial_routing_uses_initial_threshold() -> None:
     cfg = _config()
 
-    assert resolve_route(None, {"researcher": 0.61, "general": 0.39}, None, cfg)[0] == "researcher"
-    assert resolve_route(None, {"researcher": 0.59, "general": 0.41}, None, cfg)[0] == "general"
+    assert resolve_route(None, {"researcher": 0.81, "general": 0.19}, None, cfg)[0] == "researcher"
+    assert resolve_route(None, {"researcher": 0.79, "general": 0.21}, None, cfg)[0] == "general"
 
 
 def test_top_equal_to_current_stays() -> None:
@@ -245,7 +245,7 @@ def test_distribution_must_be_a_single_choice_distribution(raw) -> None:
 def test_rounding_error_in_distribution_is_accepted() -> None:
     raw = {"calendar": 0.7004, "general": 0.3005}
 
-    decision = decide("x", client=SimpleNamespace(classify=lambda **kwargs: raw), config=_config())
+    decision = decide("x", client=SimpleNamespace(classify=lambda **kwargs: raw), config=_config(threshold=0.6))
 
     assert decision.target == "calendar"
 
