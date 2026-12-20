@@ -34,6 +34,7 @@ from runtime.caller import (
     is_root_general_turn,
     resolve_caller_profile,
 )
+from runtime.escalation import active_routed_turn
 
 _COMMON = {"type": "object", "additionalProperties": False}
 _GENERAL_TOOLSET = "secretary_general_artifacts"
@@ -244,7 +245,7 @@ def _legacy_owner(kwargs: dict[str, Any]) -> tuple[str | None, str | None, str |
 
 
 def _general_owner(kwargs: dict[str, Any]) -> tuple[str, str, str]:
-    session, _ = dispatch_ids(kwargs)
+    session, task = dispatch_ids(kwargs)
     user = _bound_user()
     try:
         profile = resolve_caller_profile(kwargs)
@@ -252,7 +253,11 @@ def _general_owner(kwargs: dict[str, Any]) -> tuple[str, str, str]:
         if not is_root_general_turn(session):
             raise
         profile = "general"
-    if profile != "general" or not session or not user:
+    if profile == "general" and session:
+        lease = active_routed_turn(task)
+        if lease.get("target") == "general":
+            user = lease.get("user_id")
+    if profile != "general" or not session or not isinstance(user, str) or not user.strip():
         raise CallerResolutionError("General artifacts require authenticated General requester context")
     if kwargs.get("classification") not in (None, "PUBLIC", "INTERNAL", "CONFIDENTIAL"):
         raise CallerResolutionError("request classification is not permitted")

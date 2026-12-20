@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from runtime.escalation import TOOLSET as ESCALATION_TOOLSET
 from runtime.profile_env import set_profile_env
 from runtime.wiki_owner import owner_identities
 
@@ -797,7 +798,7 @@ def _profile_toolsets(
         if toolset_name and toolset_name not in rendered:
             rendered.append(toolset_name)
     if profile_id == "researcher" and demo:
-        return ["hermes-cli", "web"], [
+        return [name for name in rendered if name in {"hermes-cli", "web", ESCALATION_TOOLSET}], [
             *disabled, "browser", "secretary_research_browser",
             "secretary_social_search", "secretary_attachment_read", "secretary_reference_read",
         ]
@@ -989,6 +990,8 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
             _link_profile_plugin(root, profile_dir, Path("plugins", "secretary_router"))
         if RESEARCH_WEB_SEARCH_PLUGIN in config["plugins"]["enabled"]:
             _link_profile_plugin(root, profile_dir, Path("plugins", RESEARCH_WEB_SEARCH_PLUGIN))
+        if ESCALATION_TOOLSET in config["plugins"]["enabled"]:
+            _link_profile_plugin(root, profile_dir, Path("plugins", ESCALATION_TOOLSET))
 
 
 def _link_profile_plugin(root: Path, profile_dir: Path, plugin_path: Path) -> None:

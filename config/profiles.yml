@@ -28,7 +28,7 @@ profiles:
     - artifact.create_text
     - artifact.export_sandbox
     - artifact.deliver
-    allowed_initiators: []
+    allowed_initiators: [router]
     allowed_targets:
     - worker
     - calendar

@@ -2,6 +2,7 @@ schema_version: 3.0.0
 profiles:
   general:
     expected_tools:
+      escalate_to_general: false
       conversation: true
       web: true
       code_execution: true
@@ -21,6 +22,7 @@ profiles:
       kanban: false
   worker:
     expected_tools:
+      escalate_to_general: true
       kanban: true
       time: true
       specialist_message: true
@@ -36,6 +38,7 @@ profiles:
       moa: false
   calendar:
     expected_tools:
+      escalate_to_general: true
       calendar: true
       time: true
       terminal: false
@@ -46,6 +49,7 @@ profiles:
       business_credentials: true
   mail:
     expected_tools:
+      escalate_to_general: true
       gmail: true
       time: true
       calendar: false
@@ -56,6 +60,7 @@ profiles:
       business_credentials: true
   researcher:
     expected_tools:
+      escalate_to_general: true
       web: true
       browser: true
       calendar: false
@@ -66,6 +71,7 @@ profiles:
       host_root: false
   discussion:
     expected_tools:
+      escalate_to_general: true
       conversation: true
       time: true
       shared_reference: true
@@ -96,6 +102,7 @@ profiles:
       recursive_moa: false
   analysis:
     expected_tools:
+      escalate_to_general: true
       code_execution: true
       artifact_workspace: true
       time: true
@@ -109,6 +116,7 @@ profiles:
       host_root: false
   librarian:
     expected_tools:
+      escalate_to_general: true
       librarian: true
       shared_reference: true
       time: true
@@ -122,6 +130,7 @@ profiles:
       host_root: false
   briefing:
     expected_tools:
+      escalate_to_general: true
       time: true
       specialist_message: true
       calendar: false

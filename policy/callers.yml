@@ -7,4 +7,4 @@ callers:
     kind: routing_layer
     description: Jev Router layer for the General channel
     classification_ceiling: CONFIDENTIAL
-    allowed_targets: [calendar, mail, researcher, analysis, librarian, briefing, discussion, worker]
+    allowed_targets: [general, calendar, mail, researcher, analysis, librarian, briefing, discussion, worker]
