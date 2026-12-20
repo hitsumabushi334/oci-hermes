@@ -226,7 +226,9 @@ class DebugDiscordMock:
                         uploads.append((filename, bytes(await part.read()), part.headers.get("Content-Type")))
             else:
                 payload = self._json_object(await request.json())
-            content = payload.get("content", "")
+            content = payload.get("content")
+            if content is None:
+                content = ""
             if not isinstance(content, str):
                 raise TypeError("content must be a string")
         except (TypeError, ValueError, KeyError) as exc:

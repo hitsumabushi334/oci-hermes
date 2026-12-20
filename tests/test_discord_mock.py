@@ -164,6 +164,21 @@ def test_multipart_attachment_round_trip():
     asyncio.run(scenario())
 
 
+def test_multipart_image_with_null_content():
+    async def scenario():
+        async with DebugDiscordMock() as mock, session() as client:
+            url = f"{mock.api_base_url}/channels/{CHANNEL}/messages"
+            form = FormData()
+            form.add_field("payload_json", json.dumps({"content": None}))
+            form.add_field("files[0]", PNG, filename="image.png", content_type="image/png")
+            message = await request(client, "POST", url, data=form)
+            assert message["content"] == ""
+            assert await request(client, "GET", message["attachments"][0]["url"], auth=None) == PNG
+            await request(client, "POST", url, 400, json={"content": 0})
+
+    asyncio.run(scenario())
+
+
 def test_threads_typing_reactions_and_interaction_callback():
     async def scenario():
         async with DebugDiscordMock() as mock, session() as client:
