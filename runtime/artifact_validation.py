@@ -20,6 +20,8 @@ _SHORT_SECRET_KEY = re.compile(r"(?:AWS_SECRET_ACCESS_KEY|DISCORD_BOT_TOKEN|.*AP
 _ASSIGNMENT_CHAR = re.compile(r"""[^\s"',;}\]]""")
 _RESTRICTED = re.compile(r"\bRESTRICTED\b", re.IGNORECASE)
 _NEGATIVE_NUMBER = re.compile(r"-[0-9]+(?:\.[0-9]+)?")
+_NUMERIC_CELL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_TOKEN_USAGE_HEADERS = {"input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens"}
 _RESERVED_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE)
 
 
@@ -58,6 +60,11 @@ def _reject_json_constant(_: str) -> None:
     raise ValueError("invalid JSON artifact")
 
 
+def _credential_cell(cell: str) -> bool:
+    value = cell.strip()
+    return len(value) >= 6 and _NUMERIC_CELL.fullmatch(value) is None
+
+
 def _validate_json_text(value: Any) -> None:
     pending = [value]
     while pending:
@@ -93,9 +100,12 @@ def validate_document(payload: bytes, mime_type: str, *, sanitize_csv: bool = Fa
                     writer.writerow(row)
                 continue
             if credential_columns is None:
-                credential_columns = [is_credential_key(header.strip()) for header in row]
+                credential_columns = [
+                    key not in _TOKEN_USAGE_HEADERS and is_credential_key(key)
+                    for key in (header.strip().lower() for header in row)
+                ]
             elif any(
-                sensitive and cell.strip()
+                sensitive and _credential_cell(cell)
                 for sensitive, cell in zip(credential_columns, row, strict=False)
             ):
                 raise ValueError("artifact has sensitive text")

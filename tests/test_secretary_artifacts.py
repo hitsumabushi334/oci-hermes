@@ -241,6 +241,18 @@ def test_general_csv_uses_credential_headers_to_validate_values(artifact_tools):
     })["success"]
 
 
+def test_general_csv_allows_token_usage_but_rejects_api_credentials(artifact_tools):
+    _, _, call = artifact_tools
+
+    def create(content):
+        return call("create_text_artifact", {"filename": "tokens.csv", "content": content})["success"]
+
+    assert create("input_tokens,output_tokens\n1200,340\n")
+    assert create("total_tokens,prompt_tokens,completion_tokens\n1234,0,42.5\n")
+    assert create("token_count\n123456\n0\n42.5\n")
+    assert not create("api_token\nsupersecretvalue123456\n")
+
+
 def test_legacy_migration_and_general_namespace_isolation(artifact_tools, tmp_path, monkeypatch):
     plugin, _, call = artifact_tools
     with sqlite3.connect(tmp_path / "registry.db") as conn:
