@@ -1,4 +1,4 @@
-"""MailProvider backed by the Hermes 0.22.4 Gmail connector.
+"""MailProvider backed by the Hermes 1.0.0 Gmail connector.
 
 This adapter does not speak Gmail API or hold OAuth tokens. It describes and
 executes ``connectors__gmail__*`` names through Hermes' tool gateway. Tests

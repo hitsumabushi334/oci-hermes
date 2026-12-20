@@ -70,7 +70,7 @@ class _Runner:
 
 
 class _Lease:
-    """tools.bot_desktop.lease: the human's Take over bumps ``epoch``; while held, agents are refused."""
+    """bots.desktop.lease: the human's Take over bumps ``epoch``; while held, agents are refused."""
 
     class HumanHasControl(RuntimeError):
         pass
@@ -112,6 +112,26 @@ def _tools(registry, runner, port=9333, lease=None, cdp=None):
 
 def _call(entries, name, args):
     return json.loads(entries[name]["handler"](args, task_id="t-1"))
+
+
+@pytest.mark.parametrize("instance, port", [(None, None), ((9333, "/devtools/browser/example", 123), 9333)])
+def test_bot_desktop_cdp_discovery_uses_the_profile_browser(registry, monkeypatch, tmp_path, instance, port):
+    package = types.ModuleType("browser")
+    package.__path__ = []
+    desktop_profile = types.ModuleType("browser.desktop_profile")
+    desktop_profile.profile_dir = lambda: tmp_path
+    launcher = types.ModuleType("browser.launcher")
+
+    def running_instance(user_data_dir):
+        assert user_data_dir == str(tmp_path)
+        return instance
+
+    launcher.running_instance = running_instance
+    monkeypatch.setitem(sys.modules, "browser", package)
+    monkeypatch.setitem(sys.modules, desktop_profile.__name__, desktop_profile)
+    monkeypatch.setitem(sys.modules, launcher.__name__, launcher)
+
+    assert _load_plugin()._bot_desktop_cdp_port() == port
 
 
 def _argv(tool, args):
@@ -405,10 +425,9 @@ def test_researcher_browser_cannot_open_the_logged_in_sites() -> None:
     blocklist = profiles["researcher"]["security"]["website_blocklist"]
     assert blocklist["enabled"] is True
     assert {"x.com", "twitter.com", "reddit.com", "redd.it"} <= set(blocklist["domains"])
-    # Hermes 0.22.4 website_policy fast-paths any cached *disabled* policy without checking whose it
-    # was, so every home must keep the blocklist enabled for the researcher's rules to hold.
+    assert "website_blocklist" not in profiles["general"]["security"]
+    assert "website_blocklist" not in render_gateway_config(settings)["security"]
     for config in [*profiles.values(), render_gateway_config(settings)]:
-        assert config["security"]["website_blocklist"]["enabled"] is True
         assert config["security"]["redact_secrets"] is True
 
 

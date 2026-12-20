@@ -1,7 +1,7 @@
 # OCI minimal deployment
 
-このディレクトリは、Hermes 0.22.4（release `2026.9.24`、commit
-`4d04303818b61bf3aa09278af48356315515965b`）と oci-hermes policy layer を
+このディレクトリは、Hermes 1.0.0（release `2026.9.24`、commit
+`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`）と oci-hermes policy layer を
 OCI Linux（Ampere A1 Flex を推奨）へ配置するための実行資産です。
 
 ## v3 の境界
@@ -75,7 +75,7 @@ business credential はありません。
 ## 前提
 
 1. OCI Ubuntu ARM64（Ampere A1 Flex 推奨）と固定 public IP。
-2. Hermes 0.22.4 を `/opt/hermes/venv` に事前インストール済みであること。
+2. Hermes 1.0.0 を `/opt/hermes/venv` に事前インストール済みであること。
    `install.sh` は Hermes 本体をインストールしません。
 3. oci-hermes の preflight と Calendar tool 用の Python 3。
 4. Cursor Profile を使う場合のみ Node.js 20.11 以上。
@@ -158,7 +158,7 @@ Bot Admin の `apply_registry` と `apply_discord_channel` は、承認済みの
 
 結果は依頼と同じ場所の `*.result.json` に残ります。Discord Bot には「チャンネルの管理」権限が必要です。
 
-applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録され、`install.sh` を再実行しても上書きされません。リポジトリの内容で戻したいときは `REGISTRY_RESET=1` を付けて `install.sh` を実行します。
+applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録され、`install.sh` を再実行しても Bot Admin による変更は保持されます。プロファイル登録簿の Hermes バージョン情報だけはロックファイルに合わせて更新されます。リポジトリの内容で戻したいときは `REGISTRY_RESET=1` を付けて `install.sh` を実行します。
 
 ## Router 層（Gemini Decisions）
 
@@ -166,7 +166,7 @@ General チャンネルの振り分けには既定で Gemini Decisions API（`ge
 
 認証未設定なら General、分類の失敗または `config/router.yml` の `timeout_seconds` 超過なら現在の担当（なければ General）が処理します。プロバイダー間で自動再送はしません。振り分けた応答本文は整形せず、Discord では最終チャンクだけに担当署名を付けます。
 
-認可後の Gateway フックがローカル画像を提供する場合、Gemini には本文・ルーティング用文脈と画像を送り、専門担当には元画像を渡します。TypeSafe はテキストのみで分類します。固定版 Hermes 0.22.4 の Discord フックは添付情報を渡さないため、標準構成では Discord からの画像分類・転送に Gateway 側の対応が別途必要です。
+認可後の Gateway フックがローカル画像を提供する場合、Gemini には本文・ルーティング用文脈と画像を送り、専門担当には元画像を渡します。TypeSafe はテキストのみで分類します。固定版 Hermes 1.0.0 の Discord フックは添付情報を渡さないため、標準構成では Discord からの画像分類・転送に Gateway 側の対応が別途必要です。
 
 面接デモでは `HERMES_INTERVIEW_DEMO=1` を設定して Gateway 設定を生成します。
 振り分け先の候補は General、Calendar、Researcher の3つになり、Calendar は読み取り専用になります。

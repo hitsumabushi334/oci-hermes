@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-"""Typed Hermes 0.22.4 official operations for Bot Admin apply.
+"""Typed Hermes official operations for Bot Admin apply.
 
 The model never supplies argv. Each operation maps to a fixed CLI shape that
-has been cross-checked against the Hermes 0.22.4 parsers
+comes from the Hermes CLI parsers
 (``hermes_cli/subcommands/{profile,gateway,config,cron,plugins,logs,
-computer_use_screen}.py``, tag v0.22.4).  Unsupported actions fail closed
+computer_use_screen}.py``).  Unsupported actions fail closed
 rather than silently executing a different command.
 
 Every apply runs against the live gateway home (``runtime_home``, canonical
@@ -45,7 +45,7 @@ GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 # Non-secret per-profile config keys Bot Admin may change with
-# ``hermes -p <id> config set``.  Both exist in Hermes 0.22.4 DEFAULT_CONFIG
+# ``hermes -p <id> config set``. Both exist in Hermes DEFAULT_CONFIG
 # (hermes_cli/config_defaults.py: display.personality, agent.max_turns).
 # ``model.default`` has its own typed ``model`` operation.
 PROFILE_CONFIG_KEYS: dict[str, re.Pattern[str]] = {
@@ -497,11 +497,11 @@ def _profile_argv(hermes_bin: str, candidate: Mapping[str, Any]) -> list[str]:
             argv.extend(["--description", description.strip()])
         return argv
     if action == "clone":
-        # Hermes 0.22.4 ``--clone`` copies config.yaml and .env into the new
+        # Hermes ``--clone`` copies config.yaml and .env into the new
         # profile.  Clone is unsupported to avoid duplicating secrets into a
         # Bot-Admin-created profile.
         raise OfficialOpUnsupported(
-            "Hermes 0.22.4 profile --clone copies .env credentials; "
+            "Hermes profile --clone copies .env credentials; "
             "credential-free clone is not available on this pin."
         )
     profile_id = _named_profile(candidate, "profile_id", "bot_id", "id")

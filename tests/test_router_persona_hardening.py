@@ -51,7 +51,7 @@ class _Context:
 
 
 def _event(text: str, *, chat_id: str = "general-1", thread_id: str | None = "thread-9"):
-    """The kwargs Hermes 0.22.4 passes to ``post_gateway_admission``."""
+    """The kwargs Hermes 1.0.0 passes to ``post_gateway_admission``."""
     source = {"platform": "discord", "chat_id": chat_id, "chat_type": "thread", "profile": "general"}
     if thread_id:
         source["thread_id"] = thread_id

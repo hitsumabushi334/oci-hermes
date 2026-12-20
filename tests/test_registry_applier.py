@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -14,8 +16,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from registry_fixtures import TRAVEL, copy_design_root  # noqa: E402
-from runtime.registry import plan_discord_channel, plan_registry  # noqa: E402
-from runtime.registry_applier import DiscordChannelClient, apply_request, enqueue_request  # noqa: E402
+from runtime.control_plane import ControlPlane, ControlPlaneError  # noqa: E402
+from runtime.registry import POLICY_PROFILES, PROFILES, plan_discord_channel, plan_registry  # noqa: E402
+from runtime.registry_applier import (  # noqa: E402
+    DiscordChannelClient,
+    apply_request,
+    enqueue_request,
+    refresh_managed_profile_pins,
+)
 
 APPROVAL = {"approver": "ops-lead", "plan_id": "plan_" + "a" * 32}
 
@@ -203,7 +211,75 @@ def test_install_script_preserves_registry_managed_files() -> None:
     script = (Path(__file__).parents[1] / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
 
     assert ".registry-managed" in script
+    assert "refresh_managed_profile_pins(Path.cwd())" in script
     assert "hermes-secretary-registry-applier.path" in script
+
+
+def test_refresh_managed_profile_pins_preserves_registration(root: Path, tmp_path: Path) -> None:
+    request = enqueue_request(plan_registry(root, TRAVEL), tmp_path / "spool", approval=APPROVAL)
+    assert _run(root, request)["status"] == "applied"
+    manifest = root / ".registry-managed"
+    managed = manifest.read_bytes()
+    old_pin = {
+        "version": "0.22.4",
+        "release": "2026.9.24",
+        "commit": "4d04303818b61bf3aa09278af48356315515965b",
+    }
+    original_docs = {}
+    for relative in (PROFILES, POLICY_PROFILES):
+        path = root / relative
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert "travel" in document["profiles"]
+        original_docs[relative] = document
+        path.write_text(yaml.safe_dump({**document, "hermes": old_pin}), encoding="utf-8")
+
+    plane = ControlPlane(registry_root=root, audit_db=tmp_path / "audit.db")
+    candidates = {
+        "registry": {"action": "unregister", "profile_id": "travel"},
+        "discord_channel": {
+            "action": "bind", "profile_id": "travel", "name": "travel", "channel_id": "123"
+        },
+    }
+    for operation, candidate in candidates.items():
+        with pytest.raises(ControlPlaneError, match=r"config/profiles\.yml\.hermes\.version"):
+            plane.preview(operation, candidate)
+
+    refresh_managed_profile_pins(root)
+
+    for relative, document in original_docs.items():
+        assert yaml.safe_load((root / relative).read_text(encoding="utf-8")) == document
+    assert manifest.read_bytes() == managed
+    for operation, candidate in candidates.items():
+        assert plane.preview(operation, candidate)["status"] == "preview"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires Unix ownership, file modes and umask")
+def test_refresh_managed_profile_pins_preserves_metadata_and_repairs_root_only_modes(root: Path) -> None:
+    (root / ".registry-managed").write_text(f"{PROFILES}\n{POLICY_PROFILES}\n", encoding="utf-8")
+    stale = root / PROFILES
+    document = yaml.safe_load(stale.read_text(encoding="utf-8"))
+    document["hermes"]["version"] = "0.22.4"
+    stale.write_text(yaml.safe_dump(document), encoding="utf-8")
+    other_group = next((group for group in os.getgroups() if group != stale.stat().st_gid), None)
+    if other_group is not None:
+        os.chown(stale, -1, other_group)
+    stale.chmod(0o664)
+    current = root / POLICY_PROFILES
+    current_bytes = current.read_bytes()
+    current.chmod(0o600)
+    owners = {path: (path.stat().st_uid, path.stat().st_gid) for path in (stale, current)}
+
+    previous_umask = os.umask(0o077)
+    try:
+        refresh_managed_profile_pins(root)
+    finally:
+        os.umask(previous_umask)
+
+    assert yaml.safe_load(stale.read_text(encoding="utf-8"))["hermes"]["version"] != "0.22.4"
+    assert stat.S_IMODE(stale.stat().st_mode) == 0o664
+    assert stat.S_IMODE(current.stat().st_mode) == 0o644
+    assert current.read_bytes() == current_bytes
+    assert {path: (path.stat().st_uid, path.stat().st_gid) for path in (stale, current)} == owners
 
 
 # --- approval verification at the privileged boundary -------------------------------

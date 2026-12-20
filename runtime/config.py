@@ -521,9 +521,7 @@ def _governance_sections(
         # Permanent "always" approvals are never pre-seeded.
         "command_allowlist": [],
         "auxiliary": {"approval": _approval_reviewer_block(approvals_doc, models_doc)},
-        # Always enabled, even with no domains: Hermes 0.22.4 website_policy returns early on any
-        # cached disabled policy without checking which home it came from.
-        "security": {"redact_secrets": True, "website_blocklist": {"enabled": True, "domains": []}},
+        "security": {"redact_secrets": True},
         # Tool Search is discovery only: it defers schemas of tools the profile
         # already has. Authorization stays with toolsets / disabled_toolsets
         # rendered from config/toolsets.yml.
@@ -811,7 +809,9 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
             "agent": {"disabled_toolsets": disabled},
         }
         profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))
-        profile_config["security"]["website_blocklist"]["domains"] = _blocked_domains(toolsets, toolsets_doc)
+        blocked_domains = _blocked_domains(toolsets, toolsets_doc)
+        if blocked_domains:
+            profile_config["security"]["website_blocklist"] = {"enabled": True, "domains": blocked_domains}
         _apply_memory(profile_config, memory_settings, memory_doc)
         if profile_id in bot_desktop_profiles:
             profile_config["bot_desktop"] = copy.deepcopy(

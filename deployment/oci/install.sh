@@ -568,6 +568,13 @@ if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
   "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
     -r "${REPO_ROOT}/runtime/requirements.txt"
 fi
+"${PYTHON_BIN}" - <<'PY'
+from pathlib import Path
+
+from runtime.registry_applier import refresh_managed_profile_pins
+
+refresh_managed_profile_pins(Path.cwd())
+PY
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 chown -R hermes:hermes "${HERMES_HOME}"
 # Renders each SOUL with the shared persona and installs Wiki assets in enabled homes.
