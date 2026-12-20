@@ -8,7 +8,7 @@ import selectors
 import stat
 import subprocess
 import sys
-import tempfile
+from pathlib import Path
 
 
 def capture(proc, limit):
@@ -71,15 +71,14 @@ def main():
         raise RuntimeError("cannot protect runner descriptors")
     max_files, max_file, max_total, max_stream = map(int, sys.argv[1:])
     code = json.load(sys.stdin)["code"]
-    with tempfile.TemporaryFile() as script:
-        script.write(code.encode("utf-8"))
-        script.seek(0)
-        with subprocess.Popen(
-            [sys.executable, "-I", "-"], stdin=script, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd="/workspace/out",
-        ) as proc:
-            stdout, stderr = capture(proc, max_stream)
-            exit_code = proc.wait()
+    script = Path("/tmp/user_script.py")
+    script.write_text(code, encoding="utf-8")
+    with subprocess.Popen(
+        [sys.executable, "-I", str(script)], stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/workspace/out",
+    ) as proc:
+        stdout, stderr = capture(proc, max_stream)
+        exit_code = proc.wait()
     result = {"exit_code": exit_code, "stdout": stdout, "stderr": stderr, "files": []}
     if not exit_code:
         try:

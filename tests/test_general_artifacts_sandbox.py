@@ -181,15 +181,24 @@ def test_real_docker_sandbox_produces_owned_csv(artifact_tools, monkeypatch, tmp
     monkeypatch.setenv("GENERAL_SANDBOX_DOCKER_IMAGE", image)
     result = call("run_general_python_sandbox", {"code": """
 import csv
+import multiprocessing
 import os
 from pathlib import Path
 
-assert os.getuid() == 65534
-assert not Path('/var/run/docker.sock').exists()
-assert sorted(p.name for p in Path('/sys/class/net').iterdir()) == ['lo']
-with open('result.csv', 'w', newline='') as output:
-    csv.writer(output).writerow(['total', sum([1, 2, 3])])
-print('calculated')
+def calculate():
+    assert os.getuid() == 65534
+    assert not Path('/var/run/docker.sock').exists()
+    assert sorted(p.name for p in Path('/sys/class/net').iterdir()) == ['lo']
+    with open('result.csv', 'w', newline='') as output:
+        csv.writer(output).writerow(['total', sum([1, 2, 3])])
+
+if __name__ == '__main__':
+    assert __file__ == '/tmp/user_script.py'
+    process = multiprocessing.get_context('spawn').Process(target=calculate)
+    process.start()
+    process.join()
+    assert process.exitcode == 0
+    print('calculated')
 """})
     assert result["success"], result
     assert result["stdout"] == "calculated\n"
