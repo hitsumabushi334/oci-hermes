@@ -109,6 +109,36 @@ def test_new_calendar_scope_keeps_an_explicit_time_filter():
     assert dst.extract_user_patch("来週の午前", NOW) == {"target_date_jst": None, "time_filter": "午前"}
 
 
+@pytest.mark.parametrize("calendar_first", [False, True])
+def test_model_only_date_change_drops_company_from_previous_scope(calendar_first):
+    store = dst.Store()
+    first, _ = store.begin(LANE, NOW)
+    assert store.apply_user(first, {
+        "target_date_jst": "2026-12-24",
+        "company_candidates": (dst.Company("株式会社旧名", "user", "confirmed"),),
+    })
+    assert store.apply_events(first, [row("株式会社旧名 面接")])
+    message = "前回の予定の翌日にずらしてください"
+    assert dst.extract_user_patch(message, NOW) == {}
+    second, _ = store.begin(LANE, NOW, message)
+    new_event = row("株式会社新名 面接")
+    new_event["start_jst"] = "2026-12-25T15:00:00+09:00"
+    new_event["end_jst"] = "2026-12-25T15:30:00+09:00"
+    if calendar_first:
+        assert store.apply_events(second, [new_event])
+    patch = dst.parse_user_json_patch(
+        '[{"op":"replace","path":"/target_date_jst","value":"2026-12-25"}]', message
+    )
+    assert store.apply_user(second, patch)
+    followup = "その会社の製品は？"
+    if not calendar_first:
+        pending = store.snapshot(LANE)
+        assert not pending.event_refs
+        assert dst.supplements(pending, followup, "researcher") is None
+        assert store.apply_events(second, [new_event])
+    assert dst.supplements(store.snapshot(LANE), followup, "researcher") == "公開社名: 株式会社新名"
+
+
 @pytest.mark.parametrize("text", [
     "明後日の午前の面接予定を検索して",
     "明後日の午前のその会社のスケジュールを調べて",

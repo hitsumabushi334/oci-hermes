@@ -273,9 +273,13 @@ class Store:
                 return False
             old = entry.state
             state = replace(old, **patch, version=old.version + 1)
-            if state.target_date_jst != old.target_date_jst and "time_filter" not in patch:
-                state = replace(state, time_filter=None)
-            events = entry.events if entry.events is not None else old.event_refs
+            date_changed = state.target_date_jst != old.target_date_jst
+            if date_changed:
+                if "time_filter" not in patch:
+                    state = replace(state, time_filter=None)
+                if "company_candidates" not in patch:
+                    state = replace(state, company_candidates=())
+            events = entry.events if entry.events is not None else (() if date_changed else old.event_refs)
             state = replace(state, event_refs=_matching(state, events))
             if "company_candidates" in patch:
                 entry.explicit_company = True
