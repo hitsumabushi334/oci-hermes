@@ -7,6 +7,7 @@ import json
 import sys
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 
 import discord
 import pytest
@@ -157,7 +158,7 @@ def test_snowflakes_remain_monotonic_when_a_millisecond_fills(monkeypatch):
     monkeypatch.setattr("tests.discord_mock.time_ns", lambda: int(now.timestamp()) * 1_000_000_000)
     mock = DebugDiscordMock()
     ids = [int(mock._new_id()) for _ in range(4097)]
-    assert all(first < second for first, second in zip(ids, ids[1:], strict=False))
+    assert all(first < second for first, second in pairwise(ids))
     assert discord.utils.snowflake_time(ids[0]) == now
     assert discord.utils.snowflake_time(ids[-1]) == now + timedelta(milliseconds=1)
 
