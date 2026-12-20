@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from runtime.escalation import TOOL, TOOLSET, Escalation
+from runtime.escalation import TOOL, TOOLSET, Escalation, active_routed_turn, bind_routed_turn, clear_routed_turn
 
 _SCHEMA = {
     "name": TOOL,
@@ -25,8 +25,9 @@ _SCHEMA = {
 
 
 def register(ctx) -> None:
-    def escalate(args):
-        if ctx.session_surface() != "cli":
+    def escalate(args, *, session_id=""):
+        lease = active_routed_turn(session_id)
+        if ctx.session_surface() != "cli" or not lease or lease.get("target") == "general":
             return json.dumps({"error": "Automatic handoff is available only for router-delegated turns. Ask the user to continue in General."})
         request = Escalation.parse(args)
         if request is None:
@@ -35,7 +36,9 @@ def register(ctx) -> None:
             "status": "escalation_requested",
             "reason": request.reason,
             "context": request.context,
-            "message": "Stop now. The router handles this request if it delegated the turn; do not claim that the handoff has completed.",
+            "message": "Stop now. The router will handle this request; do not claim that the handoff has completed.",
         }, ensure_ascii=False)
 
+    ctx.register_hook("pre_llm_call", bind_routed_turn)
+    ctx.register_hook("post_llm_call", clear_routed_turn)
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=_SCHEMA, handler=escalate, emoji="↗")

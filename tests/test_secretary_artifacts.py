@@ -232,6 +232,31 @@ def test_authenticated_root_general_turn_uses_bound_gateway_identity(artifact_to
     assert not call("create_text_artifact", args)["success"]
 
 
+def test_general_handoff_artifact_is_owned_by_the_original_requester(artifact_tools, monkeypatch, tmp_path):
+    _, _, call = artifact_tools
+    from runtime import escalation
+    from runtime.discord_media import prepare_discord_outbound
+
+    monkeypatch.setattr(escalation, "_lease_directory", lambda home=None: tmp_path / "router-turns")
+    monkeypatch.setattr(sys.modules["gateway.session_context"], "bound_session_env", lambda _: "")
+    args = {"filename": "report.txt", "content": "handoff report"}
+    assert not call("create_text_artifact", args)["success"]
+    with escalation.routed_turn(target="general", user_id="discord-requester") as marker:
+        escalation.bind_routed_turn(session_id="sess-1", user_message=marker, platform="cli")
+        artifact = call("create_text_artifact", args)
+        assert artifact["success"]
+        assert not call("create_text_artifact", args, session_id="another")["success"]
+        escalation.clear_routed_turn(session_id="sess-1")
+    assert not call("create_text_artifact", args)["success"]
+    directive = f'ARTIFACT_MEDIA:{artifact["artifact_id"]}'
+    assert prepare_discord_outbound(
+        directive, caller_profile="general", caller_user_id="discord-requester", caller_session_id="sess-1",
+    ).attachments
+    assert not prepare_discord_outbound(
+        directive, caller_profile="general", caller_user_id="another", caller_session_id="sess-1",
+    ).attachments
+
+
 def test_general_csv_uses_credential_headers_to_validate_values(artifact_tools):
     _, _, call = artifact_tools
     args = {"filename": "table.csv"}

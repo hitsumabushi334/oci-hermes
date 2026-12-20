@@ -60,7 +60,7 @@ from runtime.discord_media import (
     native_media_send_env,
     prepare_discord_outbound,
 )
-from runtime.escalation import Escalation
+from runtime.escalation import Escalation, bind_routed_turn, clear_routed_turn
 from runtime.persona import render_or_original
 from runtime.redact import contains_secret_text
 from runtime.router import (
@@ -310,7 +310,7 @@ class TurnEntry:
     handoff ``pre_llm_call`` adds to that turn once.
     """
 
-    __slots__ = ("dialogue", "expect", "hint", "lane", "max_chars", "profile", "restricted", "role", "text", "timestamp_jst")
+    __slots__ = ("dialogue", "expect", "hint", "lane", "max_chars", "pending_general", "profile", "restricted", "role", "text", "timestamp_jst")
 
     def __init__(
         self,
@@ -332,6 +332,7 @@ class TurnEntry:
         self.expect = expect
         self.hint = hint
         self.restricted = restricted
+        self.pending_general = False
         self.lane = lane
         self.dialogue = dialogue
         self.text: str | None = None
@@ -797,6 +798,7 @@ def _continue_with_general(job: RouteJob, messenger: Any, request: Escalation) -
     return messenger.send(
         target="general", message=job.message, classification=ROUTED_CLASSIFICATION,
         conversation_hint=hint, image_paths=job.image_paths, general_handoff=True,
+        handoff_user_id=job.caller_user_id,
     )
 
 
@@ -827,6 +829,7 @@ def run_job(
             if continued is not None:
                 reply_profile = "general"
                 result = continued
+                job.caller_session_id = result.get("session_id")
     except Exception as exc:
         result = {"success": False, "status": f"error:{type(exc).__name__}", "output": ""}
 
@@ -941,6 +944,7 @@ def _fill_reply(job: RouteJob, text: str) -> bool:
         return False
     with _STATE_LOCK:
         job.reply_slot.record(text)
+        job.reply_slot.pending_general = job.escalated
         return job.reply_slot.restricted
 
 
@@ -1022,10 +1026,15 @@ def _stay_with_general(
     config: Any,
 ) -> dict[str, str] | None:
     """General handles the turn through the normal gateway flow, never as a job."""
-    leaving_specialist = current not in (None, config.entry_profile)
-    hint = _build_handoff(context, key) if leaving_specialist else None
     with _STATE_LOCK:
         state = _thread_state(key, config)
+        needs_handoff = current not in (None, config.entry_profile) or any(
+            entry.pending_general for entry in state.transcript
+        )
+        hint = _build_handoff(context, key) if needs_handoff else None
+        if hint is not None:
+            for entry in state.transcript:
+                entry.pending_general = False
         # A classifier failure is not a routing decision: an unrouted thread stays unrouted.
         if not (decision.fallback and decision.reason != "below_threshold"):
             state.turn += 1
@@ -1424,6 +1433,9 @@ def _general_slot(
 def _pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
     """Hand the turns General never saw to its reply, once, as user-turn context."""
     try:
+        bind_routed_turn(**kwargs)
+        if kwargs.get("platform") == "cli":
+            return None
         user_message = kwargs.get("user_message")
         if not isinstance(user_message, str):
             return None
@@ -1444,6 +1456,9 @@ def _pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
 def _post_llm_call(**kwargs: Any) -> None:
     """Record General's final user-visible reply (after ``transform_llm_output``)."""
     try:
+        clear_routed_turn(**kwargs)
+        if kwargs.get("platform") == "cli":
+            return None
         user_message = kwargs.get("user_message")
         response = kwargs.get("assistant_response")
         if not isinstance(user_message, str) or not isinstance(response, str):

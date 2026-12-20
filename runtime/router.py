@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -15,7 +16,7 @@ from urllib.request import url2pathname
 import yaml
 
 from runtime.calendar_events import EVENT_FILE, JOB_ID
-from runtime.escalation import Escalation
+from runtime.escalation import Escalation, routed_turn
 
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +34,7 @@ _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", "
 
 def _decode_escalation_stream(
     argv: list[str], process: subprocess.CompletedProcess,
-) -> tuple[subprocess.CompletedProcess, Escalation | None]:
+) -> tuple[subprocess.CompletedProcess, Escalation | None, str | None]:
     terminal = None
     escalation = None
     for line in _text(process.stdout).splitlines():
@@ -50,9 +51,11 @@ def _decode_escalation_stream(
             escalation = Escalation.from_event(event)
     output = terminal.get("text") if terminal else None
     if not isinstance(output, str):
-        return subprocess.CompletedProcess(argv, process.returncode or 1, "", "Missing terminal stream result"), None
+        return subprocess.CompletedProcess(argv, process.returncode or 1, "", "Missing terminal stream result"), None, None
     code = process.returncode or int(terminal.get("exit_code") != 0)
-    return subprocess.CompletedProcess(argv, code, output, process.stderr), escalation if not code else None
+    session_id = terminal.get("session_id") if terminal else None
+    return (subprocess.CompletedProcess(argv, code, output, process.stderr),
+            escalation if not code else None, session_id if isinstance(session_id, str) and not code else None)
 
 
 def local_image_paths(values: Sequence[str | Path]) -> tuple[Path, ...]:
@@ -277,6 +280,7 @@ class SpecialistMessenger:
         image_paths: Sequence[str | Path] | None = None,
         allow_escalation: bool = False,
         general_handoff: bool = False,
+        handoff_user_id: str | None = None,
         **transport_args: Any,
     ) -> dict[str, Any]:
         message_class = DEFAULT_MESSAGE_CLASSIFICATION
@@ -293,6 +297,8 @@ class SpecialistMessenger:
                 raise RouterError("General is only a one-way escalation destination")
             if (allow_escalation or general_handoff) and (caller_profile_id or self.caller_profile_id) != "router":
                 raise RouterError("only the router can manage escalations")
+            if handoff_user_id is not None and not general_handoff:
+                raise RouterError("requester identity is only used for a General handoff")
             images = local_image_paths(image_paths or ())
             if len(images) > 1:
                 raise RouterError("specialist CLI supports only one image per request")
@@ -334,7 +340,7 @@ class SpecialistMessenger:
         ]
         if not general_handoff:
             argv[6:6] = ["-c", "Bot Chat", "--create-if-missing"]
-        if allow_escalation:
+        if allow_escalation or general_handoff:
             argv.extend(("--format", "stream-json", "--source", "cli"))
         if images:
             argv.extend(("--image", str(images[0])))
@@ -348,7 +354,14 @@ class SpecialistMessenger:
             runner_args: dict[str, Any] = {"timeout": self.timeout}
             if child_env:
                 runner_args["child_env"] = child_env
-            raw_result = self._runner(argv, **runner_args)
+            lease = (
+                routed_turn(target=target, user_id=handoff_user_id, home=self.hermes_home)
+                if allow_escalation or general_handoff else nullcontext("")
+            )
+            with lease as marker:
+                if marker:
+                    query_file.write_text(marker + payload, encoding="utf-8")
+                raw_result = self._runner(argv, **runner_args)
         except (subprocess.TimeoutExpired, TimeoutError) as exc:
             return self._result(
                 target=target,
@@ -378,8 +391,9 @@ class SpecialistMessenger:
                 pass
 
         escalation = None
-        if allow_escalation and isinstance(raw_result, subprocess.CompletedProcess):
-            raw_result, escalation = _decode_escalation_stream(argv, raw_result)
+        session_id = None
+        if (allow_escalation or general_handoff) and isinstance(raw_result, subprocess.CompletedProcess):
+            raw_result, escalation, session_id = _decode_escalation_stream(argv, raw_result)
         result = self._normalise_runner_result(
             target=target,
             caller=caller,
@@ -390,7 +404,8 @@ class SpecialistMessenger:
         )
         if general_handoff:
             result["audit"]["session_title"] = None
-        if escalation is not None:
+            result["session_id"] = session_id
+        if allow_escalation and escalation is not None:
             result["escalation"] = escalation
         return result
 
