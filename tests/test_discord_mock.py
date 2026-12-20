@@ -17,6 +17,8 @@ from discord.http import Route
 from discord.webhook.async_ import AsyncWebhookAdapter, interaction_response_params
 from yarl import URL
 
+from runtime.secret_discord import build_secret_command, ensure_command_synced
+from runtime.secret_inbox import SecretPolicy, SecretService
 from tests.discord_mock import (
     BOT_USER,
     DEFAULT_CHANNEL_ID,
@@ -254,6 +256,23 @@ def test_discord_py_can_sync_global_application_commands(monkeypatch):
             assert await client.http.get_global_commands(app_id) == [updated]
             await client.http.delete_global_command(app_id, command_id)
             assert await client.http.get_global_commands(app_id) == []
+
+    asyncio.run(scenario())
+
+
+def test_secret_command_sync_replaces_stale_global_commands(monkeypatch, tmp_path):
+    async def scenario():
+        async with DebugDiscordMock(bot_token=TOKEN) as mock, discord.Client(intents=discord.Intents.none()) as client:
+            monkeypatch.setattr(Route, "BASE", mock.api_base_url)
+            tree = discord.app_commands.CommandTree(client)
+            await client.login(TOKEN)
+            app_id = int(BOT_USER["id"])
+            await client.http.upsert_global_command(app_id, {"name": "stale", "description": "Old command"})
+            tree.add_command(build_secret_command(SecretService(SecretPolicy(), tmp_path)))
+
+            await ensure_command_synced(tree)
+
+            assert [command.name for command in await tree.fetch_commands()] == ["secret"]
 
     asyncio.run(scenario())
 

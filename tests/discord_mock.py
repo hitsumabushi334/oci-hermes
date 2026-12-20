@@ -92,6 +92,7 @@ class DebugDiscordMock:
             web.get("/api/v10/oauth2/applications/@me", self._application_info),
             web.get("/api/v10/applications/{application_id}/commands", self._list_commands),
             web.post("/api/v10/applications/{application_id}/commands", self._upsert_command),
+            web.put("/api/v10/applications/{application_id}/commands", self._overwrite_commands),
             web.patch("/api/v10/applications/{application_id}/commands/{command_id}", self._edit_command),
             web.delete("/api/v10/applications/{application_id}/commands/{command_id}", self._delete_command),
             web.get("/api/v10/guilds/{guild_id}", self._get_guild),
@@ -205,22 +206,45 @@ class DebugDiscordMock:
         if application_id != BOT_USER["id"]:
             return self._error(404, "Unknown Application", 10002)
         try:
-            payload = self._json_object(await request.json())
-            name = payload["name"]
-            command_type = payload.get("type", 1)
-            if not isinstance(name, str) or not name or command_type not in (1, 2, 3):
-                raise ValueError
+            payload = self._command_payload(await request.json())
         except (TypeError, ValueError, KeyError):
             return self._error(400, "Expected a valid command name and type")
+        command, existing_id = self._build_command(application_id, payload)
+        self._commands[command["id"]] = command
+        return self._json(command, status=200 if existing_id else 201)
+
+    async def _overwrite_commands(self, request: web.Request) -> web.Response:
+        application_id = request.match_info["application_id"]
+        if application_id != BOT_USER["id"]:
+            return self._error(404, "Unknown Application", 10002)
+        try:
+            data = await request.json()
+            if not isinstance(data, list):
+                raise TypeError
+            payloads = [self._command_payload(item) for item in data]
+        except (TypeError, ValueError, KeyError):
+            return self._error(400, "Expected a list of valid commands")
+        commands = [self._build_command(application_id, payload)[0] for payload in payloads]
+        self._commands = {command["id"]: command for command in commands}
+        return self._json(commands)
+
+    def _command_payload(self, data: object) -> dict:
+        payload = self._json_object(data)
+        name = payload["name"]
+        command_type = payload.get("type", 1)
+        if not isinstance(name, str) or not name or command_type not in (1, 2, 3):
+            raise ValueError
+        return {**payload, "type": command_type}
+
+    def _build_command(self, application_id: str, payload: dict) -> tuple[dict, str | None]:
         existing_id = next(
-            (key for key, value in self._commands.items() if (value["type"], value["name"]) == (command_type, name)),
+            (key for key, value in self._commands.items()
+             if (value["type"], value["name"]) == (payload["type"], payload["name"])),
             None,
         )
-        command_id = existing_id or self._new_id()
-        command = {**payload, "id": command_id, "application_id": application_id,
-                   "type": command_type, "version": self._new_id()}
-        self._commands[command_id] = command
-        return self._json(command, status=200 if existing_id else 201)
+        command = {**payload, "id": existing_id or self._new_id(), "application_id": application_id,
+                   "version": self._new_id()}
+        return command, existing_id
 
     async def _edit_command(self, request: web.Request) -> web.Response:
         if request.match_info["application_id"] != BOT_USER["id"]:
