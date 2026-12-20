@@ -81,6 +81,27 @@ def test_rest_auth(token):
     asyncio.run(scenario())
 
 
+def test_debug_controls_require_configured_bot_token():
+    async def scenario():
+        async with DebugDiscordMock(bot_token=TOKEN) as mock, session() as client:
+            debug = f"{mock.base_url}/_debug"
+            for method, path in [
+                ("GET", "messages"), ("GET", "requests"), ("POST", "inject_message"), ("POST", "reset"),
+            ]:
+                for headers in (None, {"Authorization": "Bot wrong"}):
+                    error = await request(client, method, f"{debug}/{path}", 401, auth=headers)
+                    assert error["message"] == "401: Unauthorized"
+            assert await request(client, "GET", f"{debug}/messages") == []
+            assert await request(client, "GET", f"{debug}/requests") == []
+            message = await request(client, "POST", f"{debug}/inject_message", json={
+                "channel_id": CHANNEL, "content": "authorized",
+            })
+            assert message["content"] == "authorized"
+            await request(client, "POST", f"{debug}/reset", 204)
+
+    asyncio.run(scenario())
+
+
 def test_rest_discovery_and_message_history():
     async def scenario():
         async with DebugDiscordMock(bot_token=TOKEN) as mock, session() as client:

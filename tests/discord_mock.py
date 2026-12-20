@@ -145,12 +145,13 @@ class DebugDiscordMock:
 
     @web.middleware
     async def _auth_and_log(self, request: web.Request, handler):
-        if not request.path.startswith("/_debug/"):
+        debug = request.path.startswith("/_debug/")
+        if not debug:
             path = request.path
             if "interaction_token" in request.match_info:
                 path = f"/api/v10/interactions/{request.match_info['interaction_id']}/[redacted]/callback"
             self._requests.append({"method": request.method, "path": path})
-        if request.path.startswith("/api/"):
+        if request.path.startswith("/api/") or (debug and self.bot_token is not None):
             scheme, _, token = request.headers.get("Authorization", "").partition(" ")
             if scheme != "Bot" or not token or token.split() != [token] or (
                 self.bot_token is not None and token != self.bot_token
