@@ -777,7 +777,7 @@ def test_opencodex_plugin_synthesizes_key_from_key_file(
 
     key_file = tmp_path / "opencodex.key"
     key_file.write_text("synthesized-key\n", encoding="utf-8")
-    monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
+    monkeypatch.setenv("HERMES_OPENCODEX_KEY", "")
     monkeypatch.setenv("HERMES_OPENCODEX_KEY_FILE", str(key_file))
 
     providers_mod = types.ModuleType("providers")
