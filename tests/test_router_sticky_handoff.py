@@ -313,7 +313,7 @@ class _Context:
     def __init__(self) -> None:
         self.hooks: dict[str, list] = {}
 
-    def register_hook(self, hook_name, callback) -> None:
+    def register_hook(self, hook_name, callback, **options) -> None:
         self.hooks.setdefault(hook_name, []).append(callback)
 
 

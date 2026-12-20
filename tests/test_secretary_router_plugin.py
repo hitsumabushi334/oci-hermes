@@ -19,7 +19,7 @@ class _Context:
     def register_tool(self, **kwargs) -> None:  # pragma: no cover - router registers no tools
         raise AssertionError("router plugin must not register tools")
 
-    def register_hook(self, hook_name, callback) -> None:
+    def register_hook(self, hook_name, callback, **options) -> None:
         self.hooks.setdefault(hook_name, []).append(callback)
 
 

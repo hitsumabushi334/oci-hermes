@@ -409,7 +409,7 @@ class _Harness:
 
         self.plugin.register(
             SimpleNamespace(
-                register_hook=lambda name, cb: hooks.setdefault(name, []).append(cb),
+                register_hook=lambda name, cb, **options: hooks.setdefault(name, []).append(cb),
                 register_tool=register_tool,
                 register_platform_handler=lambda platform, factory: self.platform_handlers.setdefault(
                     platform, []

@@ -52,9 +52,12 @@ def test_general_gateway_delivery(monkeypatch, tmp_path, filename, payload):
     monkeypatch.setitem(sys.modules, "gateway.session_context", context)
     plugin = load_plugin("secretary_router")
     message = f"MEDIA:artifact-store://{artifact_id}\nMEDIA:/etc/passwd"
-    assert plugin._transform_llm_output(response_text=message, platform="gateway", session_id="session") == (
-        f"MEDIA:{path}"
-    )
+    hooks = {}
+    plugin.register(SimpleNamespace(register_hook=lambda name, cb, **options: hooks.update({name: (cb, options)})))
+    transform, options = hooks["transform_llm_output"]
+    assert options == {"hold_stream": True}
+    assert transform(response_text=message, platform="discord", session_id="session") == f"MEDIA:{path}"
+    assert transform(response_text="ordinary reply", platform="discord", session_id="session") is None
     assert "配信できませんでした" in plugin._transform_llm_output(
         response_text=message, platform="gateway", session_id="different",
     )
