@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import base64
+import json
 import os
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 from test_secretary_artifacts import (
@@ -28,97 +29,75 @@ def docker_run(artifact_tools, monkeypatch):
     return plugin, call, control
 
 
-def _mount(argv, name):
-    return Path(next(value.split(":", 1)[0] for value in argv if f":/workspace/{name}:" in value))
+def _envelope(files=(), *, exit_code=0, stdout="", stderr=""):
+    return json.dumps({
+        "exit_code": exit_code, "stdout": stdout, "stderr": stderr,
+        "files": [{"name": name, "content_b64": base64.b64encode(data).decode()} for name, data in files],
+    }).encode()
 
 
 def test_sandbox_fixed_isolation_and_successful_ingestion(docker_run, monkeypatch, tmp_path):
     plugin, call, control = docker_run
     invocations = []
 
-    def execute(docker, env, argv, name, out_fd, timeout):
+    def execute(argv, env, request, timeout):
         invocations.append(argv)
-        source = _mount(argv, "in")
-        output = _mount(argv, "out")
-        assert source.parent == output.parent
-        assert not source.is_relative_to(tmp_path)
-        assert (source / "script.py").stat().st_mode & 0o777 == 0o444
-        assert (source / "script.py").read_text() == "pass"
+        assert json.loads(request) == {"code": "pass"}
         assert env == {"PATH": os.defpath}
         assert timeout == 120
-        (output / "表.csv").write_text("name,amount\nx,12")
-        (output / "plot.png").write_bytes(plugin._PNG_MAGIC + b"png fixture")
-        return 0, "ok", ""
+        return _envelope([("表.csv", b"name,amount\nx,12"), ("plot.png", plugin._PNG_MAGIC)], stdout="ok")
 
     monkeypatch.setattr(plugin, "_execute_sandbox", execute)
     result = call("run_general_python_sandbox", {"code": "pass"})
     assert result["success"] and result["stdout"] == "ok"
     argv, = invocations
     assert {
-        "--rm", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+        "-i", "--rm", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
         "--pids-limit=64", "--memory=512m", "--cpus=1.0", "--user=65534:65534", "--pull=never",
+        "--tmpfs=/workspace/out:rw,noexec,nosuid,nodev,size=20m,mode=1777",
     } <= set(argv)
-    assert argv.count("-v") == 2
-    assert argv[-4:] == ["--entrypoint", "python3", "sha256:" + "a" * 64, "/workspace/in/script.py"]
+    assert "-v" not in argv and "--mount" not in argv
+    assert argv[-7:-5] == ["-I", "-c"]
     assert control[0][0] == "info"
-    assert not _mount(argv, "out").parent.exists()
     artifacts = {artifact["filename"]: artifact for artifact in result["artifacts"]}
-    for name, payload in {"表.csv": b"name,amount\r\nx,12\r\n", "plot.png": plugin._PNG_MAGIC + b"png fixture"}.items():
+    for name, payload in {"表.csv": b"name,amount\r\nx,12\r\n", "plot.png": plugin._PNG_MAGIC}.items():
         record = artifacts[name]
         assert (tmp_path / "general" / record["artifact_id"] / name).read_bytes() == payload
 
 
 @pytest.mark.parametrize("invalid", [
-    "symlink", "hardlink", "directory", "fifo", "hidden", "extension", "png", "binary", "secret",
-    "file_size", "total_size", "count",
+    "traversal", "hidden", "extension", "png", "binary", "secret", "file_size", "total_size", "count", "envelope",
 ])
 def test_sandbox_rejects_entire_invalid_batch(docker_run, monkeypatch, tmp_path, invalid):
-    plugin, call, _ = docker_run
-    workspaces = []
-
-    def execute(docker, env, argv, name, out_fd, timeout):
-        output = _mount(argv, "out")
-        workspaces.append(output.parent)
-        good = output / "a.txt"
-        good.write_text("valid")
-        bad = output / "bad.txt"
-        if invalid == "symlink":
-            bad.symlink_to(good)
-        elif invalid == "hardlink":
-            bad.hardlink_to(good)
-        elif invalid == "directory":
-            bad.mkdir()
-        elif invalid == "fifo":
-            os.mkfifo(bad)
-        elif invalid == "hidden":
-            (output / ".env").write_text("x")
-        elif invalid == "extension":
-            (output / "bad.html").write_text("x")
-        elif invalid == "png":
-            (output / "bad.png").write_text("not an image")
-        elif invalid == "binary":
-            bad.write_bytes(b"\xff")
-        elif invalid == "secret":
-            bad.write_text("DISCORD_BOT_TOKEN=example")
-        else:
-            count = {"file_size": 1, "total_size": 2, "count": 4}[invalid]
-            for index in range(count):
-                with (output / f"{index}.txt").open("wb") as stream:
-                    stream.truncate(plugin._MAX_FILE + (invalid == "file_size"))
-        return 0, "", ""
-
-    monkeypatch.setattr(plugin, "_execute_sandbox", execute)
+    plugin, call, control = docker_run
+    bad = {
+        "traversal": ("a/b.txt", b"x"), "hidden": (".env", b"x"), "extension": ("bad.html", b"x"),
+        "png": ("bad.png", b"not an image"), "binary": ("bad.txt", b"\xff"),
+        "secret": ("bad.txt", b"DISCORD_BOT_TOKEN=example"),
+    }
+    if invalid == "envelope":
+        envelope = b"not an envelope"
+    elif invalid in bad:
+        envelope = _envelope([("good.txt", b"valid"), bad[invalid]])
+    else:
+        monkeypatch.setattr(plugin, "_MAX_FILE", 12)
+        monkeypatch.setattr(plugin, "_MAX_OUTPUT_TOTAL", 24)
+        count = {"file_size": 1, "total_size": 2, "count": 4}[invalid]
+        envelope = _envelope([
+            ("good.txt", b"valid"), *[(f"{i}.txt", b"x" * (12 + (invalid == "file_size"))) for i in range(count)],
+        ])
+    monkeypatch.setattr(plugin, "_execute_sandbox", lambda *args: envelope)
     result = call("run_general_python_sandbox", {"code": "pass", "timeout_seconds": 10})
     assert result["error"] in {"sandbox_output_invalid", "sandbox_output_limit"}
     assert not (tmp_path / "registry.db").exists()
-    assert not workspaces[0].exists()
+    assert control[-1][:2] == ("rm", "-f")
 
 
 def test_sandbox_empty_and_failed_execution(docker_run, monkeypatch, tmp_path):
     plugin, call, _ = docker_run
-    monkeypatch.setattr(plugin, "_execute_sandbox", lambda *args: (0, "", ""))
+    monkeypatch.setattr(plugin, "_execute_sandbox", lambda *args: _envelope())
     assert call("run_general_python_sandbox", {"code": "pass"})["artifacts"] == []
-    monkeypatch.setattr(plugin, "_execute_sandbox", lambda *args: (7, "", "error"))
+    monkeypatch.setattr(plugin, "_execute_sandbox", lambda *args: _envelope(exit_code=7, stderr="error"))
     failed = call("run_general_python_sandbox", {"code": "pass"})
     assert failed["error"] == "sandbox_execution_failed" and failed["exit_code"] == 7
     assert not (tmp_path / "registry.db").exists()
@@ -179,7 +158,6 @@ def test_sandbox_timeout_reaps_named_container(docker_run, monkeypatch):
     assert call("run_general_python_sandbox", {"code": "pass", "timeout_seconds": 1})["error"] == "sandbox_timeout"
     argv, = invocations
     assert control[-1] == ("rm", "-f", argv[argv.index("--name") + 1])
-    assert not _mount(argv, "out").parent.exists()
 
 
 def test_sandbox_stream_redaction_and_truncation(docker_run):
@@ -217,3 +195,7 @@ print('calculated')
     assert result["stdout"] == "calculated\n"
     artifact, = result["artifacts"]
     assert (tmp_path / "general" / artifact["artifact_id"] / "result.csv").read_bytes() == b"total,6\r\n"
+    rejected = call("run_general_python_sandbox", {"code": "import os; os.symlink('/tmp', 'link.txt')"})
+    assert rejected["error"] == "sandbox_output_invalid"
+    rejected = call("run_general_python_sandbox", {"code": "import os; os.mkdir('directory')"})
+    assert rejected["error"] == "sandbox_output_invalid"

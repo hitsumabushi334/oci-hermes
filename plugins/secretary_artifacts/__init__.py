@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Artifact identity and General-owned creation bounded to ARTIFACT_ROOT."""
 
+import base64
 import csv
 import hashlib
 import json
@@ -11,9 +12,7 @@ import re
 import selectors
 import shutil
 import sqlite3
-import stat
 import subprocess
-import tempfile
 import time
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -490,61 +489,53 @@ def _sandbox_docker() -> tuple[list[str], dict[str, str], str]:
     return command, env, image_id
 
 
-def _sandbox_argv(
-    docker: list[str], image: str, name: str, source: Path, output: Path,
-) -> list[str]:
+def _sandbox_argv(docker: list[str], image: str, name: str) -> list[str]:
     pids = _bounded_setting("GENERAL_SANDBOX_PIDS_LIMIT", 64, 256)
     memory = _bounded_setting("GENERAL_SANDBOX_MEMORY_MIB", 512, 1024)
     cpus = os.getenv("GENERAL_SANDBOX_CPUS", "1.0")
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", cpus) or not 0.1 <= float(cpus) <= 2.0:
         raise ValueError("GENERAL_SANDBOX_CPUS is outside its permitted range")
+    runner = Path(__file__).with_name("sandbox_runner.py").read_text(encoding="utf-8")
+    quota = (_MAX_OUTPUT_TOTAL + _MIB - 1) // _MIB
     return [
-        *docker, "run", "--rm", "--name", name, "--pull=never", "--log-driver=none",
+        *docker, "run", "-i", "--rm", "--name", name, "--pull=never", "--log-driver=none",
         "--network=none", "--read-only", "--cap-drop=ALL",
         "--security-opt=no-new-privileges:true", f"--pids-limit={pids}",
         f"--memory={memory}m", f"--memory-swap={memory}m", f"--cpus={cpus}",
         "--user=65534:65534", f"--ulimit=fsize={_MAX_FILE}:{_MAX_FILE}",
         "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m",
-        "-v", f"{source}:/workspace/in:ro", "-v", f"{output}:/workspace/out:rw",
+        f"--tmpfs=/workspace/out:rw,noexec,nosuid,nodev,size={quota}m,mode=1777",
         "-w", "/workspace/out",
         "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp", "-e", "MPLCONFIGDIR=/tmp",
-        "--entrypoint", "python3", image, "/workspace/in/script.py",
+        "--entrypoint", "python3", image, "-I", "-c", runner,
+        *map(str, (_MAX_OUTPUT_FILES, _MAX_FILE, _MAX_OUTPUT_TOTAL, _MAX_STREAM)),
     ]
 
 
-def _output_names(out_fd: int) -> list[str]:
-    names = []
-    total = 0
-    with os.scandir(out_fd) as entries:
-        for entry in entries:
-            names.append(entry.name)
-            if len(names) > _MAX_OUTPUT_FILES:
-                raise _SandboxError("sandbox_output_limit")
-            info = entry.stat(follow_symlinks=False)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise _SandboxError("sandbox_output_invalid")
-            total += info.st_size
-            if info.st_size > _MAX_FILE or total > _MAX_OUTPUT_TOTAL:
-                raise _SandboxError("sandbox_output_limit")
-    return names
-
-
-def _sandbox_output(out_fd: int) -> list[tuple[str, str, bytes]]:
+def _sandbox_output(files: Any) -> list[tuple[str, str, bytes]]:
+    if not isinstance(files, list):
+        raise _SandboxError("sandbox_output_invalid")
+    if len(files) > _MAX_OUTPUT_FILES:
+        raise _SandboxError("sandbox_output_limit")
     artifacts = []
-    total = 0
-    for name in sorted(_output_names(out_fd)):
-        filename, mime_type = _filename(name, allow_png=True)
-        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-        with os.fdopen(os.open(filename, flags, dir_fd=out_fd), "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise _SandboxError("sandbox_output_invalid")
-            payload = stream.read(_MAX_FILE + 1)
-            current = os.fstat(stream.fileno())
-            if (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (
-                current.st_size, current.st_mtime_ns, current.st_ctime_ns,
-            ) or len(payload) != info.st_size:
-                raise _SandboxError("sandbox_output_invalid")
+    names: set[str] = set()
+    raw_total = total = 0
+    for item in files:
+        if not isinstance(item, dict) or item.keys() != {"name", "content_b64"}:
+            raise _SandboxError("sandbox_output_invalid")
+        filename, mime_type = _filename(item["name"], allow_png=True)
+        if filename in names:
+            raise _SandboxError("sandbox_output_invalid")
+        names.add(filename)
+        encoded = item["content_b64"]
+        if not isinstance(encoded, str):
+            raise _SandboxError("sandbox_output_invalid")
+        if len(encoded) > 4 * ((_MAX_FILE + 2) // 3):
+            raise _SandboxError("sandbox_output_limit")
+        payload = base64.b64decode(encoded, validate=True)
+        raw_total += len(payload)
+        if len(payload) > _MAX_FILE or raw_total > _MAX_OUTPUT_TOTAL:
+            raise _SandboxError("sandbox_output_limit")
         if mime_type == "image/png":
             if not payload.startswith(_PNG_MAGIC):
                 raise _SandboxError("sandbox_output_invalid")
@@ -564,59 +555,56 @@ def _safe_stream(captured: bytearray, truncated: bool) -> str:
     return "[REDACTED]" if sensitive_artifact_text(text) else text[:_MAX_STREAM]
 
 
-def _sandbox_capture(
-    proc: subprocess.Popen[bytes], out_fd: int, deadline: float,
-) -> tuple[int, str, str]:
-    captured = [bytearray(), bytearray()]
-    truncated = [False, False]
+def _sandbox_capture(proc: subprocess.Popen[bytes], request: bytes, deadline: float) -> bytearray:
+    envelope = bytearray()
+    max_envelope = 4 * ((_MAX_OUTPUT_TOTAL + 2) // 3) + 12 * _MAX_STREAM + 8192
     with selectors.DefaultSelector() as poller:
-        for index, stream in enumerate((proc.stdout, proc.stderr)):
-            if stream is None:
-                raise _SandboxError("sandbox_execution_failed")
-            poller.register(stream, selectors.EVENT_READ, index)
+        if proc.stdin is None or proc.stdout is None:
+            raise _SandboxError("sandbox_execution_failed")
+        pending = memoryview(request)
+        for stream, event in ((proc.stdin, selectors.EVENT_WRITE), (proc.stdout, selectors.EVENT_READ)):
+            os.set_blocking(stream.fileno(), False)
+            poller.register(stream, event)
         while poller.get_map() or proc.poll() is None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise _SandboxError("sandbox_timeout")
-            if poller.get_map():
-                for key, _ in poller.select(min(0.1, remaining)):
+            if not poller.get_map():
+                time.sleep(min(0.1, remaining))
+                continue
+            for key, event in poller.select(min(0.1, remaining)):
+                if event == selectors.EVENT_WRITE:
+                    pending = pending[os.write(key.fd, pending):]
+                    if not pending:
+                        poller.unregister(key.fileobj)
+                        proc.stdin.close()
+                else:
                     chunk = os.read(key.fd, 16384)
                     if not chunk:
                         poller.unregister(key.fileobj)
-                        continue
-                    index = key.data
-                    room = _MAX_STREAM - len(captured[index])
-                    captured[index].extend(chunk[:room])
-                    truncated[index] |= len(chunk) > room
-            else:
-                time.sleep(min(0.1, remaining))
-            try:
-                _output_names(out_fd)
-            except FileNotFoundError:
-                continue
-    return proc.wait(), _safe_stream(captured[0], truncated[0]), _safe_stream(captured[1], truncated[1])
+                    elif len(envelope) + len(chunk) > max_envelope:
+                        raise _SandboxError("sandbox_output_limit")
+                    else:
+                        envelope.extend(chunk)
+    if proc.wait():
+        raise _SandboxError("sandbox_execution_failed")
+    return envelope
 
 
-def _execute_sandbox(
-    docker: list[str], env: dict[str, str], argv: list[str], name: str, out_fd: int, timeout: int,
-) -> tuple[int, str, str]:
+def _execute_sandbox(argv: list[str], env: dict[str, str], request: bytes, timeout: int) -> bytearray:
     deadline = time.monotonic() + timeout
     try:
         with subprocess.Popen(
-            argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         ) as proc:
             try:
-                return _sandbox_capture(proc, out_fd, deadline)
+                return _sandbox_capture(proc, request, deadline)
             except BaseException:
                 if proc.poll() is None:
                     proc.kill()
                 proc.wait()
-                try:
-                    _docker_control(docker, "rm", "-f", name, env=env)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
                 raise
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         raise _SandboxError("sandbox_execution_failed") from exc
 
 
@@ -632,34 +620,37 @@ def _run_sandbox(args: dict[str, Any], owner: tuple[str, str, str]) -> str:
     if sensitive_artifact_text(code):
         raise ValueError("sandbox code has sensitive text")
     docker, env, image = _sandbox_docker()
-    scratch_root = Path(tempfile.gettempdir()).resolve()
-    if scratch_root.is_relative_to(_root()):
-        raise ValueError("sandbox scratch must be outside ARTIFACT_ROOT")
-    with tempfile.TemporaryDirectory(prefix="general-sandbox-", dir=scratch_root) as scratch:
-        source = Path(scratch) / "in"
-        output = Path(scratch) / "out"
-        source.mkdir(mode=0o755)
-        output.mkdir()
-        output.chmod(0o777)
-        script = source / "script.py"
-        script.write_bytes(code.encode("utf-8"))
-        script.chmod(0o444)
-        name = f"general-sandbox-{uuid4().hex}"
-        argv = _sandbox_argv(docker, image, name, source, output)
-        out_fd = os.open(output, _DIRECTORY_FLAGS)
+    name = f"general-sandbox-{uuid4().hex}"
+    argv = _sandbox_argv(docker, image, name)
+    try:
+        envelope = _execute_sandbox(argv, env, json.dumps({"code": code}).encode("ascii"), timeout)
         try:
-            exit_code, stdout, stderr = _execute_sandbox(docker, env, argv, name, out_fd, timeout)
+            result = json.loads(envelope)
+            if not isinstance(result, dict) or type(result.get("exit_code")) is not int:
+                raise ValueError("invalid sandbox envelope")
+            stdout, stderr = (
+                _safe_stream(bytearray(result[key], "utf-8"), len(result[key].encode("utf-8")) > _MAX_STREAM)
+                for key in ("stdout", "stderr")
+            )
+            exit_code = result["exit_code"]
             if exit_code:
                 raise _SandboxError("sandbox_execution_failed", exit_code=exit_code, stdout=stdout, stderr=stderr)
-            try:
-                files = _sandbox_output(out_fd)
-            except _SandboxError:
-                raise
-            except (OSError, ValueError, csv.Error, RecursionError) as exc:
-                raise _SandboxError("sandbox_output_invalid") from exc
-        finally:
-            os.close(out_fd)
-    artifacts = _store_general(files, owner)
+            if "error" in result:
+                raise _SandboxError(
+                    "sandbox_output_limit" if result["error"] == "sandbox_output_limit" else "sandbox_output_invalid"
+                )
+            files = _sandbox_output(result["files"])
+        except _SandboxError:
+            raise
+        except (KeyError, TypeError, ValueError, csv.Error, RecursionError) as exc:
+            raise _SandboxError("sandbox_output_invalid") from exc
+        artifacts = _store_general(files, owner)
+    except BaseException:
+        try:
+            _docker_control(docker, "rm", "-f", name, env=env)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        raise
     return tool_result({
         "success": True, "status": "completed", "exit_code": 0,
         "stdout": stdout, "stderr": stderr, "artifacts": artifacts,
