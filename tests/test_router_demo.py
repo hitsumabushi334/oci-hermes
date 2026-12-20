@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -517,7 +518,29 @@ def test_dst_newer_turn_prevents_inflight_patch_from_overwriting_memory(monkeypa
     assert version == 1 and memory["current_goal"] == "new"
 
 
-@pytest.mark.parametrize("protected", ["reply", "history", "tool", "secret"])
+def test_general_dst_requires_the_bound_actor_in_a_shared_thread(monkeypatch):
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    plugin = load_plugin("secretary_router")
+    plugin.configure(decider=lambda *_, **__: decision("general"))
+    event = hook_event("同じ入力")
+    plugin._post_gateway_admission(**event)
+    event["source"]["user_id"] = "other-owner"
+    plugin._post_gateway_admission(**event)
+    calls = []
+    monkeypatch.setattr(plugin, "_schedule_extraction", lambda *args, **__: calls.append(args))
+    plugin._post_llm_call(user_message="同じ入力", assistant_response="未特定の回答")
+    assert calls == []
+    monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(
+        bound_session_key=lambda: event["session_key"],
+        bound_session_env=lambda _: LANE[0],
+    ))
+    plugin._post_llm_call(user_message="同じ入力", assistant_response="本人への回答")
+    [(turn, reply, facts)] = calls
+    assert turn.ticket.lane == LANE
+    assert reply == "本人への回答" and facts == []
+
+
+@pytest.mark.parametrize("protected", ["reply", "history", "tool", "secret", "media"])
 def test_dst_blocks_protected_context_and_keeps_prior_database_state(monkeypatch, protected):
     plugin = load_plugin("secretary_router")
     calls = []
@@ -532,7 +555,9 @@ def test_dst_blocks_protected_context_and_keeps_prior_database_state(monkeypatch
     with ThreadPoolExecutor(max_workers=1) as worker:
         monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
         plugin._schedule_extraction(
-            turn, "RESTRICTED reply" if protected == "reply" else "reply",
+            turn, {
+                "reply": "RESTRICTED reply", "media": "reply\nMEDIA:/local/attachment.pdf",
+            }.get(protected, "reply"),
             [{"title": "RESTRICTED tool"}] if protected == "tool" else [],
         )
     assert calls == []

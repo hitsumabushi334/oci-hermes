@@ -195,7 +195,7 @@ General チャンネルの振り分けには既定で Gemini Decisions API（`ge
 対話状態（DST）の抽出には `config/models.yml` の `service_models.dst` を使い、既定は OpenCode Go の `hy4-flash` です。振り分けモデルとは別です。
 `gateway.env` の `OPENCODE_GO_API_KEY` が設定されている場合、担当の回答が確定した後、同じ利用者・スレッドの Working Memory、直近の履歴、最新の発言、回答、許可されたカレンダー結果の要約、JST の受信日時と曜日を送ります。履歴は `config/router.yml` の `history_messages` 件、合計 `handoff_max_chars` 文字までです。振り分けや Discord の返信はモデルを待ちません。
 モデルは [汎用スキーマ](../../schemas/working-memory.schema.json) の `entities`、`relations`、`focus`、`current_goal` に対する RFC 6902 JSON Patch のみを返します。スキーマ、日時形式、ID 参照を検証し、不正なパッチや競合した更新は破棄します。キーなし・通信失敗時の正規表現は、面接デモのローカルな日付・社名補完にだけ使い、Working Memory は更新しません。
-`RESTRICTED` または資格情報の形式が検出された対話は DST モデルへ送信しません。ツールの生出力、内部 ID、予定の詳細メモも送信しません。Working Memory は権限を絞った SQLite（既定: `${HERMES_HOME}/secretary_router/working-memory.db`、`SECRETARY_ROUTER_STATE_DB` 指定時はそのパスに `.dst` を追加）に保存します。どちらの環境変数もない場合はプロセス内だけに保持します。
+`RESTRICTED`、資格情報の形式、または添付ファイル用の指示が検出された入力は DST モデルへ送信しません。ツールの生出力、内部 ID、予定の詳細メモも送信しません。Working Memory は権限を絞った SQLite（既定: `${HERMES_HOME}/secretary_router/working-memory.db`、`SECRETARY_ROUTER_STATE_DB` 指定時はそのパスに `.dst` を追加）に保存します。どちらの環境変数もない場合はプロセス内だけに保持します。
 General は Discord で本人と Bot のみに公開し、`DISCORD_FREE_RESPONSE_CHANNELS` には General の ID だけを指定します。
 `HERMES_TIMEZONE=Asia/Tokyo` とし、既存の読み取り用カレンダーを使う場合も架空の予定を用意します。
 未設定の場合は `CALENDAR_PROVIDER=fake`、`CALENDAR_OWNER_ID`、`CALENDAR_FAKE_FIXTURE_PATH` を設定します。

@@ -336,7 +336,9 @@ class TurnEntry:
             self.record(text)
 
     def record(self, text: str) -> None:
-        self.restricted = dst.is_restricted(text) or (self.lane is not None and contains_secret_text(text))
+        self.restricted = dst.is_restricted(text) or (
+            self.lane is not None and (contains_secret_text(text) or contains_media_directive(text))
+        )
         self.text = text[: self.max_chars]
         self.expect = None
         self.hint = None
@@ -1135,6 +1137,7 @@ def _schedule_extraction(
     texts = (message, reply, *(value for row in tool_results for value in row.values()))
     if restricted or any(dst.is_restricted(text) or contains_secret_text(text) for text in texts):
         _DST.restrict(ticket.lane)
+    has_media = contains_media_directive(message) or contains_media_directive(reply)
     if not _EXTRACTION_SLOTS.acquire(blocking=False):
         return
     raw_path = os.environ.get(STATE_DB_ENV, "").strip()
@@ -1145,7 +1148,10 @@ def _schedule_extraction(
         try:
             if not _DST.is_current(ticket):
                 return
-            if turn.history is None or previous.contains_restricted or _DST.snapshot(ticket.lane).contains_restricted:
+            if (
+                has_media or turn.history is None or previous.contains_restricted
+                or _DST.snapshot(ticket.lane).contains_restricted
+            ):
                 _DST.apply_user(ticket, dst.extract_user_patch(message, ticket.received_at))
                 return
             _extract_working_memory(turn, reply, tool_results, path)
@@ -1282,27 +1288,33 @@ def _post_gateway_admission(
     return None
 
 
-def _general_slot(user_message: str) -> TurnEntry | None:
+def _general_slot(
+    user_message: str, *, session_key: str = "", actor: str | None = None,
+) -> TurnEntry | None:
     """Caller holds ``_STATE_LOCK``.  The newest waiting General entry of exactly one lane.
 
-    ``post_llm_call`` carries no chat or thread id, so the lane is found by the
-    text General was given; an exact match wins over one inside a gateway prefix.
+    The bound gateway session and actor narrow the search when available. An
+    exact text match wins over one inside a gateway prefix.
     Text waited for in more than one lane is ambiguous and is not recorded.
     """
-    exact: dict[tuple[str, str, str], TurnEntry] = {}
-    contained: dict[tuple[str, str, str], TurnEntry] = {}
+    exact: list[tuple[tuple[str, str, str], TurnEntry]] = []
+    contained: list[tuple[tuple[str, str, str], TurnEntry]] = []
     for key, state in _THREADS.items():
+        if session_key and session_key != key[2]:
+            continue
         for entry in state.transcript:
             if entry.expect is None:
                 continue
+            if entry.lane is not None and actor is not None and actor != entry.lane[0]:
+                continue
             if entry.expect == user_message:
-                exact[key] = entry
+                exact.append((key, entry))
             elif entry.expect in user_message:
-                contained[key] = entry
+                contained.append((key, entry))
     matches = exact or contained
-    if len(matches) != 1:
+    if len({(key, entry.lane) for key, entry in matches}) != 1:
         return None
-    return next(iter(matches.values()))
+    return matches[-1][1]
 
 
 def _pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
@@ -1335,8 +1347,17 @@ def _post_llm_call(**kwargs: Any) -> None:
         # Empty or an intentional [SILENT]: the gateway sends nothing to the user.
         if response.strip() in ("", "[SILENT]"):
             return None
+        session_key, actor = "", None
+        if demo_enabled():
+            try:
+                session_context = importlib.import_module("gateway.session_context")
+            except ImportError:
+                pass
+            else:
+                session_key = session_context.bound_session_key()
+                actor = session_context.bound_session_env("HERMES_SESSION_ACTOR_ID") if session_key else ""
         with _STATE_LOCK:
-            slot = _general_slot(user_message)
+            slot = _general_slot(user_message, session_key=session_key, actor=actor)
             dialogue = slot.dialogue if slot is not None else None
             if slot is not None:
                 slot.record(response)
