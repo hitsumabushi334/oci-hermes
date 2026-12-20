@@ -189,6 +189,42 @@ def test_unknown_or_empty_provider_fails_closed(provider: str) -> None:
         normalize_model_provider(provider)
 
 
+@pytest.mark.parametrize("profile_id", ["researcher", "calendar"])
+def test_deepseek_profile_resolves_explicit_opencode_go_route(profile_id: str) -> None:
+    block = resolve_model_block(profile_id)
+    assert block == {
+        "default": "deepseek-v4.1-flash",
+        "provider": "opencode-go",
+        "base_url": "https://opencode.ai/zen/go/v1",
+        "api_mode": "chat_completions",
+    }
+    assert render_profile_configs(_settings())[profile_id]["model"] == block
+    policy = effective_model_policy(profile_id)
+    assert policy["default_alias"] in policy["selectable_aliases"]
+
+
+def test_general_renders_opus_via_claude_subscription_without_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    provider = "claude-subscription-directsdk-experimental"
+    provider_config = runtime_config.load_models_doc()["providers"][provider]
+    assert provider_config["plugin_name"] == provider
+    assert provider_config["auth_type"] == "external_process"
+    assert "api_key_env" not in provider_config
+    block = resolve_model_block("general")
+    assert block == {
+        "default": "claude-opus-5-5",
+        "provider": provider,
+        "base_url": f"process://{provider}",
+        "api_mode": "chat_completions",
+    }
+    assert render_gateway_config(_settings())["model"] == block
+    assert render_profile_configs(_settings())["general"]["model"] == block
+    policy = effective_model_policy("general")
+    assert policy["default_alias"] in policy["selectable_aliases"]
+
+
 def test_registry_base_url_change_propagates_to_all_opencodex_profiles(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

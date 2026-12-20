@@ -16,16 +16,18 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from registry_fixtures import TRAVEL, copy_design_root  # noqa: E402
+from runtime import config, preflight
 from runtime.control_plane import ControlPlane, ControlPlaneError  # noqa: E402
 from runtime.registry import POLICY_PROFILES, PROFILES, plan_discord_channel, plan_registry  # noqa: E402
 from runtime.registry_applier import (  # noqa: E402
     DiscordChannelClient,
     apply_request,
     enqueue_request,
-    refresh_managed_profile_pins,
+    refresh_managed_profile_metadata,
 )
 
 APPROVAL = {"approver": "ops-lead", "plan_id": "plan_" + "a" * 32}
+RELEASE_PROFILES = Path(__file__).resolve().parents[1] / PROFILES
 
 
 class _Discord:
@@ -211,7 +213,7 @@ def test_install_script_preserves_registry_managed_files() -> None:
     script = (Path(__file__).parents[1] / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
 
     assert ".registry-managed" in script
-    assert "refresh_managed_profile_pins(Path.cwd())" in script
+    assert "refresh_managed_profile_metadata(Path.cwd(), Path(sys.argv[1]))" in script
     assert "hermes-secretary-registry-applier.path" in script
 
 
@@ -244,13 +246,51 @@ def test_refresh_managed_profile_pins_preserves_registration(root: Path, tmp_pat
         with pytest.raises(ControlPlaneError, match=r"config/profiles\.yml\.hermes\.version"):
             plane.preview(operation, candidate)
 
-    refresh_managed_profile_pins(root)
+    refresh_managed_profile_metadata(root, RELEASE_PROFILES)
 
     for relative, document in original_docs.items():
         assert yaml.safe_load((root / relative).read_text(encoding="utf-8")) == document
     assert manifest.read_bytes() == managed
     for operation, candidate in candidates.items():
         assert plane.preview(operation, candidate)["status"] == "preview"
+
+
+@pytest.mark.parametrize(
+    ("old_providers", "blocked_profile"),
+    [
+        (["cursor", "opencodex"], "general"),
+        (["cursor", "opencodex", "claude-subscription-directsdk-experimental"], "calendar"),
+    ],
+)
+def test_managed_provider_allowlist_refresh_unblocks_preflight(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    old_providers: list[str], blocked_profile: str,
+) -> None:
+    request = enqueue_request(plan_registry(root, TRAVEL), tmp_path / "spool", approval=APPROVAL)
+    assert _run(root, request)["status"] == "applied"
+    path = root / PROFILES
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["profile_defaults"]["allowed_model_providers"] = old_providers
+    document["profiles"]["travel"]["allowed_model_providers"] = old_providers
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setattr(config, "CONFIG_DIR", root / "config")
+    monkeypatch.setattr(preflight, "_CONFIG_DIR", root / "config")
+    with pytest.raises(preflight.PreflightError, match=f"{blocked_profile} does not allow model provider"):
+        preflight._validate_model_registry()
+
+    refresh_managed_profile_metadata(root, RELEASE_PROFILES)
+
+    count, _, providers = preflight._validate_model_registry()
+    assert count == len(document["profiles"])
+    assert "claude-subscription-directsdk-experimental" in providers
+    assert "opencode-go" in providers
+    current = yaml.safe_load(path.read_text(encoding="utf-8"))
+    allowed = current["profile_defaults"]["allowed_model_providers"]
+    assert current["profiles"]["travel"] == {
+        **document["profiles"]["travel"], "allowed_model_providers": allowed,
+    }
+    plane = ControlPlane(registry_root=root, audit_db=tmp_path / "audit.db")
+    assert plane.preview("registry", {"action": "unregister", "profile_id": "travel"})["status"] == "preview"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires Unix ownership, file modes and umask")
@@ -271,7 +311,7 @@ def test_refresh_managed_profile_pins_preserves_metadata_and_repairs_root_only_m
 
     previous_umask = os.umask(0o077)
     try:
-        refresh_managed_profile_pins(root)
+        refresh_managed_profile_metadata(root, RELEASE_PROFILES)
     finally:
         os.umask(previous_umask)
 

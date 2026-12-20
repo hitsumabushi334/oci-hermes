@@ -11,6 +11,15 @@ providers:
     auth_type: api_key
     supports_vision: false
     supports_native_tools: true
+  opencode-go:
+    type: hermes_builtin
+    enabled: true
+    base_url: https://opencode.ai/zen/go/v1
+    api_mode: chat_completions
+    api_key_env: OPENCODE_GO_API_KEY
+    auth_type: api_key
+    supports_vision: false
+    supports_native_tools: true
   cursor:
     type: hermes_model_provider_plugin
     enabled: true
@@ -27,7 +36,38 @@ providers:
     - PUBLIC
     - INTERNAL
     - CONFIDENTIAL
+  claude-subscription-directsdk-experimental:
+    type: hermes_model_provider_plugin
+    enabled: true
+    plugin_name: claude-subscription-directsdk-experimental
+    api_mode: chat_completions
+    base_url: process://claude-subscription-directsdk-experimental
+    auth_type: external_process
+    supports_vision: false
+    supports_native_tools: true
 model_aliases:
+  claude-opus-5-5@1:
+    provider_id: claude-subscription-directsdk-experimental
+    upstream_model: claude-opus-5-5
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    - tools
+    certified: false
+  opencode-go-deepseek-v4-1-flash@1:
+    provider_id: opencode-go
+    upstream_model: deepseek-v4.1-flash
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    - tools
+    certified: false
   opencodex-default@1:
     provider_id: opencodex
     upstream_model: gpt-5.6-sol
@@ -82,6 +122,30 @@ profile_model_defaults:
   - cursor-model-*
   interactive_fallback: explicit_user_confirmation
 profile_model_overrides:
+  general:
+    default_alias: claude-opus-5-5@1
+    selectable_aliases:
+    - claude-opus-5-5@1
+    - opencodex-default@1
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+  researcher:
+    default_alias: opencode-go-deepseek-v4-1-flash@1
+    selectable_aliases:
+    - opencode-go-deepseek-v4-1-flash@1
+    - opencodex-default@1
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+  calendar:
+    default_alias: opencode-go-deepseek-v4-1-flash@1
+    selectable_aliases:
+    - opencode-go-deepseek-v4-1-flash@1
+    - opencodex-default@1
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
   bot_admin:
     default_alias: opencodex-default@1
     selectable_aliases:

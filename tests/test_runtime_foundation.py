@@ -16,6 +16,7 @@ from runtime.config import (
     parse_custom_providers,
     render_gateway_config,
     render_profile_configs,
+    resolve_model_block,
     write_configs,
 )
 from runtime.preflight import PreflightError, validate_environment
@@ -183,10 +184,10 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "pi",
     } <= set(profiles)
     assert gateway["model"] == {
-        "default": "gpt-5.6-sol",
-        "provider": "opencodex",
-        "base_url": "http://127.0.0.1:10100/v1",
-        "api_mode": "codex_responses",
+        "default": "claude-opus-5-5",
+        "provider": "claude-subscription-directsdk-experimental",
+        "base_url": "process://claude-subscription-directsdk-experimental",
+        "api_mode": "chat_completions",
     }
     assert profiles["general"]["toolsets"] == [
         "hermes-cli",
@@ -422,10 +423,10 @@ def test_registry_model_provider_defaults_to_general_policy() -> None:
     gateway = render_gateway_config(settings)
     profiles = render_profile_configs(settings)
 
-    assert gateway["model"]["provider"] == "opencodex"
-    assert gateway["model"]["default"] == "gpt-5.6-sol"
-    assert profiles["general"]["model"]["provider"] == "opencodex"
-    assert profiles["calendar"]["model"]["provider"] == "opencodex"
+    assert gateway["model"]["provider"] == "claude-subscription-directsdk-experimental"
+    assert gateway["model"]["default"] == "claude-opus-5-5"
+    assert profiles["general"]["model"]["provider"] == "claude-subscription-directsdk-experimental"
+    assert profiles["calendar"]["model"]["provider"] == "opencode-go"
 
 
 def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> None:
@@ -455,9 +456,7 @@ def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> No
         parsed = yaml.safe_load(
             (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
         )
-        assert parsed["model"]["provider"] == "opencodex"
-        assert parsed["model"]["base_url"] == "http://127.0.0.1:10100/v1"
-        assert parsed["model"]["api_mode"] == "codex_responses"
+        assert parsed["model"] == resolve_model_block(profile_id)
 
 
 def test_write_configs_composes_shared_persona_for_every_installed_soul(tmp_path: Path) -> None:
@@ -506,7 +505,7 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
     researcher_config = tmp_path / "profiles" / "researcher" / "config.yaml"
     assert researcher_config.is_file()
     parsed = yaml.safe_load(researcher_config.read_text(encoding="utf-8"))
-    assert parsed["model"]["provider"] == "opencodex"
+    assert parsed["model"]["provider"] == "opencode-go"
     assert parsed["toolsets"] == [
         "hermes-cli",
         "secretary_time",
@@ -565,7 +564,7 @@ def test_preflight_accepts_service_account_deployment_environment(
     assert result["calendar_credentials"] == "inline_json"
     assert result["cursor_direct"] == "not_required"
     assert result["custom_providers_count"] == 0
-    assert result["model_provider"] == "opencodex"
+    assert result["model_provider"] == "claude-subscription-directsdk-experimental"
 
 
 def _block_authorized_session_import(
@@ -606,6 +605,7 @@ def _base_preflight_env(tmp_path: Path) -> dict[str, str]:
         "DISCORD_CALENDAR_CHANNEL_ID": "calendar-1",
         "HERMES_API_KEY": "hermes-key",
         "GOOGLE_CALENDAR_ID": "primary",
+        "OPENCODE_GO_API_KEY": "go-test-key",
         **_cursor_preflight_files(tmp_path),
     }
 
@@ -643,7 +643,7 @@ def test_preflight_google_provider_requires_authorized_session_import(
         )
 
 
-def test_preflight_opencodex_only_does_not_require_cursor(
+def test_preflight_without_cursor_does_not_require_cursor_credentials(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -660,6 +660,31 @@ def test_preflight_opencodex_only_does_not_require_cursor(
     result = validate_environment(env)
     assert result["cursor_direct"] == "not_required"
     assert "opencodex" in str(result["used_model_providers"])
+    assert "opencode-go" in str(result["used_model_providers"]).split(",")
+    assert "claude-subscription-directsdk-experimental" in str(result["used_model_providers"])
+
+
+@pytest.mark.parametrize("key", ["", "  ", "<opencode-go-key>"])
+def test_preflight_requires_opencode_go_subscription_key_when_used(tmp_path: Path, key: str) -> None:
+    env = {**_base_preflight_env(tmp_path), "CALENDAR_PROVIDER": "fake", "OPENCODE_GO_API_KEY": key}
+    with pytest.raises(PreflightError, match="OPENCODE_GO_API_KEY"):
+        validate_environment(env)
+
+
+def test_preflight_only_requires_the_overridden_model_provider(tmp_path: Path) -> None:
+    env = {
+        **_base_preflight_env(tmp_path),
+        "CALENDAR_PROVIDER": "fake",
+        "HERMES_MODEL_PROVIDER": "opencodex",
+    }
+    del env["OPENCODE_GO_API_KEY"]
+
+    result = validate_environment(env)
+
+    assert result["used_model_providers"] == "opencodex"
+    del env["HERMES_OPENCODEX_KEY"]
+    with pytest.raises(PreflightError, match="HERMES_OPENCODEX_KEY"):
+        validate_environment(env)
 
 
 def test_preflight_missing_opencodex_key_fails_when_opencodex_used(

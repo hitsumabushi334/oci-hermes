@@ -89,6 +89,9 @@ def test_smoke_test_checks_opencodex_responses_canary() -> None:
 
     assert "/v1/responses" in text
     assert "/v1/chat/completions" in text
+    hermes_probe = text.split("/v1/chat/completions", 1)[1].split('hermes_e2e_status="000"', 1)[0]
+    assert r'\"provider\":\"opencodex\"' in hermes_probe
+    assert "${hermes_e2e_body##*.}" in hermes_probe
     assert "Hermes → OpenCodex E2E" in text
     assert "NOT PASS" in text or "not pass" in text.lower()
     assert "max_output_tokens" in text

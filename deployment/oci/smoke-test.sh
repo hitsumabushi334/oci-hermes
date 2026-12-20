@@ -150,6 +150,11 @@ print(
                 for profile_id, values in expected_by_profile.items()
             },
             "opencodex_canary_model": opencodex_canary_model,
+            "opencode_go_models": {
+                profile_id: values["default"]
+                for profile_id, values in expected_by_profile.items()
+                if values["provider"] == "opencode-go"
+            },
         },
         ensure_ascii=False,
     )
@@ -184,15 +189,62 @@ PY
 )
 
 uses_opencodex=0
+uses_opencode_go=0
 uses_cursor=0
+uses_claude_directsdk=0
 for provider_name in "${USED_PROVIDERS[@]}"; do
   if [[ "${provider_name}" == "opencodex" ]]; then
     uses_opencodex=1
   fi
+  if [[ "${provider_name}" == "opencode-go" ]]; then
+    uses_opencode_go=1
+  fi
   if [[ "${provider_name}" == "cursor" ]]; then
     uses_cursor=1
   fi
+  if [[ "${provider_name}" == "claude-subscription-directsdk-experimental" ]]; then
+    uses_claude_directsdk=1
+  fi
 done
+
+claude_directsdk_ready=0
+if [[ "${uses_claude_directsdk}" -eq 1 ]]; then
+  if runuser -u hermes -- env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
+      SMOKE_REGISTRY_JSON="${SMOKE_REGISTRY_JSON}" "${PYTHON_BIN}" - <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+provider_id = "claude-subscription-directsdk-experimental"
+root = Path(os.environ["HERMES_HOME"])
+profiles = json.loads(os.environ["SMOKE_REGISTRY_JSON"])["expected_by_profile"]
+homes = [root / "profiles" / name for name, provider in profiles.items() if provider == provider_id]
+if profiles.get("general") == provider_id:
+    homes.insert(0, root)
+
+for home in homes:
+    result = subprocess.run(
+        [sys.executable, "-c", """
+from providers import get_provider_profile
+
+profile = get_provider_profile("claude-subscription-directsdk-experimental")
+if profile is None:
+    raise SystemExit("Claude DirectSDK plugin not installed")
+status = profile.setup_status(timeout=10)
+raise SystemExit(0 if status.get("logged_in") else 1)
+"""],
+        env={**os.environ, "HERMES_HOME": str(home)},
+        check=False,
+    )
+    if result.returncode:
+        raise SystemExit(f"Claude DirectSDK plugin or Claude Code login not ready in {home}")
+PY
+  then
+    claude_directsdk_ready=1
+  fi
+fi
 
 if [[ "${uses_opencodex}" -eq 1 ]]; then
   OPENCODEX_PLUGIN_DIR="${HERMES_HOME}/plugins/model-providers/opencodex"
@@ -307,7 +359,7 @@ PY
             -X POST "${hermes_base}/v1/chat/completions" \
             -H "Authorization: Bearer ${hermes_api_key}" \
             -H "Content-Type: application/json" \
-            -d "{\"model\":\"${opencodex_canary_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply exactly OK\"}],\"stream\":false,\"max_tokens\":16}"
+            -d "{\"model\":\"${opencodex_canary_model}\",\"provider\":\"opencodex\",\"messages\":[{\"role\":\"user\",\"content\":\"Canary ${hermes_e2e_body##*.}: reply exactly OK\"}],\"stream\":false,\"max_tokens\":16}"
         )" || hermes_e2e_status="000"
         if [[ "${hermes_e2e_status}" =~ ^2 ]] && \
           HERMES_E2E_BODY_FILE="${hermes_e2e_body}" "${PYTHON_BIN}" - <<'PY'
@@ -346,6 +398,33 @@ PY
   fi
 else
   printf 'OpenCodex health skipped (no generated profile uses opencodex).\n'
+fi
+
+opencode_go_ready=0
+if [[ "${uses_opencode_go}" -eq 1 ]]; then
+  mapfile -t go_routes < <(SMOKE_REGISTRY_JSON="${SMOKE_REGISTRY_JSON}" "${PYTHON_BIN}" - <<'PY'
+import json
+import os
+
+for profile, model in json.loads(os.environ["SMOKE_REGISTRY_JSON"])["opencode_go_models"].items():
+    print(f"{profile}\t{model}")
+PY
+  )
+  if [[ "${#go_routes[@]}" -gt 0 ]]; then
+    opencode_go_ready=1
+    for route in "${go_routes[@]}"; do
+      IFS=$'\t' read -r profile model <<< "${route}"
+      if answer="$(runuser -u hermes -- env -u OPENCODE_GO_API_KEY \
+          HERMES_HOME="${HERMES_HOME}/profiles/${profile}" timeout 90 \
+          "${HERMES_BIN}" chat -Q --ignore-rules --provider opencode-go -m "${model}" \
+          -q 'Reply exactly OK' 2>/dev/null)" && [[ "${answer}" == "OK" ]]; then
+        printf 'Hermes → OpenCode Go canary succeeded (%s).\n' "${profile}"
+      else
+        printf 'Hermes → OpenCode Go canary failed (%s) — NOT PASS for deploy-ready.\n' "${profile}" >&2
+        opencode_go_ready=0
+      fi
+    done
+  fi
 fi
 
 cursor_ready=0
@@ -418,7 +497,9 @@ fi
 SMOKE_READY_JSON="$(
   SMOKE_REGISTRY_JSON="${SMOKE_REGISTRY_JSON}" \
   OPENCODEX_READY="${opencodex_ready}" \
+  OPENCODE_GO_READY="${opencode_go_ready}" \
   CURSOR_READY="${cursor_ready}" \
+  CLAUDE_DIRECTSDK_READY="${claude_directsdk_ready}" \
   "${PYTHON_BIN}" - <<'PY'
 import json
 import os
@@ -433,7 +514,11 @@ cursor_ready = os.environ.get("CURSOR_READY", "0") == "1"
 # Provider health is independent and only gates profiles that use that provider.
 provider_status = {
     "opencodex": "ready" if opencodex_ready else "not_ready",
+    "opencode-go": "ready" if os.environ["OPENCODE_GO_READY"] == "1" else "not_ready",
     "cursor": "ready" if cursor_ready else "not_ready",
+    "claude-subscription-directsdk-experimental": (
+        "ready" if os.environ["CLAUDE_DIRECTSDK_READY"] == "1" else "not_ready"
+    ),
 }
 profile_ready = {}
 failures = []
@@ -468,7 +553,7 @@ if failures:
 PY
 )" || {
   printf '%s\n' "${SMOKE_READY_JSON}" >&2
-  echo "provider-specific readiness failed (OpenCodex and Cursor are judged independently)" >&2
+  echo "provider-specific readiness failed (providers are judged independently)" >&2
   exit 1
 }
 

@@ -4,12 +4,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.validate_artifacts import validate_models, validate_opencodex_package
 
 ROOT = Path(__file__).parents[1]
 VALIDATOR = ROOT / "scripts" / "validate_artifacts.py"
+CLAUDE_PROVIDER = "claude-subscription-directsdk-experimental"
+PROVIDER_SET = "{claude-subscription-directsdk-experimental, cursor, opencode-go, opencodex}"
 
 
 def load_models() -> dict:
@@ -69,8 +72,8 @@ def test_cursor_direct_provider_must_keep_hermes_tool_loop(tmp_path: Path) -> No
     assert "hermes_openai_tool_loop" in result.stdout
 
 
-def test_profile_defaults_reject_third_model_provider(tmp_path: Path) -> None:
-    """Break caught: allowed_model_providers gains a third provider beyond cursor/opencodex."""
+def test_profile_defaults_reject_extra_model_provider(tmp_path: Path) -> None:
+    """Break caught: allowed_model_providers gains an unregistered provider."""
     clone = tmp_path / "design"
     shutil.copytree(ROOT, clone)
     profiles_path = clone / "config" / "profiles.yml"
@@ -78,6 +81,8 @@ def test_profile_defaults_reject_third_model_provider(tmp_path: Path) -> None:
     profiles["profile_defaults"]["allowed_model_providers"] = [
         "opencodex",
         "cursor",
+        CLAUDE_PROVIDER,
+        "opencode-go",
         "anthropic",
     ]
     profiles_path.write_text(
@@ -94,11 +99,11 @@ def test_profile_defaults_reject_third_model_provider(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "allowed_model_providers" in result.stdout
-    assert "must equal exactly {cursor, opencodex}" in result.stdout
+    assert f"must equal exactly {PROVIDER_SET}" in result.stdout
 
 
-def test_profile_override_rejects_third_model_provider(tmp_path: Path) -> None:
-    """Break caught: a single profile overrides allowed providers with a third entry."""
+def test_profile_override_rejects_extra_model_provider(tmp_path: Path) -> None:
+    """Break caught: a single profile overrides allowed providers with an unregistered entry."""
     clone = tmp_path / "design"
     shutil.copytree(ROOT, clone)
     profiles_path = clone / "config" / "profiles.yml"
@@ -106,6 +111,8 @@ def test_profile_override_rejects_third_model_provider(tmp_path: Path) -> None:
     profiles["profiles"]["general"]["allowed_model_providers"] = [
         "opencodex",
         "cursor",
+        CLAUDE_PROVIDER,
+        "opencode-go",
         "openai-api",
     ]
     profiles_path.write_text(
@@ -122,11 +129,11 @@ def test_profile_override_rejects_third_model_provider(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "profiles.general.allowed_model_providers" in result.stdout
-    assert "must equal exactly {cursor, opencodex}" in result.stdout
+    assert f"must equal exactly {PROVIDER_SET}" in result.stdout
 
 
-def test_models_registry_rejects_third_provider(tmp_path: Path) -> None:
-    """Break caught: models.yml providers gains a third provider entry."""
+def test_models_registry_rejects_extra_provider(tmp_path: Path) -> None:
+    """Break caught: models.yml providers gains an unregistered provider entry."""
     clone = tmp_path / "design"
     shutil.copytree(ROOT, clone)
     models_path = clone / "config" / "models.yml"
@@ -146,10 +153,10 @@ def test_models_registry_rejects_third_provider(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "config/models.yml.providers" in result.stdout
-    assert "must define exactly {cursor, opencodex}" in result.stdout
+    assert f"must define exactly {PROVIDER_SET}" in result.stdout
 
 
-def test_models_schema_rejects_third_provider_id() -> None:
+def test_models_schema_rejects_extra_provider_id() -> None:
     """Break caught: models.schema.json still permits arbitrary provider property names."""
     import json
 
@@ -175,16 +182,42 @@ def test_profiles_schema_allowed_providers_exact_set() -> None:
     allowed_schema = schema["$defs"]["allowedModelProvidersExact"]
     validator = Draft202012Validator(allowed_schema)
 
-    validator.validate(["cursor", "opencodex"])
-    validator.validate(["opencodex", "cursor"])
+    validator.validate(["cursor", "opencodex", CLAUDE_PROVIDER, "opencode-go"])
+    validator.validate([CLAUDE_PROVIDER, "opencodex", "cursor", "opencode-go"])
 
     for candidate in (
-        ["cursor", "opencodex", "anthropic"],
+        ["cursor", "opencodex", CLAUDE_PROVIDER, "opencode-go", "anthropic"],
+        ["cursor", "opencodex", CLAUDE_PROVIDER],
+        ["cursor", "opencodex"],
         ["cursor"],
         ["openai-api", "cursor"],
     ):
         assert list(validator.iter_errors(candidate))
 
+
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [("auth_type", "api_key"), ("base_url", ""), ("api_key_env", "ANTHROPIC_API_KEY")],
+)
+def test_claude_subscription_provider_rejects_invalid_transport(field: str, invalid: str) -> None:
+    models = load_models()
+    models["providers"][CLAUDE_PROVIDER][field] = invalid
+    errors: list[str] = []
+    validate_models(models, load_profile_ids(), errors)
+    assert any(f"providers.{CLAUDE_PROVIDER}.{field}" in error for error in errors)
+
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [("base_url", ""), ("api_key_env", "OPENCODE_API_KEY"), ("api_mode", "codex_responses")],
+)
+def test_opencode_go_provider_rejects_invalid_transport(field: str, invalid: str) -> None:
+    models = load_models()
+    models["providers"]["opencode-go"][field] = invalid
+    errors: list[str] = []
+    validate_models(models, load_profile_ids(), errors)
+    assert any(f"providers.opencode-go.{field}" in error for error in errors)
 
 
 def test_opencodex_provider_contract_fields_are_enforced() -> None:

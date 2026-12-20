@@ -20,7 +20,7 @@ class PreflightError(ValueError):
     """Deployment input is incomplete or still contains a placeholder."""
 
 _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
-_ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
+_ALLOWED_PROVIDERS = runtime_config.ALLOWED_PROVIDERS
 _VERSIONS_LOCK_PATH = _CONFIG_DIR.parent / "versions.lock.yml"
 _HERMES_VERSION_TIMEOUT_SECONDS = 10
 REQUIRED_SUBCOMMANDS = (
@@ -662,10 +662,8 @@ def validate_environment(
     registry_profile_count, registry_provider, used_providers = _validate_model_registry()
     custom_providers, explicit_provider, legacy_custom = _validate_model_provider(values)
 
-    # Legacy provider override participates in used-provider health/credential gating.
-    gated_providers = set(used_providers)
-    if explicit_provider:
-        gated_providers.add(explicit_provider)
+    # The renderer applies an explicit provider override to every profile.
+    gated_providers = {explicit_provider} if explicit_provider else used_providers
 
     cursor_direct_status = "not_required"
     if "cursor" in gated_providers:
@@ -682,6 +680,9 @@ def validate_environment(
             )
         if key_file and not opencodex_key:
             _required_non_empty_file(values, "HERMES_OPENCODEX_KEY_FILE")
+
+    if runtime_config.OPENCODE_GO_PROVIDER in gated_providers:
+        _required(values, runtime_config.OPENCODE_GO_KEY_ENV)
 
     provider_name = str(values.get("CALENDAR_PROVIDER", "google")).strip().lower()
     inline_json = str(values.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")).strip()

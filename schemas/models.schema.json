@@ -22,7 +22,9 @@
       "additionalProperties": false,
       "required": [
         "cursor",
-        "opencodex"
+        "opencodex",
+        "opencode-go",
+        "claude-subscription-directsdk-experimental"
       ],
       "properties": {
         "cursor": {
@@ -30,6 +32,12 @@
         },
         "opencodex": {
           "$ref": "#/$defs/opencodexProvider"
+        },
+        "opencode-go": {
+          "$ref": "#/$defs/opencodeGoProvider"
+        },
+        "claude-subscription-directsdk-experimental": {
+          "$ref": "#/$defs/claudeDirectSdkProvider"
         }
       }
     },
@@ -189,6 +197,54 @@
       },
       "additionalProperties": false
     },
+    "opencodeGoProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "enabled",
+        "api_mode",
+        "base_url",
+        "api_key_env",
+        "auth_type",
+        "supports_vision",
+        "supports_native_tools"
+      ],
+      "properties": {
+        "type": {"const": "hermes_builtin"},
+        "enabled": {"const": true},
+        "api_mode": {"const": "chat_completions"},
+        "base_url": {"const": "https://opencode.ai/zen/go/v1"},
+        "api_key_env": {"const": "OPENCODE_GO_API_KEY"},
+        "auth_type": {"const": "api_key"},
+        "supports_vision": {"const": false},
+        "supports_native_tools": {"const": true}
+      }
+    },
+    "claudeDirectSdkProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "enabled",
+        "plugin_name",
+        "api_mode",
+        "base_url",
+        "auth_type",
+        "supports_vision",
+        "supports_native_tools"
+      ],
+      "properties": {
+        "type": {"const": "hermes_model_provider_plugin"},
+        "enabled": {"const": true},
+        "plugin_name": {"const": "claude-subscription-directsdk-experimental"},
+        "api_mode": {"const": "chat_completions"},
+        "base_url": {"const": "process://claude-subscription-directsdk-experimental"},
+        "auth_type": {"const": "external_process"},
+        "supports_vision": {"const": false},
+        "supports_native_tools": {"const": true}
+      }
+    },
     "classification": {
       "enum": [
         "PUBLIC",
@@ -212,10 +268,7 @@
       ],
       "properties": {
         "provider_id": {
-          "enum": [
-            "cursor",
-            "opencodex"
-          ]
+          "$ref": "#/$defs/modelProviderId"
         },
         "upstream_model": {
           "type": "string",
@@ -396,7 +449,9 @@
     "modelProviderId": {
       "enum": [
         "cursor",
-        "opencodex"
+        "opencodex",
+        "opencode-go",
+        "claude-subscription-directsdk-experimental"
       ]
     }
   }

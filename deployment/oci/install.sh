@@ -419,8 +419,7 @@ cd "${PREFIX}"
 OPENCODEX_PREFIX="${OPENCODEX_PREFIX:-/opt/opencodex}"
 OPENCODEX_HOME="${OPENCODEX_HOME:-/var/lib/opencodex}"
 OPENCODEX_BIN="${OPENCODEX_BIN:-${OPENCODEX_PREFIX}/bin/ocx}"
-# Resolve the same registry-backed provider set used by preflight.  Explicit
-# legacy provider overrides participate in conditional readiness gates too.
+# Resolve effective providers for the same conditional gates as preflight.
 USED_PROVIDER_LIST="$("${PYTHON_BIN}" - <<'PY'
 import os
 
@@ -431,14 +430,15 @@ from runtime.config import (
     resolve_model_block,
 )
 
-models_doc = load_models_doc()
-used = {
-    str(resolve_model_block(profile_id, models_doc)["provider"]).strip().lower()
-    for profile_id in list_profile_ids()
-}
 legacy_provider = str(os.environ.get("HERMES_MODEL_PROVIDER", "")).strip()
 if legacy_provider:
-    used.add(normalize_model_provider(legacy_provider, allow_legacy=True))
+    used = {normalize_model_provider(legacy_provider, allow_legacy=True)}
+else:
+    models_doc = load_models_doc()
+    used = {
+        str(resolve_model_block(profile_id, models_doc)["provider"]).strip().lower()
+        for profile_id in list_profile_ids()
+    }
 for provider_id in sorted(used):
     print(provider_id)
 PY
@@ -452,6 +452,12 @@ while IFS= read -r provider_id; do
       ;;
     opencodex)
       OPENCODEX_USED=1
+      ;;
+    opencode-go)
+      echo "OpenCode Go is built into Hermes and requires OPENCODE_GO_API_KEY in ${ENV_FILE}."
+      ;;
+    claude-subscription-directsdk-experimental)
+      echo "Claude Code CLI login and the Claude DirectSDK plugin must be provisioned as described in deployment/oci/README.md."
       ;;
     "")
       ;;
@@ -568,12 +574,13 @@ if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
   "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
     -r "${REPO_ROOT}/runtime/requirements.txt"
 fi
-"${PYTHON_BIN}" - <<'PY'
+"${PYTHON_BIN}" - "${REPO_ROOT}/config/profiles.yml" <<'PY'
+import sys
 from pathlib import Path
 
-from runtime.registry_applier import refresh_managed_profile_pins
+from runtime.registry_applier import refresh_managed_profile_metadata
 
-refresh_managed_profile_pins(Path.cwd())
+refresh_managed_profile_metadata(Path.cwd(), Path(sys.argv[1]))
 PY
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 chown -R hermes:hermes "${HERMES_HOME}"

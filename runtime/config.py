@@ -17,7 +17,11 @@ from runtime.wiki_owner import owner_identities
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 DISCORD_ROUTES_PATH = CONFIG_DIR / "discord-routes.yml"
-ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
+OPENCODE_GO_PROVIDER = "opencode-go"
+OPENCODE_GO_KEY_ENV = "OPENCODE_GO_API_KEY"
+ALLOWED_PROVIDERS = frozenset(
+    {"opencodex", "cursor", "claude-subscription-directsdk-experimental", OPENCODE_GO_PROVIDER}
+)
 LEGACY_PROVIDER_MAP = {
     "openai-api": "opencodex",
     "openai-codex": "opencodex",
@@ -894,6 +898,13 @@ def _write_profile_soul(home: Path, source: Path, persona: str) -> None:
         target.write_text(rendered, encoding="utf-8")
 
 
+def _write_opencode_go_credentials(home: Path, config: Mapping[str, Any]) -> None:
+    if config["model"]["provider"] == OPENCODE_GO_PROVIDER:
+        key = os.environ.get(OPENCODE_GO_KEY_ENV, "").strip()
+        if key:
+            set_profile_env(home, OPENCODE_GO_KEY_ENV, key, preserve_existing=True)
+
+
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     root = Path(output_root)
     souls = CONFIG_DIR.parent / "profiles"
@@ -918,6 +929,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     )
     _write_profile_soul(root, souls / "general" / "SOUL.md", persona)
     _write_memory_assets(root, _profile_memory("general", memory_doc, profiles_doc), root=True)
+    _write_opencode_go_credentials(root, gateway_config)
     for profile_id, config in render_profile_configs(settings).items():
         profile_dir = root / "profiles" / profile_id
         profile_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -929,6 +941,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         )
         _write_profile_soul(profile_dir, souls / profile_id / "SOUL.md", persona)
         _write_memory_assets(profile_dir, _profile_memory(profile_id, memory_doc, profiles_doc))
+        _write_opencode_go_credentials(profile_dir, config)
 
 
 def _write_memory_assets(home, settings, *, root=False):
