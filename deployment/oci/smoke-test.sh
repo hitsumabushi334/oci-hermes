@@ -350,7 +350,7 @@ PY
             -X POST "${hermes_base}/v1/chat/completions" \
             -H "Authorization: Bearer ${hermes_api_key}" \
             -H "Content-Type: application/json" \
-            -d "{\"model\":\"${opencodex_canary_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply exactly OK\"}],\"stream\":false,\"max_tokens\":16}"
+            -d "{\"model\":\"${opencodex_canary_model}\",\"provider\":\"opencodex\",\"messages\":[{\"role\":\"user\",\"content\":\"Canary ${hermes_e2e_body##*.}: reply exactly OK\"}],\"stream\":false,\"max_tokens\":16}"
         )" || hermes_e2e_status="000"
         if [[ "${hermes_e2e_status}" =~ ^2 ]] && \
           HERMES_E2E_BODY_FILE="${hermes_e2e_body}" "${PYTHON_BIN}" - <<'PY'
