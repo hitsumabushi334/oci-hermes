@@ -93,6 +93,29 @@ def test_opencode_go_credentials_are_only_provisioned_to_target_profiles(
             assert f"OPENCODE_GO_API_KEY={key}\n" in env
 
 
+@pytest.mark.parametrize(
+    ("local_assignment", "expected_assignment"),
+    [
+        ("OPENCODE_GO_API_KEY=rotated-test-key\n", "OPENCODE_GO_API_KEY=rotated-test-key\n"),
+        ('export OPENCODE_GO_API_KEY="rotated-test-key"\n', 'export OPENCODE_GO_API_KEY="rotated-test-key"\n'),
+        ("OPENCODE_GO_API_KEY=   \n", "OPENCODE_GO_API_KEY=gateway-test-key\n"),
+        ('OPENCODE_GO_API_KEY="" # not set\n', "OPENCODE_GO_API_KEY=gateway-test-key\n"),
+    ],
+)
+def test_config_regeneration_preserves_a_nonblank_profile_opencode_go_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_assignment: str, expected_assignment: str
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "gateway-test-key")
+    settings = RuntimeSettings(discord_guild_id="guild", general_channel_id="general", calendar_channel_id="calendar")
+    write_configs(tmp_path, settings)
+    env_path = tmp_path / "profiles" / "researcher" / ".env"
+    env_path.write_text(f"UNRELATED_KEY=present\n{local_assignment}", encoding="utf-8")
+
+    write_configs(tmp_path, settings)
+
+    assert env_path.read_text(encoding="utf-8") == f"UNRELATED_KEY=present\n{expected_assignment}"
+
+
 def test_provider_health_gates_only_used_profiles() -> None:
     expected = {
         "general": "opencodex",

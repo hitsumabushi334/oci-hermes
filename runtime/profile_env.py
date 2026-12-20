@@ -11,6 +11,7 @@ an interprocess lock on ``<home>/.env.lock``.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 import threading
 from collections.abc import Iterator
@@ -83,18 +84,27 @@ def read_profile_env_names(home: Path) -> set[str]:
     return {name for name in names if name}
 
 
-def set_profile_env(home: Path, name: str, value: str | None) -> None:
+def set_profile_env(home: Path, name: str, value: str | None, *, preserve_existing: bool = False) -> None:
     """Set (or drop, when ``value`` is falsy) ``name`` in ``<home>/.env``; keep every other line."""
     if value is not None and ("\n" in value or "\r" in value):
         raise ValueError(f"invalid newline in {name}")
     with profile_env_lock(home):
-        _replace_profile_env(home, name, value)
+        _replace_profile_env(home, name, value, preserve_existing=preserve_existing)
 
 
-def _replace_profile_env(home: Path, name: str, value: str | None) -> None:
+def _replace_profile_env(
+    home: Path, name: str, value: str | None, *, preserve_existing: bool
+) -> None:
     path = home / ".env"
     # utf-8-sig: Hermes strips a BOM before parsing, so the first name must match without it.
     lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True) if path.exists() else []
+    if preserve_existing:
+        for line in reversed(lines):
+            if _line_name(line) == name:
+                existing = re.split(r"\s+#", line.split("=", 1)[1], maxsplit=1)[0].strip()
+                if existing not in {"", "''", '""'}:
+                    return
+                break
     kept = [line for line in lines if _line_name(line) != name]
     if value:
         if kept and not kept[-1].endswith("\n"):

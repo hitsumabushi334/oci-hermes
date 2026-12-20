@@ -892,7 +892,7 @@ def _write_opencode_go_credentials(home: Path, config: Mapping[str, Any]) -> Non
     if config["model"]["provider"] == OPENCODE_GO_PROVIDER:
         key = os.environ.get(OPENCODE_GO_KEY_ENV, "").strip()
         if key:
-            set_profile_env(home, OPENCODE_GO_KEY_ENV, key)
+            set_profile_env(home, OPENCODE_GO_KEY_ENV, key, preserve_existing=True)
 
 
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
