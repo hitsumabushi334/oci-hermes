@@ -67,6 +67,20 @@ def test_tavily_failure_routes_to_parallel(backends, raises):
     backends.parallel.search.assert_called_once_with(QUERY, 3)
 
 
+@pytest.mark.parametrize("result", [
+    _success([{"url": "https://docs.python.org/"}]),
+    _success([]),
+    {"success": False, "error": "Parallel returned HTTP 503"},
+])
+def test_parallel_only_skips_tavily(backends, result):
+    del backends.secrets["TAVILY_API_KEY"]
+    backends.parallel.search.return_value = result
+
+    assert backends.provider.search(QUERY, 3) == result
+    backends.tavily.search.assert_not_called()
+    backends.parallel.search.assert_called_once_with(QUERY, 3)
+
+
 def test_missing_parallel_key_keeps_the_tavily_error(backends):
     del backends.secrets["PARALLEL_API_KEY"]
     backends.tavily.search.return_value = TAVILY_FAILURE

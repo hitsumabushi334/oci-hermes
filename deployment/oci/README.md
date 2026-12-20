@@ -140,6 +140,7 @@ sudo -u hermes -H env HERMES_HOME=/var/lib/hermes/profiles/general /opt/hermes/v
 
 Researcher の `web_search` は Tavily を先に使います。Tavily が失敗し、
 Researcher に `PARALLEL_API_KEY` がある場合だけ、Parallel に同じ検索を送ります。
+Parallel のキーだけがある場合は Tavily を呼ばず、直接 Parallel を使います。
 Tavily が正常に 0 件を返した場合は再検索しません。両方が失敗した場合は
 エラーを返します。Researcher では Hermes の匿名レスキューを無効にします
 （検索・抽出共通の設定）。抽出先と他の Profile の設定は変更しません。

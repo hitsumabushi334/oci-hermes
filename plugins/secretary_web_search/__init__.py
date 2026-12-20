@@ -13,10 +13,14 @@ class SecretaryWebSearch(WebSearchProvider):
         return bool(get_provider_env("TAVILY_API_KEY") or get_provider_env("PARALLEL_API_KEY"))
 
     def search(self, query: str, limit: int = 5) -> dict:
+        parallel_key = get_provider_env("PARALLEL_API_KEY")
+        if parallel_key and not get_provider_env("TAVILY_API_KEY"):
+            return self._search("parallel", query, limit)
+
         primary = self._search("tavily", query, limit)
         if primary.get("success") or is_interrupted() or primary.get("error") == "Interrupted":
             return primary
-        if not get_provider_env("PARALLEL_API_KEY"):
+        if not parallel_key:
             return primary
 
         backup = self._search("parallel", query, limit)
