@@ -681,6 +681,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
             "allowed_channels": [route["chat_id"] for route in profile_routes],
             "free_response_channels": _free_response_channels(settings),
             "auto_thread": True,
+            "free_response_auto_thread": True,
             "history_backfill": True,
         },
         "agent": {

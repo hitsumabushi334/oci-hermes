@@ -82,7 +82,9 @@ business credential はありません。
 5. `CALENDAR_PROVIDER=google` を使う場合の Google Calendar API と
    service-account access。
 6. Discord Bot の View Channel、Send Messages、Read Message History、
-   auto-thread 用の Create Public Threads 権限。
+   auto-thread 用の Create Public Threads と Send Messages in Threads 権限。
+   メンション不要のチャンネルでも、新規メッセージはスレッドを作成し、
+   そのスレッドで会話を続けます。
 7. GitHub CLI (`gh`) を事前インストール済みであること。`install.sh` は
    `command -v gh` で確認し、未導入なら停止します。
 
