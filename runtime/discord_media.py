@@ -56,11 +56,13 @@ _ARTIFACT_DIRECTIVE_RE = re.compile(
 
 # Any remaining raw MEDIA:<...> directive (local paths, URLs, backtick-wrapped
 # inline code directives, etc.) that must be stripped before reaching Hermes's
-# native media extractor.
+# native media extractor.  Bare prose uses uppercase ``MEDIA:`` (matching
+# Hermes's ``"MEDIA:" in text`` gate) so ordinary text like "Social media:
+# Instagram" is never altered, while inline-code spans stay case-insensitive to
+# match Hermes's ``inner.upper().startswith("MEDIA:")`` handling.
 _RAW_MEDIA_DIRECTIVE_RE = re.compile(
-    r"`[ \t]*MEDIA:[ \t]*[^`\n\x00]+`"
-    r"|(?<![A-Za-z0-9_])MEDIA:[ \t]*(?:\"[^\"\n\x00]+\"|'[^'\n\x00]+'|`[^`\n\x00]+`|[^\s\x00,;)\]}>]+)",
-    re.IGNORECASE,
+    r"`[ \t]*(?i:MEDIA):[ \t]*[^`\n\x00]+`"
+    r"|(?<![A-Za-z0-9_])MEDIA:[ \t]*(?:\"[^\"\n\x00]+\"|'[^'\n\x00]+'|`[^`\n\x00]+`|[^\s\x00,;)\]}>]+)"
 )
 
 _DELIVERY_FLAG_RE = re.compile(r"\[\[(?:as_document|audio_as_voice)\]\]")

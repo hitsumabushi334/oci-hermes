@@ -242,6 +242,15 @@ def test_prepare_discord_outbound_strips_inline_code_raw_media_directives(
     assert "`plain_code`" in prepared.text
 
 
+def test_prepare_discord_outbound_preserves_lowercase_media_prose() -> None:
+    text = "Social media: Instagram and TikTok are the top channels."
+    prepared = prepare_discord_outbound(text)
+
+    assert prepared.text == text
+    assert prepared.images == ()
+    assert prepared.stripped_raw_media_count == 0
+
+
 def test_hermes_send_poster_attaches_authorized_image_with_caption_and_signature(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
