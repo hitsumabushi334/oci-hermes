@@ -25,6 +25,9 @@ profiles:
     - shared_reference.resolve
     - web.search
     - code.execute
+    - artifact.create_text
+    - artifact.export_sandbox
+    - artifact.deliver
     allowed_initiators: []
     allowed_targets:
     - worker

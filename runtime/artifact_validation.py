@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+import unicodedata
+from typing import Any
+
+from runtime.redact import contains_secret_text
+
+DOCUMENT_MIME_TYPES = {
+    ".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv", ".json": "application/json",
+}
+_SENSITIVE_ASSIGNMENT = re.compile(
+    r"""(?i)\b(?:AWS_SECRET_ACCESS_KEY|DISCORD_BOT_TOKEN|[\w-]*API[_-]?KEY)\b["']?\s*[:=]\s*["']?[^\s"',;}\]]+"""
+)
+_RESTRICTED = re.compile(r"\bRESTRICTED\b", re.IGNORECASE)
+_NEGATIVE_NUMBER = re.compile(r"-[0-9]+(?:\.[0-9]+)?")
+_RESERVED_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE)
+
+
+def sensitive_artifact_text(text: str) -> bool:
+    return bool(_RESTRICTED.search(text) or _SENSITIVE_ASSIGNMENT.search(text) or contains_secret_text(text))
+
+
+def validate_artifact_filename(value: Any) -> str:
+    if (
+        not isinstance(value, str) or not value or len(value) > 255
+        or value != value.strip() or len(value.encode("utf-8")) > 255
+        or value.startswith(".") or ".." in value
+        or any(char in '/\\:*?"<>|' or unicodedata.category(char).startswith("C") for char in value)
+    ):
+        raise ValueError("invalid artifact filename")
+    stem = value.split(".", 1)[0].rstrip().lower()
+    if (
+        _RESERVED_NAME.fullmatch(stem) or stem in {
+            "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "secrets",
+            "authorized_keys", "known_hosts",
+        }
+        or set(value.lower().split(".")[1:]) & {"pem", "key", "pfx", "p12", "env"}
+        or sensitive_artifact_text(value)
+    ):
+        raise ValueError("reserved or sensitive artifact filename")
+    return value
+
+
+def _reject_json_constant(_: str) -> None:
+    raise ValueError("invalid JSON artifact")
+
+
+def _validate_json_text(value: Any) -> None:
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str) and ("\x00" in item or sensitive_artifact_text(item)):
+            raise ValueError("artifact has sensitive or invalid text")
+        if isinstance(item, dict):
+            for key, child in item.items():
+                pending.append(key)
+                if isinstance(child, str) and sensitive_artifact_text(f"{key}={child}"):
+                    raise ValueError("artifact has sensitive text")
+                pending.append(child)
+        elif isinstance(item, list):
+            pending.extend(item)
+
+
+def validate_document(payload: bytes, mime_type: str, *, sanitize_csv: bool = False) -> bytes:
+    text = payload.decode("utf-8")
+    if sensitive_artifact_text(text) or any(
+        unicodedata.category(char) == "Cc" and char not in "\n\r\t" for char in text
+    ):
+        raise ValueError("artifact has sensitive or invalid text")
+    if mime_type == "application/json":
+        _validate_json_text(json.loads(text, parse_constant=_reject_json_constant))
+    if mime_type == "text/csv":
+        result = io.StringIO(newline="")
+        writer = csv.writer(result)
+        for row in csv.reader(io.StringIO(text, newline=""), strict=True):
+            safe_row = []
+            for cell in row:
+                if sensitive_artifact_text(cell):
+                    raise ValueError("artifact has sensitive text")
+                value = cell.lstrip(" \ufeff")
+                if value.startswith(("=", "+", "-", "@", "\t", "\r")) and not _NEGATIVE_NUMBER.fullmatch(value):
+                    cell = "'" + cell
+                safe_row.append(cell)
+            if sanitize_csv:
+                writer.writerow(safe_row)
+            elif safe_row != row:
+                raise ValueError("artifact contains unsafe CSV cells")
+        if sanitize_csv:
+            return result.getvalue().encode("utf-8")
+    return payload

@@ -30,6 +30,15 @@ profile_permissions:
       approval_required: false
     code.execute:
       approval_required: false
+    artifact.create_text:
+      approval_required: false
+      workspace_guard: general_artifact_workspace
+    artifact.export_sandbox:
+      approval_required: false
+      workspace_guard: general_artifact_workspace
+    artifact.deliver:
+      approval_required: false
+      destination_source: requester_context
   bot_admin:
     conversation:
       approval_required: false

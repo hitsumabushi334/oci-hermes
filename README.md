@@ -45,6 +45,12 @@ Hermes が Profile/Bot、session、memory、Bot Chat、`delegate_task`、Worker/
 8. General チャンネルの投稿は、Router 層（`router_layer/`、`config/router.yml`）が TypeSafe AI の Jev で担当を判定する。担当は Discord スレッドごとに固定する。最初の判定は最上位確率 0.6 以上で担当を決め、以後は別の担当が 0.8 以上か、明確な領域の変化（noul 0.8 以上かつ候補 0.6 以上）のときだけ切り替える。専門 Profile へは `policy/callers.yml` に登録した `router` 呼び出し元として担当の Bot Chat へ送り、切り替えたターンだけ直近の会話を上限付きで引き継ぐ。General が担当のとき、および担当なしで判定が失敗したときは General が処理する。Hermes は Router のフックを認可より前に呼ぶため、Router は Hermes 自身の認可判定を通った投稿だけを扱う。詳細は `architecture/architecture.md` の Router 層を参照。`ops` と `bot_admin` は機密区分の上限が INTERNAL なので Router の候補に含めず、General 経由で扱う。
 9. ユーザー向けの最終応答は Persona（Gemini 3.8 Flash と `japanese-tech-writing`）が整形する。Bot 間の応答は書き換えない。日付、時刻、ID、URL が失われる書き換えは破棄し、原文を送る。
 
+## General のファイル作成と返信
+
+General は軽量な依頼を委譲せず、`create_text_artifact` で Markdown・テキスト・CSV・JSON を作成できる。小さな計算や整形は `run_general_python_sandbox` で Docker 隔離下の Python を実行し、同じ文書形式と PNG を出力できる。Docker が使えない場合、ホストでは実行しない。重い分析や専門的な可視化は Analysis、長時間・複数段階・再開・依存関係・承認が必要な作業は Worker + Kanban に委譲する。
+
+成果物は所有者と SHA-256 を記録する Artifact Store に登録される。依頼元の Discord チャンネルまたはスレッドへの返信で `ARTIFACT_MEDIA:<artifact_id>` を使うと、検証済みの文書や画像を添付できる。生の `MEDIA:/path` や任意の宛先は使えない。
+
 ## Apply 順序
 
 ```text

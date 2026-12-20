@@ -63,6 +63,13 @@ toolset_catalog:
     - artifact_resolve
     roots:
     - /var/lib/hermes-secretary/artifacts
+  secretary_general_artifacts:
+    kind: hermes_plugin
+    plugin: secretary_artifacts
+    only_profiles: [general]
+    tool_names:
+    - create_text_artifact
+    - run_general_python_sandbox
   secretary_librarian:
     kind: hermes_plugin
     plugin: secretary_librarian
@@ -103,6 +110,7 @@ profile_toolsets:
     - secretary_reference_read
     - web
     - code_execution
+    - secretary_general_artifacts
     disabled_tools:
     - terminal
     - file

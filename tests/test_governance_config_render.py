@@ -21,6 +21,7 @@ from runtime.config import (
     validate_bot_desktop_profiles,
     write_configs,
 )
+from scripts.validate_artifacts import validate_toolsets
 
 ROOT = Path(__file__).parents[1]
 GOVERNANCE_PLUGIN = "secretary_governance"
@@ -33,6 +34,66 @@ def _settings() -> RuntimeSettings:
         general_channel_id="general-1",
         calendar_channel_id="calendar-1",
     )
+
+
+@pytest.mark.parametrize("demo", ["0", "1"])
+def test_general_artifact_toolset_keeps_isolation_in_both_modes(monkeypatch, demo) -> None:
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", demo)
+    profile_configs = render_profile_configs(_settings())
+    toolset = "secretary_general_artifacts"
+    denied = {"terminal", "file", "browser", "discord_admin", "moa"}
+    for config in (render_gateway_config(_settings()), profile_configs["general"]):
+        assert toolset in config["toolsets"]
+        assert "secretary_artifacts" in config["plugins"]["enabled"]
+        disabled = set(config["agent"]["disabled_toolsets"])
+        assert denied <= disabled
+        assert {"web", "secretary_bridge"}.issubset(disabled) == (demo == "1")
+        assert config["code_execution"] == {"mode": "strict"}
+        terminal = config["terminal"]
+        assert terminal["backend"] == "docker"
+        for key in (
+            "docker_network",
+            "docker_mount_cwd_to_workspace",
+            "docker_run_as_host_user",
+            "container_persistent",
+        ):
+            assert terminal[key] is False
+    assert denied | {
+        "secretary_control_plane", "secretary_calendar", "secretary_mail", "secretary_ops",
+    } <= set(profile_configs["general"]["agent"]["disabled_toolsets"])
+    assert all(
+        toolset not in config["toolsets"]
+        for name, config in profile_configs.items()
+        if name != "general"
+    )
+
+
+def test_artifact_toolset_is_not_rendered_without_general_allow(monkeypatch) -> None:
+    toolsets = runtime_config.load_toolsets_doc()
+    toolset = "secretary_general_artifacts"
+    toolsets["profile_toolsets"]["general"]["allow"].remove(toolset)
+    monkeypatch.setattr(runtime_config, "load_toolsets_doc", lambda: toolsets)
+
+    assert toolset not in render_gateway_config(_settings())["toolsets"]
+    assert toolset not in render_profile_configs(_settings())["general"]["toolsets"]
+
+
+@pytest.mark.parametrize("only_profiles", [["general"], [], "general"])
+def test_artifact_toolset_scope_is_enforced(monkeypatch, only_profiles) -> None:
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    toolsets = runtime_config.load_toolsets_doc()
+    toolset = "secretary_general_artifacts"
+    toolsets["toolset_catalog"][toolset]["only_profiles"] = only_profiles
+    toolsets["profile_toolsets"]["researcher"]["allow"].append(toolset)
+    monkeypatch.setattr(runtime_config, "load_toolsets_doc", lambda: toolsets)
+
+    with pytest.raises(ValueError, match=f"{toolset}: not permitted by only_profiles"):
+        render_profile_configs(_settings())
+
+    profiles = runtime_config.load_profiles_doc()
+    errors = []
+    validate_toolsets(toolsets, profiles, set(profiles["profiles"]), errors)
+    assert any(toolset in error and "only_profiles" in error for error in errors)
 
 
 @pytest.mark.parametrize("relative_dir", [".", "profiles/ops"])
