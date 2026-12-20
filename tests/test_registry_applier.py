@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from registry_fixtures import TRAVEL, copy_design_root  # noqa: E402
-from runtime import config, preflight  # noqa: E402
+from runtime import config, preflight
 from runtime.control_plane import ControlPlane, ControlPlaneError  # noqa: E402
 from runtime.registry import POLICY_PROFILES, PROFILES, plan_discord_channel, plan_registry  # noqa: E402
 from runtime.registry_applier import (  # noqa: E402
