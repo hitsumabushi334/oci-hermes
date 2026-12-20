@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
+import queue
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -249,6 +252,7 @@ class SpecialistMessenger:
         calendar_job_id: str | None = None,
         public_search_company: str | None = None,
         image_paths: Sequence[str | Path] | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
         **transport_args: Any,
     ) -> dict[str, Any]:
         message_class = DEFAULT_MESSAGE_CLASSIFICATION
@@ -305,6 +309,8 @@ class SpecialistMessenger:
         ]
         if images:
             argv.extend(("--image", str(images[0])))
+        if on_event is not None:
+            argv.extend(("--format", "stream-json", "--source", "cli"))
         started = time.monotonic()
         child_env = {}
         if target == "calendar" and calendar_event_file is not None and calendar_job_id:
@@ -315,7 +321,10 @@ class SpecialistMessenger:
             runner_args: dict[str, Any] = {"timeout": self.timeout}
             if child_env:
                 runner_args["child_env"] = child_env
-            raw_result = self._runner(argv, **runner_args)
+            if on_event is not None:
+                raw_result = self._run_streaming_cli(argv, self.timeout, child_env, on_event)
+            else:
+                raw_result = self._runner(argv, **runner_args)
         except (subprocess.TimeoutExpired, TimeoutError) as exc:
             return self._result(
                 target=target,
@@ -434,20 +443,75 @@ class SpecialistMessenger:
     def _run_cli(
         self, argv: list[str], timeout: float, child_env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        env = os.environ.copy()
-        for name in (EVENT_FILE, JOB_ID, "HERMES_ROUTER_PUBLIC_COMPANY"):
-            env.pop(name, None)
-        env.update(child_env or {})
-        if self.hermes_home:
-            env["HERMES_HOME"] = self.hermes_home
         return subprocess.run(
             argv,
             capture_output=True,
             check=False,
             text=True,
             timeout=timeout,
-            env=env,
+            env=self._cli_env(child_env),
         )
+
+    def _cli_env(self, child_env: Mapping[str, str] | None) -> dict[str, str]:
+        env = os.environ.copy()
+        for name in (EVENT_FILE, JOB_ID, "HERMES_ROUTER_PUBLIC_COMPANY"):
+            env.pop(name, None)
+        env.update(child_env or {})
+        if self.hermes_home:
+            env["HERMES_HOME"] = self.hermes_home
+        return env
+
+    def _run_streaming_cli(
+        self, argv: list[str], timeout: float, child_env: Mapping[str, str],
+        on_event: Callable[[dict[str, Any]], None],
+    ) -> subprocess.CompletedProcess[str]:
+        deadline = time.monotonic() + timeout
+        lines: queue.Queue[str | None] = queue.Queue()
+        with subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", env=self._cli_env(child_env),
+        ) as process:
+            def read_stdout() -> None:
+                assert process.stdout is not None
+                try:
+                    for line in process.stdout:
+                        lines.put(line)
+                finally:
+                    lines.put(None)
+
+            reader = threading.Thread(target=read_stdout, daemon=True)
+            reader.start()
+            result = None
+            try:
+                while (remaining := deadline - time.monotonic()) > 0:
+                    try:
+                        line = lines.get(timeout=remaining)
+                    except queue.Empty:
+                        raise subprocess.TimeoutExpired(argv, timeout) from None
+                    if line is None:
+                        break
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    if event.get("type") == "result":
+                        result = event
+                    elif event.get("type") in ("tool_use", "text"):
+                        on_event(event)
+                else:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                code = process.wait(timeout=max(0, deadline - time.monotonic()))
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+                reader.join(timeout=1)
+        output = result.get("text") if result else None
+        if result is None or not isinstance(output, str):
+            return subprocess.CompletedProcess(argv, code or 1, "", "Missing terminal stream result")
+        return subprocess.CompletedProcess(argv, code or int(result.get("exit_code") != 0), output, "")
 
     def _normalise_runner_result(
         self,
