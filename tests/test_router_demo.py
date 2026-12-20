@@ -250,7 +250,7 @@ def test_dst_never_sends_restricted_message_or_retained_state(monkeypatch):
     monkeypatch.setattr(plugin, "request_dst_patch", calls.append)
     with ThreadPoolExecutor(max_workers=1) as worker:
         monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
-        first_message = "RESTRICTED: 株式会社サンプルの面接"
+        first_message = "RESTRICTED: 株式会社サンプルとの面接"
         ticket, previous = plugin._DST.begin(LANE, NOW, first_message)
         plugin._schedule_extraction(ticket, first_message, previous)
         worker.submit(lambda: None).result()
