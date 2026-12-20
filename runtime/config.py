@@ -248,6 +248,7 @@ GOVERNANCE_PLUGIN = "secretary_governance"
 # Discord /secret modal plus a pre_gateway_dispatch guard. Each profile bot runs
 # its own home's plugins, so every home enables it.
 SECRETS_PLUGIN = "secretary_secrets"
+RESEARCH_WEB_SEARCH_PLUGIN = "secretary_web_search"
 _APPROVAL_MODE_STRICTNESS = {"off": 0, "smart": 1, "manual": 2}
 _CLASSIFICATION_RANK = {"PUBLIC": 0, "INTERNAL": 1, "CONFIDENTIAL": 2, "RESTRICTED": 3}
 
@@ -846,6 +847,12 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
             profile_config["bot_desktop"] = copy.deepcopy(
                 dict(_mapping(bot_desktop_doc.get("settings") or {}, "bot_desktop.yml settings"))
             )
+        if profile_id == "researcher" and "web" in toolsets and "web" not in disabled:
+            profile_config["plugins"]["enabled"].append(RESEARCH_WEB_SEARCH_PLUGIN)
+            profile_config["web"] = {
+                "search_backend": "secretary-web-search",
+                "keyless_rescue": False,
+            }
         if profile_id == "general":
             profile_config["terminal"] = {
                 "backend": "docker",
@@ -962,6 +969,8 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
             _write_profile_opencodex_key(profile_dir)
         if profile_id == "general" and "secretary_router" in config["plugins"]["enabled"]:
             _link_profile_plugin(root, profile_dir, Path("plugins", "secretary_router"))
+        if RESEARCH_WEB_SEARCH_PLUGIN in config["plugins"]["enabled"]:
+            _link_profile_plugin(root, profile_dir, Path("plugins", RESEARCH_WEB_SEARCH_PLUGIN))
 
 
 def _link_profile_plugin(root: Path, profile_dir: Path, plugin_path: Path) -> None:

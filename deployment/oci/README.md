@@ -136,6 +136,29 @@ sudo -u hermes -H env HERMES_HOME=/var/lib/hermes /opt/hermes/venv/bin/hermes pl
 sudo -u hermes -H env HERMES_HOME=/var/lib/hermes/profiles/general /opt/hermes/venv/bin/hermes plugins install claude-subscription-directsdk
 ```
 
+## Researcher の Web 検索（Tavily → Parallel）
+
+Researcher の `web_search` は Tavily を先に使います。Tavily が失敗し、
+Researcher に `PARALLEL_API_KEY` がある場合だけ、Parallel に同じ検索を送ります。
+Parallel のキーだけがある場合は Tavily を呼ばず、直接 Parallel を使います。
+Tavily が正常に 0 件を返した場合は再検索しません。両方が失敗した場合は
+エラーを返します。Researcher では Hermes の匿名レスキューを無効にします
+（検索・抽出共通の設定）。抽出先と他の Profile の設定は変更しません。
+
+検索キーは gateway.env ではなく Researcher の secret scope に置きます。
+認可済みの Discord ユーザーが `/secret set`（登録済みなら `/secret update`）
+で `researcher` の `TAVILY_API_KEY` と `PARALLEL_API_KEY` を登録してください。
+手動で管理する場合は Hermes サービスユーザー所有・権限 `0600` の
+`$HERMES_HOME/profiles/researcher/.env` に設定します。
+
+Parallel を使う前に、Gateway と同じ Hermes インストールでオプション依存
+`parallel-web` を Hermes のパッケージマネージャーで追加します:
+
+```bash
+sudo -u hermes -H env HERMES_HOME=/var/lib/hermes \
+  /opt/hermes/venv/bin/hermes pm install --extra parallel-web
+```
+
 ## OpenCode Go（Researcher / Calendar / DST）
 
 Researcher と Calendar の既定モデルは DeepSeek V4.1 Flash 1214
