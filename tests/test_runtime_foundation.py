@@ -459,6 +459,21 @@ def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> No
         assert parsed["model"] == resolve_model_block(profile_id)
 
 
+def test_write_configs_exposes_deployed_router_to_the_routed_general_home(tmp_path: Path) -> None:
+    source = tmp_path / "plugins" / "secretary_router"
+    source.mkdir(parents=True)
+    manifest = source / "plugin.yaml"
+    manifest.write_text("name: secretary_router\n", encoding="utf-8")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    profile_plugins = tmp_path / "profiles" / "general" / "plugins"
+    assert (profile_plugins / source.name / manifest.name).resolve() == manifest
+    assert not (tmp_path / "profiles" / "calendar" / "plugins" / source.name).exists()
+
+
 def test_write_configs_composes_shared_persona_for_every_installed_soul(tmp_path: Path) -> None:
     sources = Path(__file__).resolve().parents[1] / "profiles"
     persona = (sources / "persona.md").read_text(encoding="utf-8").strip()
