@@ -1145,7 +1145,10 @@ def _focused_event(memory: dict[str, Any]) -> dict[str, Any]:
     events = [
         entity for entity in memory["entities"] if entity["type"] == "event" and entity["id"] in focused
     ]
-    return events[0].get("attributes", {}) if len(events) == 1 else {}
+    if len(events) != 1:
+        return {}
+    attributes = events[0].get("attributes", {})
+    return attributes if attributes.get("calendar_scope") is True else {}
 
 
 def _schedule_extraction(

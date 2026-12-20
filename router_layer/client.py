@@ -29,8 +29,9 @@ The root has four required fields:
   start_at/end_at (RFC 3339 with timezone) for concrete dates and times. Resolve relative dates from
   received_at_jst and received_weekday_jst for the latest turn. Resolve historical relative dates against
   the historical turn's timestamp_jst; do not guess if it is missing. For a focused calendar scope,
-  use type event and, if clearly stated, date and time_period (午前 or 午後).
-  Do not confuse dates of unrelated topics with a calendar scope.
+  use type event with calendar_scope: true, and, if clearly stated, date and time_period (午前 or 午後).
+  Set calendar_scope only when the user has identified this event as the target of a calendar or scheduling task.
+  Do not set it for undecided candidates or for dated facts from unrelated topics.
 - relations: [{source, relation, target}], with source and target being existing entity IDs.
 - focus: IDs currently relevant, in conversation order; current_goal: a concise string or null.
 Represent distinct named participants and events as separate, linked entities (use organization for a company).

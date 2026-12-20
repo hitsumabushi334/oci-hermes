@@ -131,7 +131,8 @@ def test_model_only_date_change_drops_company_from_previous_scope(calendar_first
         assert store.apply_events(second, [new_event])
     patch = [
         {"op": "add", "path": "/entities/-", "value": {
-            "id": "e1", "type": "event", "name": "予定", "attributes": {"date": "2026-12-25"},
+            "id": "e1", "type": "event", "name": "予定",
+            "attributes": {"date": "2026-12-25", "calendar_scope": True},
         }},
         {"op": "add", "path": "/focus/-", "value": "e1"},
     ]
@@ -409,7 +410,8 @@ def test_dst_empty_model_patch_keeps_repeated_scope(monkeypatch, message):
     [
         ([
             {"op": "add", "path": "/entities/-", "value": {
-                "id": "e1", "type": "event", "name": "面接", "attributes": {"date": "2026-12-27"},
+                "id": "e1", "type": "event", "name": "面接",
+                "attributes": {"date": "2026-12-27", "calendar_scope": True},
             }},
             {"op": "add", "path": "/entities/-", "value": {
                 "id": "e2", "type": "organization", "name": "株式会社サンプル",
@@ -634,7 +636,7 @@ def test_empty_model_patch_restores_persisted_calendar_scope(monkeypatch, tmp_pa
     monkeypatch.setenv("SECRETARY_ROUTER_STATE_DB", str(state_path))
     memory = dict(working_memory.empty_memory(), entities=[{
         "id": "event", "type": "event", "name": "面接",
-        "attributes": {"date": "2026-12-25", "time_period": "午後"},
+        "attributes": {"date": "2026-12-25", "time_period": "午後", "calendar_scope": True},
     }], focus=["event"])
     store = working_memory.Store(tmp_path / "state.db.dst")
     try:
@@ -660,7 +662,8 @@ def test_undecided_focused_dates_do_not_narrow_calendar_handoff(monkeypatch):
     jobs = []
     plugin.configure(decider=lambda *_, **__: decision("calendar"), dispatcher=jobs.append)
     scopes = [
-        {"id": "first", "type": "event", "name": "面接候補1", "attributes": {"date": "2026-12-25"}},
+        {"id": "first", "type": "event", "name": "面接候補1",
+         "attributes": {"date": "2026-12-25", "calendar_scope": True}},
         {"id": "second", "type": "event", "name": "面接候補2", "attributes": {"date": "2026-12-28"}},
     ]
     monkeypatch.setattr(plugin, "request_dst_patch", lambda _: json.dumps([
@@ -672,6 +675,26 @@ def test_undecided_focused_dates_do_not_narrow_calendar_handoff(monkeypatch):
     plugin._extract_working_memory(plugin.DialogueTurn(ticket, previous, message), "了解しました", [], None)
     assert plugin._MEMORY.snapshot(LANE)[1]["focus"] == ["first", "second"]
     assert plugin._post_gateway_admission(**hook_event("面接予定を確認して")) == {"action": "handled"}
+    assert jobs[-1].supplement is None
+
+
+def test_unrelated_focused_event_does_not_narrow_calendar_handoff(monkeypatch):
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    plugin = load_plugin("secretary_router")
+    jobs = []
+    plugin.configure(decider=lambda *_, **__: decision("calendar"), dispatcher=jobs.append)
+    launch = {
+        "id": "launch", "type": "event", "name": "製品発表", "attributes": {"date": "2026-12-25"},
+    }
+    monkeypatch.setattr(plugin, "request_dst_patch", lambda _: json.dumps([
+        {"op": "replace", "path": "/entities", "value": [launch]},
+        {"op": "replace", "path": "/focus", "value": ["launch"]},
+    ]))
+    message = "新製品は12月25日に発表される"
+    ticket, previous = plugin._DST.begin(LANE, NOW, message)
+    plugin._extract_working_memory(plugin.DialogueTurn(ticket, previous, message), "了解しました", [], None)
+    assert plugin._MEMORY.snapshot(LANE)[1]["focus"] == ["launch"]
+    assert plugin._post_gateway_admission(**hook_event("カレンダーの予定を確認して")) == {"action": "handled"}
     assert jobs[-1].supplement is None
 
 
