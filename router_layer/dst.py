@@ -59,6 +59,7 @@ class State:
     time_filter: str | None = None
     event_refs: tuple[Event, ...] = ()
     company_candidates: tuple[Company, ...] = ()
+    contains_restricted: bool = False
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,10 @@ class _Entry:
     ticket: Ticket
     explicit_company: bool = False
     events: tuple[Event, ...] | None = None
+
+
+def is_restricted(text: str) -> bool:
+    return "RESTRICTED" in text
 
 
 def company_names(text: str) -> tuple[str, ...]:
@@ -218,7 +223,7 @@ class Store:
             previous = entry.state if entry else State()
             self._turn += 1
             ticket = Ticket(lane, self._turn, previous.version, received_at)
-            current = previous
+            current = replace(previous, contains_restricted=True) if is_restricted(text) else previous
             explicit_company = _company_update(text)
             day, period = _calendar_scope(text)
             if day is not None:

@@ -214,6 +214,24 @@ def test_dst_service_resolves_opencode_go_hy4_flash():
     }
 
 
+def test_dst_never_sends_restricted_message_or_retained_state(monkeypatch):
+    plugin = load_plugin("secretary_router")
+    calls = []
+    monkeypatch.setattr(plugin, "request_dst_patch", calls.append)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        first_message = "RESTRICTED: 株式会社サンプルの面接"
+        ticket, previous = plugin._DST.begin(LANE, NOW, first_message)
+        plugin._schedule_extraction(ticket, first_message, previous)
+        worker.submit(lambda: None).result()
+        followup = "午後だけ"
+        ticket, previous = plugin._DST.begin(LANE, NOW, followup)
+        assert previous.company_candidates == (dst.Company("株式会社サンプル", "user", "confirmed"),)
+        plugin._schedule_extraction(ticket, followup, previous)
+    assert calls == []
+    assert plugin._DST.snapshot(LANE).time_filter == "午後"
+
+
 @pytest.mark.parametrize(
     ("response", "date", "period", "has_company"),
     [

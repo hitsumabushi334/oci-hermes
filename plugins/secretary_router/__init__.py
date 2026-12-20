@@ -1035,19 +1035,20 @@ def _schedule_extraction(ticket: dst.Ticket, message: str, previous: dst.State) 
 
     def extract() -> None:
         try:
-            raw = request_dst_patch({
-                "message": message,
-                "received_at_jst": ticket.received_at.astimezone(dst.JST).isoformat(),
-                "state": {
-                    "target_date_jst": previous.target_date_jst,
-                    "time_filter": previous.time_filter,
-                    "company_candidates": [company.name for company in previous.company_candidates],
-                },
-            })
-            if raw is not None:
-                patch = dst.parse_user_json_patch(raw, message)
-                if not patch or _DST.apply_user(ticket, patch):
-                    return
+            if not (previous.contains_restricted or dst.is_restricted(message)):
+                raw = request_dst_patch({
+                    "message": message,
+                    "received_at_jst": ticket.received_at.astimezone(dst.JST).isoformat(),
+                    "state": {
+                        "target_date_jst": previous.target_date_jst,
+                        "time_filter": previous.time_filter,
+                        "company_candidates": [company.name for company in previous.company_candidates],
+                    },
+                })
+                if raw is not None:
+                    patch = dst.parse_user_json_patch(raw, message)
+                    if not patch or _DST.apply_user(ticket, patch):
+                        return
         except Exception as exc:  # noqa: BLE001 - extraction is best-effort
             logger.warning("router_dialog_model_extraction_failed error=%s", type(exc).__name__)
         try:

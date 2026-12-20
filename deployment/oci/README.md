@@ -195,6 +195,7 @@ General チャンネルの振り分けには既定で Gemini Decisions API（`ge
 対話状態（DST）の抽出には `config/models.yml` の `service_models.dst` を使い、既定は OpenCode Go の `hy4-flash` です。振り分けモデルとは別です。
 `gateway.env` の `OPENCODE_GO_API_KEY` が設定されている場合、最新の本文・受信時刻・直前の状態（日付・時間帯・社名候補）を送り、RFC 6902 JSON Patch を非同期で取得します。パッチで更新できるのはこの3フィールドのみです。
 キーが未設定、API が失敗・タイムアウト、またはパッチが不正な場合は、従来のルールベース抽出に戻ります。振り分けは抽出を待ちません。
+`RESTRICTED` が含まれる本文や、そのターンを保持している対話状態は DST 用のモデルには送らず、ルールベースで処理します。
 General は Discord で本人と Bot のみに公開し、`DISCORD_FREE_RESPONSE_CHANNELS` には General の ID だけを指定します。
 `HERMES_TIMEZONE=Asia/Tokyo` とし、既存の読み取り用カレンダーを使う場合も架空の予定を用意します。
 未設定の場合は `CALENDAR_PROVIDER=fake`、`CALENDAR_OWNER_ID`、`CALENDAR_FAKE_FIXTURE_PATH` を設定します。
