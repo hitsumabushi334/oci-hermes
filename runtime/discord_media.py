@@ -351,7 +351,7 @@ def _blank_protected_spans(text: str) -> str:
         if _MEDIA_PREFIX_BEFORE_CODE_RE.search(text[max(0, start - 20) : start]):
             continue
         inner = match.group(0)[1:-1].strip()
-        if inner.upper().startswith("MEDIA:"):
+        if inner.upper().startswith("MEDIA:") and inner[6:].strip():
             continue
         spans.append(match.span())
     spans.extend(match.span() for match in _BLOCKQUOTE_RE.finditer(text))

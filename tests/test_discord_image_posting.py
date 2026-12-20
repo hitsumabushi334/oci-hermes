@@ -232,7 +232,7 @@ def test_prepare_discord_outbound_strips_inline_code_raw_media_directives(
 
     text = (
         f"Check `MEDIA:{unregistered}` and MEDIA:`{unregistered}`\n"
-        "Keep `plain_code` intact."
+        "Keep `plain_code` and `MEDIA:` intact."
     )
     prepared = prepare_discord_outbound(text)
 
@@ -240,6 +240,7 @@ def test_prepare_discord_outbound_strips_inline_code_raw_media_directives(
     assert prepared.stripped_raw_media_count == 2
     assert str(unregistered) not in prepared.text
     assert "`plain_code`" in prepared.text
+    assert "`MEDIA:`" in prepared.text
 
 
 def test_prepare_discord_outbound_preserves_lowercase_media_prose() -> None:
