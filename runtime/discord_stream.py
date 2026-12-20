@@ -21,14 +21,20 @@ _TOOL_ICONS = {
 }
 _BRIDGE_TOOLS = {"tool_search", "tool_describe", "tool_call"}
 _CURSOR = " ▉"
-_REASONING_OPEN = re.compile(r"<(?:think|reasoning)\b", re.I)
+_REASONING_OPEN = re.compile(r"<(?:think|reasoning)(?:\s+[^<>]*)?>", re.I)
+_REASONING_ATTRS_PENDING = re.compile(r"<(?:think|reasoning)\s+[^<>]*\Z", re.I)
 _REASONING_TAGS = ("<think", "<reasoning")
 
 
 def _without_pending_reasoning_tag(text: str) -> str:
     start = text.rfind("<")
-    if start >= 0 and any(tag.startswith(text[start:].lower()) for tag in _REASONING_TAGS):
-        return text[:start]
+    if start >= 0:
+        suffix = text[start:]
+        if (
+            any(tag.startswith(suffix.lower()) for tag in _REASONING_TAGS)
+            or _REASONING_ATTRS_PENDING.fullmatch(suffix)
+        ):
+            return text[:start]
     return text
 
 
@@ -92,6 +98,11 @@ class DiscordStream:
                 if opening is not None:
                     self.hide_partial = True
                     self.partial = self.partial[:opening.start()]
+                else:
+                    visible = _without_pending_reasoning_tag(self.partial)
+                    if len(self.partial) - len(visible) >= 4000:
+                        self.hide_partial = True
+                        self.partial = visible
                 self.partial = self.partial[-4000:]
         else:
             return

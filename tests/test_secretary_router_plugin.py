@@ -314,6 +314,26 @@ def test_stream_never_publishes_long_reasoning_or_split_opening_tag(monkeypatch)
     assert not any(any(word in body for word in ("<", "internal", "private", "hidden")) for body in bodies)
 
 
+def test_stream_keeps_showing_text_after_split_thinking_tag(monkeypatch) -> None:
+    bodies = []
+
+    def request(method, url, **kwargs):
+        bodies.append(kwargs["json"]["content"])
+        return SimpleNamespace(status_code=200, json=lambda: {"id": "234"})
+
+    monkeypatch.setattr("runtime.discord_stream.requests.request", request)
+    times = iter(range(20))
+    stream = DiscordStream("123", "test-token", clock=lambda: next(times))
+    stream.on_event({"type": "text", "text": "Visible <think"})
+    assert bodies == ["Visible ▉"]
+    stream.on_event({"type": "text", "text": "ing>still visible</thinking>"})
+    assert bodies[-1] == "Visible <thinking>still visible</thinking> ▉"
+    stream.on_event({"type": "text", "text": '<think mode="private"'})
+    assert len(bodies) == 2
+    stream.on_event({"type": "text", "text": ">internal"})
+    assert len(bodies) == 2
+
+
 def test_default_runner_uses_regular_poster_without_discord_token_or_platform(monkeypatch) -> None:
     plugin = _load_plugin("secretary_router")
     hook, jobs, _ = _hook(plugin, decision=_decision("calendar"))
