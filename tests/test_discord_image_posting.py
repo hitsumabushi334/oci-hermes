@@ -425,6 +425,16 @@ def test_gateway_transform_llm_output_authorizes_artifacts_and_strips_raw_media(
     )
     assert rewritten == f"結果です。\nMEDIA:{(tmp_path / 'direct.png').resolve()}"
 
+    # Attachment-only reply whose directive is rejected must return [SILENT]
+    # (never empty string, which Hermes ignores and falls back to raw text).
+    suppressed = transform(
+        response_text="ARTIFACT_MEDIA:missing_artifact",
+        session_id="s1",
+        model="m1",
+        platform="gateway",
+    )
+    assert suppressed == "[SILENT]"
+
 
 def test_native_media_send_env_enables_strict_mode_and_allows_artifact_root(
     tmp_path: Path,

@@ -1107,6 +1107,8 @@ def _transform_llm_output(
             rejected.reason,
         )
     rendered = prepared.render_for_gateway()
+    if not rendered.strip():
+        return "[SILENT]"
     return rendered if rendered != response_text else None
 
 
