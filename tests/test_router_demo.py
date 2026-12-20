@@ -329,6 +329,44 @@ def test_dst_restricted_assistant_history_falls_back_even_if_marker_was_clipped(
     assert plugin._DST.snapshot(LANE).time_filter == "午後"
 
 
+@pytest.mark.parametrize("target", ["general", "calendar"])
+def test_dst_blocks_unmarked_reply_to_restricted_input_until_it_leaves_history(monkeypatch, target):
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    plugin = load_plugin("secretary_router")
+    jobs, calls = [], []
+    plugin.configure(decider=lambda *_, **__: decision(target), dispatcher=jobs.append)
+    config = replace(load_router_config(), history_messages=2)
+    monkeypatch.setattr(plugin, "load_router_config", lambda: config)
+    monkeypatch.setattr(plugin, "default_messenger", lambda: SimpleNamespace(check=lambda *a, **kw: None))
+    monkeypatch.setattr(plugin, "request_dst_patch", calls.append)
+    restricted = "RESTRICTED: 株式会社旧名との面接"
+    reply = "株式会社旧名との面接ですね。"
+    clean = "明日の予定"
+    event = hook_event(restricted)
+    key = plugin._history_key(event["platform"], event["source"]["chat_id"], event["session_key"])
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        plugin._post_gateway_admission(**event)
+        if target == "general":
+            plugin._post_llm_call(user_message=restricted, assistant_response=reply)
+        else:
+            plugin._fill_reply(jobs[0], reply)
+        worker.submit(lambda: None).result()
+        plugin._post_gateway_admission(**hook_event(clean))
+        worker.submit(lambda: None).result()
+        assert not plugin._DST.snapshot(LANE).contains_restricted
+        with plugin._STATE_LOCK:
+            transcript = [entry for entry in plugin._thread_state(key, config).transcript if entry.text]
+            assert [(entry.text, entry.restricted) for entry in transcript[-2:]] == [(reply, True), (clean, False)]
+        plugin._post_gateway_admission(**hook_event("午後だけ"))
+        worker.submit(lambda: None).result()
+        assert calls == []
+        plugin._post_gateway_admission(**hook_event("同じ日の予定は？"))
+    [payload] = calls
+    assert payload["message"] == "同じ日の予定は？"
+
+
 @pytest.mark.parametrize("message", ["午後だけ", "明日の午後の予定"])
 def test_dst_empty_model_patch_keeps_repeated_scope(monkeypatch, message):
     plugin = load_plugin("secretary_router")

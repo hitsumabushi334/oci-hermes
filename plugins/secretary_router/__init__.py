@@ -307,20 +307,21 @@ class TurnEntry:
         expect: str | None = None,
         hint: str | None = None,
         recorded_at: datetime | None = None,
+        restricted: bool = False,
     ) -> None:
         self.role = role
         self.profile = profile
         self.max_chars = max_chars
         self.expect = expect
         self.hint = hint
-        self.restricted = False
+        self.restricted = restricted
         self.text: str | None = None
         self.timestamp_jst: str | None = None
         if text is not None:
             self.record(text, recorded_at=recorded_at)
 
     def record(self, text: str, *, recorded_at: datetime | None = None) -> None:
-        self.restricted = dst.is_restricted(text)
+        self.restricted = self.restricted or dst.is_restricted(text)
         self.text = text[: self.max_chars]
         self.timestamp_jst = (recorded_at or datetime.now(dst.JST)).astimezone(dst.JST).isoformat()
         self.expect = None
@@ -867,7 +868,7 @@ def _origin_label(key: tuple[str, str, str]) -> str:
     return f"Origin: {key[0].title()} General thread {opaque}"
 
 
-def _build_conversation_context(state: ThreadState, config: Any) -> str | None:
+def _build_conversation_context(state: ThreadState, config: Any) -> tuple[str | None, bool]:
     """Deterministic, bounded snapshot: newest turns first, oldest dropped at the limits.
 
     Caller holds ``_STATE_LOCK``.  Reserved replies that have not arrived are
@@ -876,6 +877,7 @@ def _build_conversation_context(state: ThreadState, config: Any) -> str | None:
     """
     budget = config.handoff_max_chars
     blocks: list[str] = []
+    restricted = False
     for entry in reversed(state.transcript):
         if len(blocks) >= config.handoff_max_messages or budget <= 0:
             break
@@ -890,10 +892,11 @@ def _build_conversation_context(state: ThreadState, config: Any) -> str | None:
             text = text[: room - 1] + "…"
         block = f"{header}\n{text}"
         blocks.append(block)
+        restricted = restricted or entry.restricted
         budget -= len(block) + 1
     if not blocks:
-        return None
-    return "\n".join(reversed(blocks))
+        return None, False
+    return "\n".join(reversed(blocks)), restricted
 
 
 def _build_handoff(context: str | None, key: tuple[str, str, str]) -> str | None:
@@ -965,6 +968,9 @@ def _route(
     ticket: dst.Ticket | None = None,
     previous: dst.State | None = None,
     image_paths: tuple[Path, ...] = (),
+    *,
+    reply_restricted: bool = False,
+    context_restricted: bool = False,
 ) -> dict[str, str] | None:
     options = {}
     if image_paths:
@@ -1006,7 +1012,10 @@ def _route(
         public_company = names[0] if len(names) == 1 else ""
     with _STATE_LOCK:
         state = _thread_state(key, config)
-        slot = TurnEntry("assistant", target, None, max_chars=config.handoff_max_chars)
+        slot = TurnEntry(
+            "assistant", target, None, max_chars=config.handoff_max_chars,
+            restricted=reply_restricted or (hint is not None and context_restricted),
+        )
         state.transcript.append(slot)
     _dispatcher()(
         RouteJob(
@@ -1043,12 +1052,15 @@ def _route(
     return {"action": "handled"}
 
 
-def _await_general_reply(key: tuple[str, str, str], config: Any, given: str, hint: str | None) -> None:
+def _await_general_reply(
+    key: tuple[str, str, str], config: Any, given: str, hint: str | None, *, restricted: bool
+) -> None:
     """Reserve General's reply in thread order; ``post_llm_call`` fills it."""
     with _STATE_LOCK:
         _thread_state(key, config).transcript.append(
             TurnEntry(
-                "assistant", config.entry_profile, None, max_chars=config.handoff_max_chars, expect=given, hint=hint
+                "assistant", config.entry_profile, None, max_chars=config.handoff_max_chars,
+                expect=given, hint=hint, restricted=restricted,
             )
         )
 
@@ -1116,6 +1128,7 @@ def _post_gateway_admission(
 ) -> dict[str, str] | None:
     del message_id
     recorded: tuple[tuple[str, str, str], Any, str] | None = None
+    reply_restricted = context_restricted = False
     try:
         if not isinstance(source, dict) or source.get("profile") != "general":
             return None
@@ -1139,8 +1152,12 @@ def _post_gateway_admission(
             current = state.current_target
             # One snapshot of the past, taken before this turn is recorded: Jev
             # routes on it and a switch hands exactly it over.
-            context = _build_conversation_context(state, config)
+            context, context_restricted = _build_conversation_context(state, config)
             history = _build_dst_history(state, config) if ticket is not None else ()
+            reply_restricted = (
+                dst.is_restricted(message) or (previous is not None and previous.contains_restricted)
+                or any(entry.role == "user" and entry.restricted for entry in state.transcript)
+            )
             state.transcript.append(TurnEntry(
                 "user", None, message, max_chars=config.handoff_max_chars,
                 recorded_at=ticket.received_at if ticket is not None else None,
@@ -1150,7 +1167,10 @@ def _post_gateway_admission(
             _schedule_extraction(ticket, message, previous, history)
         if current not in config.candidates:
             current = None
-        result = _route(key, source, message, context, current, config, ticket, previous, image_paths=images)
+        result = _route(
+            key, source, message, context, current, config, ticket, previous, image_paths=images,
+            reply_restricted=reply_restricted, context_restricted=context_restricted,
+        )
     except RouterError as exc:
         logger.info("router_fallback reason=policy_denied error=%s", type(exc).__name__)
         result = None
@@ -1163,7 +1183,11 @@ def _post_gateway_admission(
         # Every non-handled exit leaves the turn to General's normal gateway flow.
         key, config, message = recorded
         try:
-            _await_general_reply(key, config, message, (result or {}).get("hint"))
+            hint = (result or {}).get("hint")
+            _await_general_reply(
+                key, config, message, hint,
+                restricted=reply_restricted or (hint is not None and context_restricted),
+            )
         except Exception as exc:
             logger.warning("router_general_reserve_failed error=%s", type(exc).__name__)
     return None

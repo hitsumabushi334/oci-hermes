@@ -196,6 +196,7 @@ General チャンネルの振り分けには既定で Gemini Decisions API（`ge
 `gateway.env` の `OPENCODE_GO_API_KEY` が設定されている場合、最新の本文・日本時間の受信時刻と曜日・直前の状態（日付・時間帯・社名候補）・同じスレッドの直近の発言と応答を送り、RFC 6902 JSON Patch を非同期で取得します。履歴は `config/router.yml` の `history_messages` 件、合計 `handoff_max_chars` 文字までで、最新の本文にある参照の解決にだけ使います。履歴内の「明日」などは、その発言・応答を記録した日本時間を基準に解釈します。パッチで更新できるのはこの3フィールドのみです。
 キーが未設定、API が失敗・タイムアウト、またはパッチが不正な場合は、従来のルールベース抽出に戻ります。振り分けは抽出を待ちません。
 最新の本文または送信対象の履歴に `RESTRICTED` が含まれる場合や、対話状態がそのようなユーザー発言を保持している場合は、DST 用のモデルを呼ばずルールベースで処理します。
+制限された入力や引き継ぎに基づく応答も、本文にマーカーがなくても制限付きの履歴として扱います。
 General は Discord で本人と Bot のみに公開し、`DISCORD_FREE_RESPONSE_CHANNELS` には General の ID だけを指定します。
 `HERMES_TIMEZONE=Asia/Tokyo` とし、既存の読み取り用カレンダーを使う場合も架空の予定を用意します。
 未設定の場合は `CALENDAR_PROVIDER=fake`、`CALENDAR_OWNER_ID`、`CALENDAR_FAKE_FIXTURE_PATH` を設定します。
