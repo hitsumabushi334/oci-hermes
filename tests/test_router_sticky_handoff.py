@@ -55,7 +55,7 @@ class _Jev:
 def test_shipped_config_has_sticky_and_handoff_settings() -> None:
     config = load_router_config()
 
-    assert config.initial_threshold == pytest.approx(0.6)
+    assert config.initial_threshold == pytest.approx(0.8)
     assert config.threshold == pytest.approx(config.initial_threshold)
     assert config.switch_threshold == pytest.approx(0.8)
     assert config.domain_change_threshold == pytest.approx(0.8)
@@ -91,8 +91,8 @@ def test_switch_threshold_below_initial_is_rejected(tmp_path) -> None:
 def test_initial_routing_uses_initial_threshold() -> None:
     cfg = _config()
 
-    assert resolve_route(None, {"researcher": 0.61, "general": 0.39}, None, cfg)[0] == "researcher"
-    assert resolve_route(None, {"researcher": 0.59, "general": 0.41}, None, cfg)[0] == "general"
+    assert resolve_route(None, {"researcher": 0.81, "general": 0.19}, None, cfg)[0] == "researcher"
+    assert resolve_route(None, {"researcher": 0.79, "general": 0.21}, None, cfg)[0] == "general"
 
 
 def test_top_equal_to_current_stays() -> None:
@@ -157,6 +157,27 @@ def test_decide_follow_up_keeps_current_specialist() -> None:
     assert decision.target == "researcher"
     assert decision.reason == "sticky"
     assert decision.domain_change == pytest.approx(0.05)
+
+
+def test_file_follow_up_prompts_for_general_and_switches_from_researcher() -> None:
+    class Classifier:
+        def classify_route(self, *, state, candidates, instructions, domain_change_instructions):
+            assert "Current user request:\n調べてくれた内容をファイルにまとめて作って" in state
+            assert "ファイル・文書などの成果物" in instructions
+            assert "general" in instructions
+            assert "ファイル・文書などの成果物" in candidates["general"]
+            assert "読み取り専用" in candidates["researcher"]
+            assert "general への明確な担当変更" in domain_change_instructions
+            return ClassifierAnswer(probabilities={"researcher": 0.28, "general": 0.72}, domain_change=0.95)
+
+    decision = decide(
+        "調べてくれた内容をファイルにまとめて作って",
+        client=Classifier(),
+        config=load_router_config(),
+        current_target="researcher",
+        conversation_context="ASSISTANT via researcher: 調査結果を確認しました。",
+    )
+    assert (decision.target, decision.reason) == ("general", "domain_change")
 
 
 def test_decide_domain_change_switches_to_calendar() -> None:
@@ -224,7 +245,7 @@ def test_distribution_must_be_a_single_choice_distribution(raw) -> None:
 def test_rounding_error_in_distribution_is_accepted() -> None:
     raw = {"calendar": 0.7004, "general": 0.3005}
 
-    decision = decide("x", client=SimpleNamespace(classify=lambda **kwargs: raw), config=_config())
+    decision = decide("x", client=SimpleNamespace(classify=lambda **kwargs: raw), config=_config(threshold=0.6))
 
     assert decision.target == "calendar"
 
