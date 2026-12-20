@@ -631,6 +631,14 @@ def validate_bot_desktop_profiles(
         raise ValueError(f"bot_desktop.yml enabled_profiles has unknown profiles: {unknown}")
 
 
+def _media_delivery_gateway_settings() -> dict[str, Any]:
+    artifact_root = os.getenv("ARTIFACT_ROOT", "").strip() or "/var/lib/hermes-secretary/artifacts"
+    return {
+        "strict": True,
+        "media_delivery_allow_dirs": [artifact_root],
+    }
+
+
 def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     """Render non-secret Hermes settings for one default multiplex gateway."""
     enabled_plugins = _enabled_plugin_names()
@@ -655,6 +663,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         "gateway": {
             "multiplex_profiles": True,
             "profile_routes": list(profile_routes),
+            **_media_delivery_gateway_settings(),
         },
         "profile_routes": list(profile_routes),
         "discord": {
@@ -808,6 +817,7 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
             "plugins": {
                 "enabled": _with_extra_plugins(base_plugins, memory_settings, memory_doc),
             },
+            "gateway": _media_delivery_gateway_settings(),
             "agent": {"disabled_toolsets": disabled},
         }
         profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))

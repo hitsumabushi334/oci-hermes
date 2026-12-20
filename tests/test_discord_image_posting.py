@@ -464,3 +464,27 @@ def test_gateway_env_example_configures_strict_native_media_delivery() -> None:
     text = (REPO_ROOT / "deployment" / "oci" / "gateway.env.example").read_text(encoding="utf-8")
     assert "HERMES_MEDIA_DELIVERY_STRICT=1" in text
     assert "HERMES_MEDIA_ALLOW_DIRS=/var/lib/hermes-secretary/artifacts" in text
+
+
+def test_rendered_gateway_and_profile_configs_allow_artifact_root_for_direct_replies(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from runtime import config as runtime_config
+
+    artifact_dir = str(tmp_path / "artifacts")
+    monkeypatch.setenv("ARTIFACT_ROOT", artifact_dir)
+    settings = runtime_config.RuntimeSettings(
+        discord_guild_id="100",
+        general_channel_id="200",
+        calendar_channel_id="300",
+    )
+
+    gateway_cfg = runtime_config.render_gateway_config(settings)
+    assert gateway_cfg["gateway"]["strict"] is True
+    assert gateway_cfg["gateway"]["media_delivery_allow_dirs"] == [artifact_dir]
+
+    profile_cfgs = runtime_config.render_profile_configs(settings)
+    assert profile_cfgs
+    for profile_id, cfg in profile_cfgs.items():
+        assert cfg["gateway"]["strict"] is True, profile_id
+        assert cfg["gateway"]["media_delivery_allow_dirs"] == [artifact_dir], profile_id
