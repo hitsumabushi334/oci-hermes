@@ -136,7 +136,7 @@ sudo -u hermes -H env HERMES_HOME=/var/lib/hermes /opt/hermes/venv/bin/hermes pl
 sudo -u hermes -H env HERMES_HOME=/var/lib/hermes/profiles/general /opt/hermes/venv/bin/hermes plugins install claude-subscription-directsdk
 ```
 
-## OpenCode Go（Researcher / Calendar）
+## OpenCode Go（Researcher / Calendar / DST）
 
 Researcher と Calendar の既定モデルは DeepSeek V4.1 Flash 1214
 （`deepseek-v4.1-flash`）です。Hermes はモデル ID
@@ -155,7 +155,7 @@ sudo systemctl restart opencodex.service
 ```
 
 旧構成からの移行後、Researcher / Calendar の `.env` から `OPENCODE_GO_API_KEY` を削除できます。
-面接デモの対話状態抽出（DST）やネイティブプロバイダーを使う場合は、`gateway.env` のキーを残してください。
+面接デモの対話状態抽出（DST）も同じ OpenCodex 登録を利用します。`gateway.env` に `OPENCODE_GO_API_KEY` が必要なのは、ネイティブの `opencode-go` プロバイダーを明示的に使う場合だけです。
 スモークテストは各対象プロファイルのホームから Hermes CLI を実行し、
 OpenCodex 経由の応答を検証します。
 
@@ -203,11 +203,10 @@ General チャンネルの振り分けには既定で Gemini Decisions API（`ge
 
 面接デモでは `HERMES_INTERVIEW_DEMO=1` を設定して Gateway 設定を生成します。
 振り分け先の候補は General、Calendar、Researcher の3つになり、Calendar は読み取り専用になります。
-対話状態（DST）の抽出には `config/models.yml` の `service_models.dst` を使い、既定は OpenCode Go の `hy4-flash` です。振り分けモデルとは別です。
-`gateway.env` の `OPENCODE_GO_API_KEY` が設定されている場合、最新の本文・日本時間の受信時刻と曜日・直前の状態（日付・時間帯・社名候補）・同じスレッドの直近の発言と応答を送り、RFC 6902 JSON Patch を非同期で取得します。`hy4-flash` には厳格な JSON Schema を指定して操作・パス・値の型を制限し、応答は適用前にも検証します。履歴は `config/router.yml` の `history_messages` 件、合計 `handoff_max_chars` 文字までで、最新の本文にある参照の解決にだけ使います。履歴内の「明日」などは、その発言・応答を記録した日本時間を基準に解釈します。パッチで更新できるのはこの3フィールドのみです。
-キーが未設定、API が失敗・タイムアウト、またはパッチが不正な場合は、従来のルールベース抽出に戻ります。振り分けは抽出を待ちません。
-最新の本文または送信対象の履歴に `RESTRICTED` が含まれる場合や、対話状態がそのようなユーザー発言を保持している場合は、DST 用のモデルを呼ばずルールベースで処理します。
-制限された入力や引き継ぎに基づく応答も、本文にマーカーがなくても制限付きの履歴として扱います。
+対話状態（DST）の抽出には `config/models.yml` の `service_models.dst` を使い、OpenCodex のローカル Chat Completions API 経由で OpenCode Go の `hy4-flash` を呼びます。振り分けモデルとは別です。OpenCodex は `versions.lock.yml` のバージョンと、上記 OpenCode Go の登録手順を使います。
+`gateway.env` の `HERMES_OPENCODEX_KEY` はローカル OpenCodex 用です。上流用の `OPENCODE_API_KEY` は Gateway ではなく OpenCodex サービス側に設定します。担当の回答が確定した後、同じ利用者・スレッドの Working Memory、直近の履歴、最新の発言、回答、許可されたカレンダー結果の要約、JST の受信日時と曜日を送ります。履歴は `config/router.yml` の `history_messages` 件、合計 `handoff_max_chars` 文字までです。履歴内の相対日は各発言・応答の JST タイムスタンプを基準に解釈します。振り分けや Discord の返信はモデルを待ちません。
+モデルは [汎用スキーマ](../../schemas/working-memory.schema.json) の `entities`、`relations`、`focus`、`current_goal` に対する RFC 6902 JSON Patch のみを返します。`hy4-flash` の構造化出力で操作・パスを制限し、適用後のスキーマ、日時形式、ID 参照を検証し、不正なパッチや競合した更新は破棄します。キーなし・通信失敗時の正規表現は、面接デモのローカルな日付・社名補完にだけ使い、Working Memory は更新しません。
+`RESTRICTED`、資格情報の形式、または添付ファイル用の指示が検出された入力は DST モデルへ送信しません。制限された入力や引き継ぎに基づく応答も、マーカーがなくても制限付きの履歴として扱います。ツールの生出力、内部 ID、予定の詳細メモも送信しません。Working Memory は権限を絞った SQLite（既定: `${HERMES_HOME}/secretary_router/working-memory.db`、`SECRETARY_ROUTER_STATE_DB` 指定時はそのパスに `.dst` を追加）に保存します。どちらの環境変数もない場合はプロセス内だけに保持します。
 General は Discord で本人と Bot のみに公開し、`DISCORD_FREE_RESPONSE_CHANNELS` には General の ID だけを指定します。
 `HERMES_TIMEZONE=Asia/Tokyo` とし、既存の読み取り用カレンダーを使う場合も架空の予定を用意します。
 未設定の場合は `CALENDAR_PROVIDER=fake`、`CALENDAR_OWNER_ID`、`CALENDAR_FAKE_FIXTURE_PATH` を設定します。

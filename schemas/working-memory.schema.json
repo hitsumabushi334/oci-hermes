@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/working-memory.schema.json",
+  "title": "Dialogue working memory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["entities", "relations", "focus", "current_goal"],
+  "properties": {
+    "entities": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "type", "name"],
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "type": {"$ref": "#/$defs/label"},
+          "name": {"$ref": "#/$defs/label"},
+          "attributes": {"$ref": "#/$defs/attributes"}
+        }
+      }
+    },
+    "relations": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "relation", "target"],
+        "properties": {
+          "source": {"$ref": "#/$defs/id"},
+          "relation": {"$ref": "#/$defs/label"},
+          "target": {"$ref": "#/$defs/id"}
+        }
+      }
+    },
+    "focus": {
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/id"}
+    },
+    "current_goal": {"anyOf": [{"$ref": "#/$defs/label"}, {"type": "null"}]}
+  },
+  "$defs": {
+    "id": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*(?![\\s\\S])"},
+    "label": {"type": "string", "minLength": 1, "maxLength": 300},
+    "scalar": {"type": ["string", "number", "boolean", "null"], "maxLength": 300},
+    "attributes": {
+      "type": "object",
+      "maxProperties": 20,
+      "propertyNames": {"$ref": "#/$defs/label"},
+      "properties": {
+        "date": {"type": "string", "format": "date"},
+        "time": {"type": "string", "minLength": 5, "maxLength": 5, "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"},
+        "start_at": {"type": "string", "format": "date-time"},
+        "end_at": {"type": "string", "format": "date-time"}
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {"$ref": "#/$defs/scalar"},
+          {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/scalar"}}
+        ]
+      }
+    }
+  }
+}
