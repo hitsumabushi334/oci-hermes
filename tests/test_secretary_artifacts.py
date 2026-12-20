@@ -197,6 +197,13 @@ def test_general_csv_sanitization_and_limits(artifact_tools, monkeypatch, tmp_pa
     assert not call("create_text_artifact", {"filename": "a.txt", "content": "", "path": "x"})["success"]
 
 
+def test_general_csv_bom_before_quoted_field(artifact_tools, tmp_path):
+    _, _, call = artifact_tools
+    result = call("create_text_artifact", {"filename": "table.csv", "content": '\ufeff"a,b",c'})
+    assert result["success"]
+    assert (tmp_path / "general" / result["artifact_id"] / "table.csv").read_bytes() == b'"a,b",c\r\n'
+
+
 def test_legacy_migration_and_general_namespace_isolation(artifact_tools, tmp_path, monkeypatch):
     plugin, _, call = artifact_tools
     with sqlite3.connect(tmp_path / "registry.db") as conn:

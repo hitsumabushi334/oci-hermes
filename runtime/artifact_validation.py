@@ -76,7 +76,7 @@ def validate_document(payload: bytes, mime_type: str, *, sanitize_csv: bool = Fa
     if mime_type == "text/csv":
         result = io.StringIO(newline="")
         writer = csv.writer(result)
-        for row in csv.reader(io.StringIO(text, newline=""), strict=True):
+        for row in csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""), strict=True):
             safe_row = []
             for cell in row:
                 if sensitive_artifact_text(cell):
