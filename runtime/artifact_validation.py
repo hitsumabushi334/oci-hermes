@@ -7,21 +7,30 @@ import re
 import unicodedata
 from typing import Any
 
-from runtime.redact import contains_secret_text
+from runtime.redact import (
+    contains_secret_text,
+    is_credential_key,
+    iter_credential_assignments,
+)
 
 DOCUMENT_MIME_TYPES = {
     ".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv", ".json": "application/json",
 }
-_SENSITIVE_ASSIGNMENT = re.compile(
-    r"""(?i)\b(?:AWS_SECRET_ACCESS_KEY|DISCORD_BOT_TOKEN|[\w-]*API[_-]?KEY)\b["']?\s*[:=]\s*["']?[^\s"',;}\]]+"""
-)
+_SHORT_SECRET_KEY = re.compile(r"(?:AWS_SECRET_ACCESS_KEY|DISCORD_BOT_TOKEN|.*API[_-]?KEY)", re.IGNORECASE)
+_ASSIGNMENT_CHAR = re.compile(r"""[^\s"',;}\]]""")
 _RESTRICTED = re.compile(r"\bRESTRICTED\b", re.IGNORECASE)
 _NEGATIVE_NUMBER = re.compile(r"-[0-9]+(?:\.[0-9]+)?")
 _RESERVED_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE)
 
 
 def sensitive_artifact_text(text: str) -> bool:
-    return bool(_RESTRICTED.search(text) or _SENSITIVE_ASSIGNMENT.search(text) or contains_secret_text(text))
+    return bool(
+        _RESTRICTED.search(text) or contains_secret_text(text)
+        or any(
+            _SHORT_SECRET_KEY.fullmatch(key) and _ASSIGNMENT_CHAR.match(text, start)
+            for key, start in iter_credential_assignments(text)
+        )
+    )
 
 
 def validate_artifact_filename(value: Any) -> str:
@@ -76,7 +85,20 @@ def validate_document(payload: bytes, mime_type: str, *, sanitize_csv: bool = Fa
     if mime_type == "text/csv":
         result = io.StringIO(newline="")
         writer = csv.writer(result)
-        for row in csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""), strict=True):
+        rows = csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""), strict=True)
+        credential_columns = None
+        for row in rows:
+            if not row:
+                if sanitize_csv:
+                    writer.writerow(row)
+                continue
+            if credential_columns is None:
+                credential_columns = [is_credential_key(header.strip()) for header in row]
+            elif any(
+                sensitive and cell.strip()
+                for sensitive, cell in zip(credential_columns, row, strict=False)
+            ):
+                raise ValueError("artifact has sensitive text")
             safe_row = []
             for cell in row:
                 if sensitive_artifact_text(cell):

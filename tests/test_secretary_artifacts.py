@@ -204,6 +204,43 @@ def test_general_csv_bom_before_quoted_field(artifact_tools, tmp_path):
     assert (tmp_path / "general" / result["artifact_id"] / "table.csv").read_bytes() == b'"a,b",c\r\n'
 
 
+@pytest.mark.parametrize("override", [None, "/runtime"])
+def test_authenticated_root_general_turn_uses_bound_gateway_identity(artifact_tools, monkeypatch, tmp_path, override):
+    _, _, call = artifact_tools
+    constants = sys.modules["hermes_constants"]
+    monkeypatch.setattr(constants, "get_hermes_home_override", lambda: override)
+    monkeypatch.setattr(constants, "get_hermes_home", lambda: "/runtime", raising=False)
+    monkeypatch.setattr(constants, "profile_name_for_home", lambda _: "default")
+    bound = {
+        "HERMES_SESSION_ACTOR_ID": "root-user",
+        "HERMES_SESSION_ID": "sess-1",
+        "HERMES_SESSION_PLATFORM": "discord",
+    }
+    monkeypatch.setattr(sys.modules["gateway.session_context"], "bound_session_env", lambda name: bound.get(name, ""))
+    args = {"filename": "report.txt", "content": "ok"}
+    assert not call("create_text_artifact", args, session_id="different")["success"]
+    bound["HERMES_SESSION_PROFILE"] = "analysis"
+    assert not call("create_text_artifact", args)["success"]
+    bound["HERMES_SESSION_PROFILE"] = ""
+    assert call("create_text_artifact", args)["success"]
+    with sqlite3.connect(tmp_path / "registry.db") as conn:
+        assert conn.execute("SELECT owner_profile, owner_user_id FROM artifact_registry").fetchone() == (
+            "general", "root-user",
+        )
+    del bound["HERMES_SESSION_ACTOR_ID"]
+    monkeypatch.setenv("HERMES_SESSION_ACTOR_ID", "spoofed")
+    assert not call("create_text_artifact", args)["success"]
+
+
+def test_general_csv_uses_credential_headers_to_validate_values(artifact_tools):
+    _, _, call = artifact_tools
+    args = {"filename": "table.csv"}
+    assert call("create_text_artifact", {**args, "content": "name,AWS_SECRET_ACCESS_KEY\nexample, "})["success"]
+    assert not call("create_text_artifact", {
+        **args, "content": "\nname,AWS_SECRET_ACCESS_KEY\nexample," + "a" * 40,
+    })["success"]
+
+
 def test_legacy_migration_and_general_namespace_isolation(artifact_tools, tmp_path, monkeypatch):
     plugin, _, call = artifact_tools
     with sqlite3.connect(tmp_path / "registry.db") as conn:

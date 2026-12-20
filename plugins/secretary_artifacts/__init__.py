@@ -15,7 +15,7 @@ import sqlite3
 import subprocess
 import time
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import uuid4
@@ -28,7 +28,12 @@ from runtime.artifact_validation import (
     validate_artifact_filename,
     validate_document,
 )
-from runtime.caller import CallerResolutionError, dispatch_ids, resolve_caller_profile
+from runtime.caller import (
+    CallerResolutionError,
+    dispatch_ids,
+    is_root_general_turn,
+    resolve_caller_profile,
+)
 
 _COMMON = {"type": "object", "additionalProperties": False}
 _GENERAL_TOOLSET = "secretary_general_artifacts"
@@ -232,7 +237,7 @@ def _legacy_owner(kwargs: dict[str, Any]) -> tuple[str | None, str | None, str |
     try:
         profile = resolve_caller_profile(kwargs)
     except CallerResolutionError:
-        profile = None
+        profile = "general" if is_root_general_turn(session) else None
     if profile == "general":
         raise ValueError("legacy artifact tools are not available to General")
     return profile, _bound_user(), session or None
@@ -240,8 +245,13 @@ def _legacy_owner(kwargs: dict[str, Any]) -> tuple[str | None, str | None, str |
 
 def _general_owner(kwargs: dict[str, Any]) -> tuple[str, str, str]:
     session, _ = dispatch_ids(kwargs)
-    profile = resolve_caller_profile(kwargs)
     user = _bound_user()
+    try:
+        profile = resolve_caller_profile(kwargs)
+    except CallerResolutionError:
+        if not is_root_general_turn(session):
+            raise
+        profile = "general"
     if profile != "general" or not session or not user:
         raise CallerResolutionError("General artifacts require authenticated General requester context")
     if kwargs.get("classification") not in (None, "PUBLIC", "INTERNAL", "CONFIDENTIAL"):
@@ -348,19 +358,13 @@ def _bounded_setting(name: str, default: int, maximum: int) -> int:
     return value
 
 
-_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-
-
 @contextmanager
-def _artifact_root_fd():
-    raw = os.getenv("ARTIFACT_ROOT", "").strip()
-    if not raw:
-        raise ValueError("ARTIFACT_ROOT is required")
-    root = Path(os.path.abspath(raw))
-    fd = os.open(root.anchor, _DIRECTORY_FLAGS)
+def _artifact_root_fd(root: Path):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root.anchor, flags)
     try:
         for segment in root.parts[1:]:
-            child = os.open(segment, _DIRECTORY_FLAGS, dir_fd=fd)
+            child = os.open(segment, flags, dir_fd=fd)
             os.close(fd)
             fd = child
         yield fd
@@ -368,62 +372,90 @@ def _artifact_root_fd():
         os.close(fd)
 
 
-def _store_general(files: list[tuple[str, str, bytes]], owner: tuple[str, str, str]) -> list[dict[str, Any]]:
-    if not files:
-        return []
-    records = []
-    created = []
-    with _artifact_root_fd() as root_fd:
+def _check_storage_directory(path: Path, root: Path) -> None:
+    resolved = path.resolve(strict=True)
+    if path.is_symlink() or resolved != path or not resolved.is_dir():
+        raise ValueError("artifact directory is not a plain directory")
+    resolved.relative_to(root)
+
+
+@contextmanager
+def _general_storage():
+    raw = os.getenv("ARTIFACT_ROOT", "").strip()
+    if not raw:
+        raise ValueError("ARTIFACT_ROOT is required")
+    root = Path(os.path.abspath(raw))
+    if os.name == "nt":
+        _check_storage_directory(root, root)
+        general = root / "general"
+        general.mkdir(mode=0o700, exist_ok=True)
+        _check_storage_directory(general, root)
+
+        def write(artifact_id: str, filename: str, payload: bytes, rollback: ExitStack) -> None:
+            directory = general / artifact_id
+            directory.mkdir(mode=0o700)
+            rollback.callback(directory.rmdir)
+            _check_storage_directory(directory, root)
+            target = directory / filename
+            with target.open("xb") as output:
+                rollback.callback(target.unlink)
+                output.write(payload)
+
+        yield write
+        return
+
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with _artifact_root_fd(root) as root_fd:
         try:
             os.mkdir("general", mode=0o700, dir_fd=root_fd)
         except FileExistsError:
             pass
-        general_fd = os.open("general", _DIRECTORY_FLAGS, dir_fd=root_fd)
+        general_fd = os.open("general", flags, dir_fd=root_fd)
         try:
-            _init_registry()
-            with sqlite3.connect(_registry_db()) as conn:
-                for filename, mime_type, payload in files:
-                    artifact_id = f"artifact_{uuid4().hex}"
+            with ExitStack() as directory_scope:
+                def write(artifact_id: str, filename: str, payload: bytes, rollback: ExitStack) -> None:
                     os.mkdir(artifact_id, mode=0o700, dir_fd=general_fd)
-                    created.append((artifact_id, filename))
-                    directory = os.open(artifact_id, _DIRECTORY_FLAGS, dir_fd=general_fd)
-                    try:
-                        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                        with os.fdopen(os.open(filename, flags, 0o600, dir_fd=directory), "wb") as output:
-                            output.write(payload)
-                    finally:
-                        os.close(directory)
-                    sha256 = hashlib.sha256(payload).hexdigest()
-                    conn.execute(
-                        """INSERT INTO artifact_registry
-                           (artifact_id, relative_path, mime_type, owner_profile, owner_user_id,
-                            owner_session_id, content_sha256, size_bytes, filename)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (artifact_id, f"general/{artifact_id}/{filename}", mime_type, *owner,
-                         sha256, len(payload), filename),
-                    )
-                    records.append({
-                        "artifact_id": artifact_id,
-                        "storage_uri": f"artifact-store://{artifact_id}",
-                        "filename": filename,
-                        "mime_type": mime_type,
-                        "content_hash": f"sha256:{sha256}",
-                        "size_bytes": len(payload),
-                    })
-        except BaseException:
-            for artifact_id, filename in reversed(created):
-                directory = os.open(artifact_id, _DIRECTORY_FLAGS, dir_fd=general_fd)
-                try:
-                    try:
-                        os.unlink(filename, dir_fd=directory)
-                    except FileNotFoundError:
-                        pass
-                finally:
-                    os.close(directory)
-                os.rmdir(artifact_id, dir_fd=general_fd)
-            raise
+                    rollback.callback(os.rmdir, artifact_id, dir_fd=general_fd)
+                    directory = os.open(artifact_id, flags, dir_fd=general_fd)
+                    directory_scope.callback(os.close, directory)
+                    file_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                    with os.fdopen(os.open(filename, file_flags, 0o600, dir_fd=directory), "wb") as output:
+                        rollback.callback(os.unlink, filename, dir_fd=directory)
+                        output.write(payload)
+
+                yield write
         finally:
             os.close(general_fd)
+
+
+def _store_general(files: list[tuple[str, str, bytes]], owner: tuple[str, str, str]) -> list[dict[str, Any]]:
+    if not files:
+        return []
+    records = []
+    with _general_storage() as write, ExitStack() as rollback:
+        _init_registry()
+        with sqlite3.connect(_registry_db()) as conn:
+            for filename, mime_type, payload in files:
+                artifact_id = f"artifact_{uuid4().hex}"
+                write(artifact_id, filename, payload, rollback)
+                sha256 = hashlib.sha256(payload).hexdigest()
+                conn.execute(
+                    """INSERT INTO artifact_registry
+                       (artifact_id, relative_path, mime_type, owner_profile, owner_user_id,
+                        owner_session_id, content_sha256, size_bytes, filename)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (artifact_id, f"general/{artifact_id}/{filename}", mime_type, *owner,
+                     sha256, len(payload), filename),
+                )
+                records.append({
+                    "artifact_id": artifact_id,
+                    "storage_uri": f"artifact-store://{artifact_id}",
+                    "filename": filename,
+                    "mime_type": mime_type,
+                    "content_hash": f"sha256:{sha256}",
+                    "size_bytes": len(payload),
+                })
+        rollback.pop_all()
     return records
 
 

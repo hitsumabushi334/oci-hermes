@@ -32,3 +32,10 @@ def test_every_cookie_in_a_cookie_header_is_redacted(line: str) -> None:
 def test_text_after_a_json_cookie_value_survives() -> None:
     redacted = redact_text('{"Cookie": "a=abcdef123456; b=uvwxyz123456", "status": 200}')
     assert '"status": 200' in redacted
+
+
+def test_secret_detector_handles_long_identifiers_and_still_detects_credentials() -> None:
+    plain = "a" * 200_000
+    assert not contains_secret_text(plain)
+    assert contains_secret_text(f"{plain}_secret=abcdef123456")
+    assert not contains_secret_text("authorization=Bearer [REDACTED]")

@@ -59,6 +59,36 @@ def test_general_gateway_delivery(monkeypatch, tmp_path, filename, payload):
     )
 
 
+def test_root_general_gateway_delivers_with_bound_session(monkeypatch, tmp_path):
+    artifact_id, path = _owned(monkeypatch, tmp_path, "note.txt", b"example")
+    context = ModuleType("gateway.session_context")
+    bound = {
+        "HERMES_SESSION_PLATFORM": "discord",
+        "HERMES_SESSION_PROFILE": "default",
+        "HERMES_SESSION_ACTOR_ID": "user",
+        "HERMES_SESSION_ID": "session",
+    }
+    monkeypatch.setattr(context, "bound_session_env", lambda name: bound.get(name, ""), raising=False)
+    monkeypatch.setitem(sys.modules, "gateway.session_context", context)
+    constants = ModuleType("hermes_constants")
+    monkeypatch.setattr(constants, "get_hermes_home", lambda: "/runtime", raising=False)
+    monkeypatch.setattr(constants, "profile_name_for_home", lambda _: "default", raising=False)
+    monkeypatch.setitem(sys.modules, "hermes_constants", constants)
+    plugin = load_plugin("secretary_router")
+    message = f"ARTIFACT_MEDIA:{artifact_id}"
+    assert plugin._transform_llm_output(response_text=message, platform="gateway", session_id="session") == (
+        f"MEDIA:{path}"
+    )
+    assert plugin._transform_llm_output(
+        response_text=message, platform="gateway", session_id="different",
+    ) == "[SILENT]"
+
+
+def test_csv_credential_column_is_rejected_on_delivery(monkeypatch, tmp_path):
+    artifact_id, _ = _owned(monkeypatch, tmp_path, "table.csv", b"AWS_SECRET_ACCESS_KEY\n" + b"a" * 40)
+    assert not prepare_discord_outbound(f"ARTIFACT_MEDIA:{artifact_id}", **OWNER).has_deliverable
+
+
 @pytest.mark.parametrize(
     "identities",
     [{}, {"caller_profile": "analysis"}, {**OWNER, "caller_user_id": "other"},

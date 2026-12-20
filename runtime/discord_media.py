@@ -368,34 +368,44 @@ def resolve_authorized_image(
     )
 
 
-def _read_attachment(path: Path, limit: int) -> bytes:
-    flags = os.O_RDONLY | os.O_NOFOLLOW
+def _read_attachment(path: Path, root: Path, limit: int) -> bytes:
     try:
         with ExitStack() as stack:
-            directory = os.open(path.anchor, flags | os.O_DIRECTORY)
-            stack.callback(os.close, directory)
-            for component in path.parts[1:-1]:
-                directory = os.open(component, flags | os.O_DIRECTORY, dir_fd=directory)
+            directory = None
+            if os.name == "nt":
+                if any(part.is_symlink() for part in (path, *path.parents)) or path.resolve(strict=True) != path:
+                    raise ArtifactAuthorizationError("symlink_not_allowed")
+                path.relative_to(root)
+                file = stack.enter_context(path.open("rb"))
+            else:
+                flags = os.O_RDONLY | os.O_NOFOLLOW
+                directory = os.open(path.anchor, flags | os.O_DIRECTORY)
                 stack.callback(os.close, directory)
-            fd = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=directory)
-            with os.fdopen(fd, "rb") as file:
-                before = os.fstat(fd)
-                if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-                    raise ArtifactAuthorizationError("artifact_not_single_regular_file")
-                if before.st_size > limit:
-                    raise ArtifactAuthorizationError("artifact_too_large")
-                payload = file.read(limit + 1)
-                after = os.fstat(fd)
-                current = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
-                if (
-                    len(payload) > limit or len(payload) != before.st_size
-                    or after.st_nlink != 1 or after.st_mtime_ns != before.st_mtime_ns
-                    or after.st_ctime_ns != before.st_ctime_ns
-                    or (current.st_dev, current.st_ino, current.st_ctime_ns)
-                    != (after.st_dev, after.st_ino, after.st_ctime_ns)
-                ):
-                    raise ArtifactAuthorizationError("artifact_integrity_mismatch")
-                return payload
+                for component in path.parts[1:-1]:
+                    directory = os.open(component, flags | os.O_DIRECTORY, dir_fd=directory)
+                    stack.callback(os.close, directory)
+                fd = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=directory)
+                file = stack.enter_context(os.fdopen(fd, "rb"))
+            before = os.fstat(file.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+                raise ArtifactAuthorizationError("artifact_not_single_regular_file")
+            if before.st_size > limit:
+                raise ArtifactAuthorizationError("artifact_too_large")
+            payload = file.read(limit + 1)
+            after = os.fstat(file.fileno())
+            current = (
+                path.lstat() if directory is None
+                else os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+            )
+            if (
+                len(payload) > limit or len(payload) != before.st_size
+                or after.st_nlink != 1 or after.st_mtime_ns != before.st_mtime_ns
+                or after.st_ctime_ns != before.st_ctime_ns
+                or (current.st_dev, current.st_ino, current.st_ctime_ns)
+                != (after.st_dev, after.st_ino, after.st_ctime_ns)
+            ):
+                raise ArtifactAuthorizationError("artifact_integrity_mismatch")
+            return payload
     except OSError as exc:
         raise ArtifactAuthorizationError("artifact_unreadable") from exc
 
@@ -446,7 +456,7 @@ def resolve_authorized_artifact(
     mime = ALLOWED_ATTACHMENT_MIME_TYPES.get(path.suffix.lower())
     if mime is None:
         raise ArtifactAuthorizationError("unsupported_attachment_extension")
-    payload = _read_attachment(path, min(_configured_max_image_bytes(max_bytes), DEFAULT_MAX_IMAGE_BYTES))
+    payload = _read_attachment(path, root, min(_configured_max_image_bytes(max_bytes), DEFAULT_MAX_IMAGE_BYTES))
     checksum = hashlib.sha256(payload).hexdigest()
     if record.get("content_sha256") not in (None, checksum) or record.get("size_bytes") not in (None, len(payload)):
         raise ArtifactAuthorizationError("artifact_integrity_mismatch")

@@ -47,7 +47,11 @@ from router_layer.config import demo_enabled
 from router_layer.discord_output import discord_signature, sign_final_chunk
 from router_layer.research_boundary import allows_public_search
 from runtime.calendar_events import read_events
-from runtime.caller import CallerResolutionError, resolve_caller_profile
+from runtime.caller import (
+    CallerResolutionError,
+    is_root_general_turn,
+    resolve_caller_profile,
+)
 from runtime.discord_media import (
     AuthorizedDiscordDocument,
     contains_media_directive,
@@ -1208,7 +1212,10 @@ def _transform_llm_output(
         pass
     else:
         caller_user_id = bound_session_env("HERMES_SESSION_ACTOR_ID") or None
-        caller_profile = caller_profile or bound_session_env("HERMES_SESSION_PROFILE") or None
+        if not caller_profile:
+            caller_profile = bound_session_env("HERMES_SESSION_PROFILE") or None
+            if caller_profile in (None, "default") and is_root_general_turn(session_id):
+                caller_profile = "general"
         if bound_session_env("HERMES_SESSION_PLATFORM") not in ("", "discord"):
             caller_user_id = None
     prepared = prepare_discord_outbound(
