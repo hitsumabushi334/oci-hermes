@@ -193,9 +193,9 @@ General チャンネルの振り分けには既定で Gemini Decisions API（`ge
 面接デモでは `HERMES_INTERVIEW_DEMO=1` を設定して Gateway 設定を生成します。
 振り分け先の候補は General、Calendar、Researcher の3つになり、Calendar は読み取り専用になります。
 対話状態（DST）の抽出には `config/models.yml` の `service_models.dst` を使い、既定は OpenCode Go の `hy4-flash` です。振り分けモデルとは別です。
-`gateway.env` の `OPENCODE_GO_API_KEY` が設定されている場合、最新の本文・受信時刻・直前の状態（日付・時間帯・社名候補）を送り、RFC 6902 JSON Patch を非同期で取得します。パッチで更新できるのはこの3フィールドのみです。
+`gateway.env` の `OPENCODE_GO_API_KEY` が設定されている場合、最新の本文・日本時間の受信時刻と曜日・直前の状態（日付・時間帯・社名候補）・同じスレッドの直近の発言と応答を送り、RFC 6902 JSON Patch を非同期で取得します。履歴は `config/router.yml` の `history_messages` 件、合計 `handoff_max_chars` 文字までで、最新の本文にある参照の解決にだけ使います。パッチで更新できるのはこの3フィールドのみです。
 キーが未設定、API が失敗・タイムアウト、またはパッチが不正な場合は、従来のルールベース抽出に戻ります。振り分けは抽出を待ちません。
-`RESTRICTED` が含まれる本文や、そのターンを保持している対話状態は DST 用のモデルには送らず、ルールベースで処理します。
+最新の本文または送信対象の履歴に `RESTRICTED` が含まれる場合や、対話状態がそのようなユーザー発言を保持している場合は、DST 用のモデルを呼ばずルールベースで処理します。
 General は Discord で本人と Bot のみに公開し、`DISCORD_FREE_RESPONSE_CHANNELS` には General の ID だけを指定します。
 `HERMES_TIMEZONE=Asia/Tokyo` とし、既存の読み取り用カレンダーを使う場合も架空の予定を用意します。
 未設定の場合は `CALENDAR_PROVIDER=fake`、`CALENDAR_OWNER_ID`、`CALENDAR_FAKE_FIXTURE_PATH` を設定します。

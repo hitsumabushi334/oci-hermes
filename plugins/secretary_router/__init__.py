@@ -295,7 +295,7 @@ class TurnEntry:
     handoff ``pre_llm_call`` adds to that turn once.
     """
 
-    __slots__ = ("expect", "hint", "max_chars", "profile", "role", "text")
+    __slots__ = ("expect", "hint", "max_chars", "profile", "restricted", "role", "text")
 
     def __init__(
         self,
@@ -312,11 +312,13 @@ class TurnEntry:
         self.max_chars = max_chars
         self.expect = expect
         self.hint = hint
+        self.restricted = False
         self.text: str | None = None
         if text is not None:
             self.record(text)
 
     def record(self, text: str) -> None:
+        self.restricted = dst.is_restricted(text)
         self.text = text[: self.max_chars]
         self.expect = None
         self.hint = None
@@ -897,6 +899,22 @@ def _build_handoff(context: str | None, key: tuple[str, str, str]) -> str | None
     return f"{_origin_label(key)}\n{context}"
 
 
+def _build_dst_history(state: ThreadState, config: Any) -> tuple[dict[str, str], ...] | None:
+    budget = config.handoff_max_chars
+    history: list[dict[str, str]] = []
+    for entry in reversed(state.transcript):
+        if len(history) >= config.history_messages or budget <= 0:
+            break
+        if not entry.text:
+            continue
+        if entry.restricted:
+            return None
+        text = entry.text[:budget]
+        history.append({"role": entry.role, "text": text})
+        budget -= len(text)
+    return tuple(reversed(history))
+
+
 def _dispatcher() -> Callable[[RouteJob], None]:
     global _DISPATCHER
     if _DISPATCHER is None:
@@ -1029,16 +1047,21 @@ def _await_general_reply(key: tuple[str, str, str], config: Any, given: str, hin
         )
 
 
-def _schedule_extraction(ticket: dst.Ticket, message: str, previous: dst.State) -> None:
+def _schedule_extraction(
+    ticket: dst.Ticket, message: str, previous: dst.State, history: tuple[dict[str, str], ...] | None = ()
+) -> None:
     if not _EXTRACTION_SLOTS.acquire(blocking=False):
         return
 
     def extract() -> None:
         try:
-            if not (previous.contains_restricted or dst.is_restricted(message)):
+            if history is not None and not (previous.contains_restricted or dst.is_restricted(message)):
+                received_at_jst = ticket.received_at.astimezone(dst.JST)
                 raw = request_dst_patch({
                     "message": message,
-                    "received_at_jst": ticket.received_at.astimezone(dst.JST).isoformat(),
+                    "received_at_jst": received_at_jst.isoformat(),
+                    "received_weekday_jst": "月火水木金土日"[received_at_jst.weekday()] + "曜日",
+                    "history": history,
                     "state": {
                         "target_date_jst": previous.target_date_jst,
                         "time_filter": previous.time_filter,
@@ -1105,15 +1128,17 @@ def _post_gateway_admission(
         if demo_enabled() and isinstance(owner, str) and owner and key[1]:
             lane = (owner, key[0], key[1], str(source.get("thread_id") or key[1]))
             ticket, previous = _DST.begin(lane, datetime.now(dst.JST), message)
-            _schedule_extraction(ticket, message, previous)
         with _STATE_LOCK:
             state = _thread_state(key, config)
             current = state.current_target
             # One snapshot of the past, taken before this turn is recorded: Jev
             # routes on it and a switch hands exactly it over.
             context = _build_conversation_context(state, config)
+            history = _build_dst_history(state, config) if ticket is not None else ()
             state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
         recorded = (key, config, message)
+        if ticket is not None and previous is not None:
+            _schedule_extraction(ticket, message, previous, history)
         if current not in config.candidates:
             current = None
         result = _route(key, source, message, context, current, config, ticket, previous, image_paths=images)

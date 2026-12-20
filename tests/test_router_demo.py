@@ -277,6 +277,56 @@ def test_dst_resumes_after_nonrestricted_calendar_scope_replaces_old_state(monke
     assert payload["state"] == {"target_date_jst": "2026-12-24", "time_filter": "午後", "company_candidates": []}
 
 
+@pytest.mark.parametrize(
+    ("messages", "chars", "expected"),
+    [
+        (2, 100, ({"role": "user", "text": "予定一覧を教えて"}, {"role": "assistant", "text": "1件目、2件目"})),
+        (4, 10, ({"role": "user", "text": "予定一"}, {"role": "assistant", "text": "1件目、2件目"})),
+    ],
+)
+def test_dst_admission_sends_only_bounded_prior_history(monkeypatch, messages, chars, expected):
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    plugin = load_plugin("secretary_router")
+    plugin.configure(decider=lambda *_, **__: decision("general"))
+    config = replace(load_router_config(), history_messages=messages, handoff_max_chars=chars)
+    monkeypatch.setattr(plugin, "load_router_config", lambda: config)
+    calls = []
+    monkeypatch.setattr(plugin, "request_dst_patch", calls.append)
+    event = hook_event("2件目の日の午後は？")
+    key = plugin._history_key(event["platform"], event["source"]["chat_id"], event["session_key"])
+    with plugin._STATE_LOCK:
+        plugin._thread_state(key, config).transcript.extend((
+            plugin.TurnEntry("assistant", "general", "RESTRICTED (outside the DST history)", max_chars=100),
+            plugin.TurnEntry("user", None, "予定一覧を教えて", max_chars=100),
+            plugin.TurnEntry("assistant", "calendar", "1件目、2件目", max_chars=100),
+            plugin.TurnEntry("assistant", "general", None, max_chars=100),
+        ))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        plugin._post_gateway_admission(**event)
+    [payload] = calls
+    assert payload["message"] == event["text"]
+    assert payload["history"] == expected
+
+
+def test_dst_restricted_assistant_history_falls_back_even_if_marker_was_clipped(monkeypatch):
+    monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    plugin = load_plugin("secretary_router")
+    plugin.configure(decider=lambda *_, **__: decision("general"))
+    calls = []
+    monkeypatch.setattr(plugin, "request_dst_patch", calls.append)
+    event = hook_event("午後だけ")
+    key = plugin._history_key(event["platform"], event["source"]["chat_id"], event["session_key"])
+    with plugin._STATE_LOCK:
+        state = plugin._thread_state(key, load_router_config())
+        state.transcript.append(plugin.TurnEntry("assistant", "calendar", "予定: RESTRICTED", max_chars=3))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        plugin._post_gateway_admission(**event)
+    assert calls == []
+    assert plugin._DST.snapshot(LANE).time_filter == "午後"
+
+
 @pytest.mark.parametrize("message", ["午後だけ", "明日の午後の予定"])
 def test_dst_empty_model_patch_keeps_repeated_scope(monkeypatch, message):
     plugin = load_plugin("secretary_router")
@@ -355,6 +405,8 @@ def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, dat
         assert json.loads(payload["messages"][1]["content"]) == {
             "message": message,
             "received_at_jst": NOW.astimezone(dst.JST).isoformat(),
+            "received_weekday_jst": "水曜日",
+            "history": [],
             "state": {"target_date_jst": "2026-12-25", "time_filter": "午前", "company_candidates": []},
         }
 
