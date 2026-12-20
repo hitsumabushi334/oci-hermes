@@ -273,7 +273,9 @@ def test_gateway_broadcasts_new_threads():
             for path in ("threads", f"messages/{parent['id']}/threads"):
                 thread = await request(client, "POST", f"{channel_url}/{path}", 201, json={"name": "new thread"})
                 event = await ws.receive_json(timeout=2)
-                assert event == {"op": 0, "t": "THREAD_CREATE", "s": previous_sequence + 1, "d": thread}
+                assert event == {
+                    "op": 0, "t": "THREAD_CREATE", "s": previous_sequence + 1, "d": {**thread, "newly_created": True},
+                }
                 assert event["d"]["id"] == thread["id"] and event["d"]["parent_id"] == CHANNEL
                 previous_sequence = event["s"]
 

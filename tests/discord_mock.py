@@ -325,7 +325,7 @@ class DebugDiscordMock:
         }
         async with self._gateway_lock:
             self._channels[thread["id"]] = thread
-            await self._broadcast("THREAD_CREATE", thread)
+            await self._broadcast("THREAD_CREATE", {**thread, "newly_created": True})
         return self._json(thread, status=201)
 
     async def _close_sockets(self, app: web.Application) -> None:
