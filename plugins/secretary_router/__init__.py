@@ -1142,13 +1142,13 @@ def _general_tool_facts(history: Any) -> tuple[list[dict[str, Any]], bool]:
 
 def _focused_event(memory: dict[str, Any]) -> dict[str, Any]:
     focused = set(memory["focus"])
-    events = [
-        entity for entity in memory["entities"] if entity["type"] == "event" and entity["id"] in focused
+    scopes = [
+        attributes
+        for entity in memory["entities"]
+        if entity["type"] == "event" and entity["id"] in focused
+        and (attributes := entity.get("attributes", {})).get("calendar_scope") is True
     ]
-    if len(events) != 1:
-        return {}
-    attributes = events[0].get("attributes", {})
-    return attributes if attributes.get("calendar_scope") is True else {}
+    return scopes[0] if len(scopes) == 1 else {}
 
 
 def _schedule_extraction(

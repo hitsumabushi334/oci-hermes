@@ -630,7 +630,12 @@ def test_dst_blocks_protected_context_and_keeps_prior_database_state(monkeypatch
     assert plugin._MEMORY.snapshot(LANE) == (1, memory)
 
 
-def test_empty_model_patch_restores_persisted_calendar_scope(monkeypatch, tmp_path):
+@pytest.mark.parametrize("related_scope, expected", [
+    (None, "対象日 (JST): 2026-12-25\n時間帯: 午後"),
+    (False, "対象日 (JST): 2026-12-25\n時間帯: 午後"),
+    (True, None),
+])
+def test_empty_model_patch_restores_persisted_calendar_scope(monkeypatch, tmp_path, related_scope, expected):
     plugin = load_plugin("secretary_router")
     state_path = tmp_path / "state.db"
     monkeypatch.setenv("SECRETARY_ROUTER_STATE_DB", str(state_path))
@@ -638,6 +643,12 @@ def test_empty_model_patch_restores_persisted_calendar_scope(monkeypatch, tmp_pa
         "id": "event", "type": "event", "name": "面接",
         "attributes": {"date": "2026-12-25", "time_period": "午後", "calendar_scope": True},
     }], focus=["event"])
+    if related_scope is not None:
+        memory["entities"].append({
+            "id": "related", "type": "event", "name": "関連イベント",
+            "attributes": {"date": "2026-12-28", "calendar_scope": related_scope},
+        })
+        memory["focus"].insert(0, "related")
     store = working_memory.Store(tmp_path / "state.db.dst")
     try:
         assert store.commit(LANE, 0, memory)
@@ -653,7 +664,7 @@ def test_empty_model_patch_restores_persisted_calendar_scope(monkeypatch, tmp_pa
         plugin._schedule_extraction(plugin.DialogueTurn(ticket, previous, message), "確認します", [])
     next_ticket, previous = plugin._DST.begin(LANE, NOW)
     assert next_ticket != ticket
-    assert dst.supplements(previous, message, "calendar") == "対象日 (JST): 2026-12-25\n時間帯: 午後"
+    assert dst.supplements(previous, message, "calendar") == expected
 
 
 def test_undecided_focused_dates_do_not_narrow_calendar_handoff(monkeypatch):
@@ -664,7 +675,8 @@ def test_undecided_focused_dates_do_not_narrow_calendar_handoff(monkeypatch):
     scopes = [
         {"id": "first", "type": "event", "name": "面接候補1",
          "attributes": {"date": "2026-12-25", "calendar_scope": True}},
-        {"id": "second", "type": "event", "name": "面接候補2", "attributes": {"date": "2026-12-28"}},
+        {"id": "second", "type": "event", "name": "面接候補2",
+         "attributes": {"date": "2026-12-28", "calendar_scope": True}},
     ]
     monkeypatch.setattr(plugin, "request_dst_patch", lambda _: json.dumps([
         {"op": "replace", "path": "/entities", "value": scopes},
