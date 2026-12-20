@@ -22,6 +22,8 @@ _RESTRICTED = re.compile(r"\bRESTRICTED\b", re.IGNORECASE)
 _NEGATIVE_NUMBER = re.compile(r"-[0-9]+(?:\.[0-9]+)?")
 _TOKEN_USAGE_HEADERS = {
     "input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens", "token_count",
+    "cached_tokens", "cached_input_tokens", "cache_read_tokens", "cache_write_tokens",
+    "cache_creation_input_tokens", "cache_read_input_tokens", "reasoning_tokens",
 }
 _RESERVED_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE)
 
