@@ -10,6 +10,7 @@ import pytest
 from _support import load_plugin
 from test_discord_image_posting import PNG_BYTES, _decision, _register_artifact
 
+from runtime import discord_media
 from runtime.discord_media import (
     ALLOWED_ATTACHMENT_MIME_TYPES,
     ArtifactAuthorizationError,
@@ -87,6 +88,29 @@ def test_root_general_gateway_delivers_with_bound_session(monkeypatch, tmp_path)
 def test_csv_credential_column_is_rejected_on_delivery(monkeypatch, tmp_path):
     artifact_id, _ = _owned(monkeypatch, tmp_path, "table.csv", b"AWS_SECRET_ACCESS_KEY\n" + b"a" * 40)
     assert not prepare_discord_outbound(f"ARTIFACT_MEDIA:{artifact_id}", **OWNER).has_deliverable
+
+
+def test_windows_attachment_compares_birth_times_and_file_ids(monkeypatch, tmp_path):
+    path = tmp_path / "note.txt"
+    path.write_bytes(b"example")
+    info = path.stat()
+
+    def file_info(ctime, inode):
+        return SimpleNamespace(
+            st_mode=info.st_mode, st_nlink=info.st_nlink, st_size=info.st_size,
+            st_mtime_ns=info.st_mtime_ns, st_dev=info.st_dev, st_ino=inode,
+            st_ctime_ns=ctime, st_birthtime_ns=100,
+        )
+
+    path_type = type(path)
+    monkeypatch.setattr(discord_media, "os", SimpleNamespace(name="nt", fstat=lambda _: file_info(200, 1)))
+    monkeypatch.setattr(path_type, "resolve", lambda self, **_: self)
+    monkeypatch.setattr(path_type, "is_symlink", lambda _: False)
+    monkeypatch.setattr(path_type, "lstat", lambda _: file_info(100, 1))
+    assert discord_media._read_attachment(path, tmp_path, 10) == b"example"
+    monkeypatch.setattr(path_type, "lstat", lambda _: file_info(100, 2))
+    with pytest.raises(ArtifactAuthorizationError, match="artifact_integrity_mismatch"):
+        discord_media._read_attachment(path, tmp_path, 10)
 
 
 @pytest.mark.parametrize(

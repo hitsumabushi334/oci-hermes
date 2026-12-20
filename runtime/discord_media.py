@@ -397,12 +397,18 @@ def _read_attachment(path: Path, root: Path, limit: int) -> bytes:
                 path.lstat() if directory is None
                 else os.stat(path.name, dir_fd=directory, follow_symlinks=False)
             )
+            # Windows path stat reports creation time as ctime, unlike fstat.
+            current_stamp, opened_stamp = (
+                (current.st_birthtime_ns, after.st_birthtime_ns)
+                if directory is None else (current.st_ctime_ns, after.st_ctime_ns)
+            )
             if (
                 len(payload) > limit or len(payload) != before.st_size
                 or after.st_nlink != 1 or after.st_mtime_ns != before.st_mtime_ns
                 or after.st_ctime_ns != before.st_ctime_ns
-                or (current.st_dev, current.st_ino, current.st_ctime_ns)
-                != (after.st_dev, after.st_ino, after.st_ctime_ns)
+                or not stat.S_ISREG(current.st_mode) or current.st_nlink != 1
+                or (current.st_dev, current.st_ino, current_stamp)
+                != (after.st_dev, after.st_ino, opened_stamp)
             ):
                 raise ArtifactAuthorizationError("artifact_integrity_mismatch")
             return payload
