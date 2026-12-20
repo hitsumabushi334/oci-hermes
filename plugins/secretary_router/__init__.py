@@ -295,7 +295,7 @@ class TurnEntry:
     handoff ``pre_llm_call`` adds to that turn once.
     """
 
-    __slots__ = ("expect", "hint", "max_chars", "profile", "restricted", "role", "text")
+    __slots__ = ("expect", "hint", "max_chars", "profile", "restricted", "role", "text", "timestamp_jst")
 
     def __init__(
         self,
@@ -306,6 +306,7 @@ class TurnEntry:
         max_chars: int,
         expect: str | None = None,
         hint: str | None = None,
+        recorded_at: datetime | None = None,
     ) -> None:
         self.role = role
         self.profile = profile
@@ -314,12 +315,14 @@ class TurnEntry:
         self.hint = hint
         self.restricted = False
         self.text: str | None = None
+        self.timestamp_jst: str | None = None
         if text is not None:
-            self.record(text)
+            self.record(text, recorded_at=recorded_at)
 
-    def record(self, text: str) -> None:
+    def record(self, text: str, *, recorded_at: datetime | None = None) -> None:
         self.restricted = dst.is_restricted(text)
         self.text = text[: self.max_chars]
+        self.timestamp_jst = (recorded_at or datetime.now(dst.JST)).astimezone(dst.JST).isoformat()
         self.expect = None
         self.hint = None
 
@@ -910,7 +913,10 @@ def _build_dst_history(state: ThreadState, config: Any) -> tuple[dict[str, str],
         if entry.restricted:
             return None
         text = entry.text[:budget]
-        history.append({"role": entry.role, "text": text})
+        turn = {"role": entry.role, "text": text}
+        if entry.timestamp_jst is not None:
+            turn["timestamp_jst"] = entry.timestamp_jst
+        history.append(turn)
         budget -= len(text)
     return tuple(reversed(history))
 
@@ -1135,7 +1141,10 @@ def _post_gateway_admission(
             # routes on it and a switch hands exactly it over.
             context = _build_conversation_context(state, config)
             history = _build_dst_history(state, config) if ticket is not None else ()
-            state.transcript.append(TurnEntry("user", None, message, max_chars=config.handoff_max_chars))
+            state.transcript.append(TurnEntry(
+                "user", None, message, max_chars=config.handoff_max_chars,
+                recorded_at=ticket.received_at if ticket is not None else None,
+            ))
         recorded = (key, config, message)
         if ticket is not None and previous is not None:
             _schedule_extraction(ticket, message, previous, history)

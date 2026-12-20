@@ -297,8 +297,8 @@ def test_dst_admission_sends_only_bounded_prior_history(monkeypatch, messages, c
     with plugin._STATE_LOCK:
         plugin._thread_state(key, config).transcript.extend((
             plugin.TurnEntry("assistant", "general", "RESTRICTED (outside the DST history)", max_chars=100),
-            plugin.TurnEntry("user", None, "予定一覧を教えて", max_chars=100),
-            plugin.TurnEntry("assistant", "calendar", "1件目、2件目", max_chars=100),
+            plugin.TurnEntry("user", None, "予定一覧を教えて", max_chars=100, recorded_at=NOW),
+            plugin.TurnEntry("assistant", "calendar", "1件目、2件目", max_chars=100, recorded_at=NOW),
             plugin.TurnEntry("assistant", "general", None, max_chars=100),
         ))
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -306,7 +306,9 @@ def test_dst_admission_sends_only_bounded_prior_history(monkeypatch, messages, c
         plugin._post_gateway_admission(**event)
     [payload] = calls
     assert payload["message"] == event["text"]
-    assert payload["history"] == expected
+    assert payload["history"] == tuple(
+        dict(turn, timestamp_jst="2026-12-23T00:05:00+09:00") for turn in expected
+    )
 
 
 def test_dst_restricted_assistant_history_falls_back_even_if_marker_was_clipped(monkeypatch):
