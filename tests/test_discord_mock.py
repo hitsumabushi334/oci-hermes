@@ -240,10 +240,10 @@ def test_interaction_callback_uses_url_token_and_optional_response():
             callback = f"{mock.api_base_url}/interactions/123/fixture-interaction-token/callback"
             await request(client, "POST", callback, 204, auth=None, json={"type": 5})
             assert await request(client, "POST", f"{callback}?with_response=true", auth=None, json={"type": 5}) == {
-                "interaction": {"id": "123", "type": 5},
+                "interaction": {"id": "123", "type": 2},
             }
             assert await request(client, "POST", f"{callback}?with_response=TrUe", auth=None, json={}) == {
-                "interaction": {"id": "123", "type": 4},
+                "interaction": {"id": "123", "type": 2},
             }
             await request(client, "POST", f"{callback}?with_response=true", 400, auth=None, json=[])
             await request(client, "POST", f"{callback}?with_response=false", 204, auth=None, json={"type": 5})
@@ -258,7 +258,7 @@ def test_discord_py_adapter_can_receive_interaction_callback_response(monkeypatc
             result = await AsyncWebhookAdapter().create_interaction_response(
                 123, "fixture-interaction-token", session=client, params=interaction_response_params(type=5),
             )
-            assert result == {"interaction": {"id": "123", "type": 5}}
+            assert result == {"interaction": {"id": "123", "type": 2}}
 
     asyncio.run(scenario())
 

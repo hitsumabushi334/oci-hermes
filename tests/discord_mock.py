@@ -310,10 +310,11 @@ class DebugDiscordMock:
         if request.query.get("with_response", "").lower() not in {"true", "1"}:
             return web.Response(status=204)
         try:
-            payload = self._json_object(await request.json()) if request.can_read_body else {}
+            if request.can_read_body:
+                self._json_object(await request.json())
         except (TypeError, ValueError) as exc:
             return self._error(400, str(exc))
-        return self._json({"interaction": {"id": request.match_info["interaction_id"], "type": payload.get("type", 4)}})
+        return self._json({"interaction": {"id": request.match_info["interaction_id"], "type": 2}})
 
     async def _create_thread(self, request: web.Request) -> web.Response:
         channel_id = request.match_info["channel_id"]
