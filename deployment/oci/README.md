@@ -82,7 +82,16 @@ business credential はありません。
 5. `CALENDAR_PROVIDER=google` を使う場合の Google Calendar API と
    service-account access。
 6. Discord Bot の View Channel、Send Messages、Read Message History、
-   auto-thread 用の Create Public Threads 権限。
+   auto-thread 用の Create Public Threads と Send Messages in Threads 権限。
+   メンション不要のチャンネルでも、新規メッセージはスレッドを作成し、
+   そのスレッドで会話を続けます。
+   Gateway が直接処理する応答はメッセージを編集しながら逐次表示し、
+   実際のツール呼び出しの進捗を表示します。General から別 Profile に
+   ルーティングされた応答は、Profile の CLI 実行が完了した時点で配信します。
+   `tool_describe` などのスキーマ参照を表示しないよう Tool Search は無効化し、
+   許可されたツールは直接モデルに渡します。
+   `DISCORD_GENERAL_CHANNEL_ID` は cron 結果などの配信先（ホームチャンネル）にもなります。
+   この構成で使用しない `weixin` と `hermes-mobile-app-connector` は無効にしています。
 7. GitHub CLI (`gh`) を事前インストール済みであること。`install.sh` は
    `command -v gh` で確認し、未導入なら停止します。
 

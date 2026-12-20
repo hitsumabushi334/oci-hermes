@@ -320,6 +320,8 @@ def test_free_response_channels_default_from_channel_ids() -> None:
     )
     gateway = render_gateway_config(settings)
     assert gateway["discord"]["free_response_channels"] == ["general-1", "calendar-1"]
+    assert gateway["discord"]["auto_thread"] is True
+    assert gateway["discord"]["free_response_auto_thread"] is True
 
 
 def test_free_response_channels_env_override(monkeypatch) -> None:

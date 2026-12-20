@@ -529,11 +529,20 @@ def _governance_sections(
         "command_allowlist": [],
         "auxiliary": {"approval": _approval_reviewer_block(approvals_doc, models_doc)},
         "security": {"redact_secrets": True},
-        # Tool Search is discovery only: it defers schemas of tools the profile
-        # already has. Authorization stays with toolsets / disabled_toolsets
-        # rendered from config/toolsets.yml.
-        "tools": {"tool_search": {"enabled": "auto"}},
+        # Keep authorized tool schemas eager so Discord progress shows the
+        # actual tool calls instead of Tool Search schema lookups.
+        "tools": {"tool_search": {"enabled": "off"}},
     }
+
+
+def _discord_display_sections() -> dict[str, Any]:
+    return {
+        "streaming": {"enabled": True, "transport": "edit"},
+        "display": {"platforms": {"discord": {"tool_progress": "all"}}},
+    }
+
+
+_DISABLED_PLUGINS = ("weixin", "hermes-mobile-app-connector")
 
 
 def _supermemory_install_opted_in() -> bool:
@@ -662,6 +671,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         "toolsets": gateway_toolsets,
         "plugins": {
             "enabled": _with_extra_plugins(enabled_plugins, root_memory, memory_doc),
+            "disabled": list(_DISABLED_PLUGINS),
         },
         "platforms": {
             "api_server": {
@@ -681,6 +691,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
             "allowed_channels": [route["chat_id"] for route in profile_routes],
             "free_response_channels": _free_response_channels(settings),
             "auto_thread": True,
+            "free_response_auto_thread": True,
             "history_backfill": True,
         },
         "agent": {
@@ -710,6 +721,11 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         },
         "timezone": settings.timezone,
     }
+    if home_channel := _configured_channel_id(settings.general_channel_id):
+        config["platforms"]["discord"] = {
+            "home_channel": {"platform": "discord", "chat_id": home_channel, "name": "General"},
+        }
+    config.update(_discord_display_sections())
     config.update(_governance_sections(None, load_approvals_doc(), load_models_doc()))
     if os.getenv("HERMES_INTERVIEW_DEMO") == "1":
         disabled = config["agent"]["disabled_toolsets"]
@@ -834,10 +850,12 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
             "toolsets": toolsets,
             "plugins": {
                 "enabled": _with_extra_plugins(base_plugins, memory_settings, memory_doc),
+                "disabled": list(_DISABLED_PLUGINS),
             },
             "gateway": _media_delivery_gateway_settings(),
             "agent": {"disabled_toolsets": disabled},
         }
+        profile_config.update(_discord_display_sections())
         profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))
         blocked_domains = _blocked_domains(toolsets, toolsets_doc)
         if blocked_domains:

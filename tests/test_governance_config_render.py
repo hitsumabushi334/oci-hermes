@@ -354,12 +354,12 @@ def test_unknown_ceiling_is_treated_as_above_internal(
 # --- B1 / A7 ----------------------------------------------------------------
 
 
-def test_tool_search_is_rendered_as_discovery_only() -> None:
+def test_tool_search_schema_lookups_are_disabled_without_widening_authorization() -> None:
     gateway = render_gateway_config(_settings())
     profiles = render_profile_configs(_settings())
 
     for config in (gateway, *profiles.values()):
-        assert config["tools"]["tool_search"]["enabled"] == "auto"
+        assert config["tools"]["tool_search"]["enabled"] == "off"
     # Tool Search must not widen authorization: toolsets stay from toolsets.yml.
     assert "tool_search" not in profiles["calendar"]["toolsets"]
 

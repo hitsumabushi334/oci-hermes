@@ -1,6 +1,43 @@
 from __future__ import annotations
 
-from runtime.config import RuntimeSettings, render_gateway_config
+import pytest
+
+from runtime.config import RuntimeSettings, render_gateway_config, render_profile_configs
+
+
+@pytest.mark.parametrize(
+    ("general_channel_id", "expected_home"),
+    [("general-1", "general-1"), ("", None), ("<general-channel-id>", None)],
+)
+def test_discord_home_uses_configured_general_channel(general_channel_id, expected_home) -> None:
+    gateway = render_gateway_config(RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id=general_channel_id,
+        calendar_channel_id="calendar-1",
+    ))
+
+    discord = gateway["platforms"].get("discord", {})
+    if expected_home is None:
+        assert "home_channel" not in discord
+    else:
+        assert discord["home_channel"] == {
+            "platform": "discord",
+            "chat_id": expected_home,
+            "name": "General",
+        }
+
+
+def test_discord_display_and_unused_plugins_are_configured_in_all_homes() -> None:
+    settings = RuntimeSettings(
+        discord_guild_id="guild-1",
+        general_channel_id="general-1",
+        calendar_channel_id="calendar-1",
+    )
+    for config in (render_gateway_config(settings), *render_profile_configs(settings).values()):
+        assert config["streaming"] == {"enabled": True, "transport": "edit"}
+        assert config["display"]["platforms"]["discord"]["tool_progress"] == "all"
+        assert set(config["plugins"]["disabled"]) == {"weixin", "hermes-mobile-app-connector"}
+        assert not set(config["plugins"]["disabled"]).intersection(config["plugins"]["enabled"])
 
 
 def test_configured_direct_discord_channels_route_to_profiles() -> None:
