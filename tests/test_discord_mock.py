@@ -209,6 +209,30 @@ async def identify(ws, token=TOKEN, interval=1000):
     await ws.send_json({"op": 2, "d": {"token": token}})
 
 
+def test_gateway_broadcasts_new_threads():
+    async def scenario():
+        async with (
+            DebugDiscordMock(bot_token=TOKEN) as mock,
+            session() as client,
+            client.ws_connect(mock.gateway_url) as ws,
+        ):
+            parent = await mock.inject_message(CHANNEL, "parent")
+            await identify(ws)
+            ready = await ws.receive_json(timeout=2)
+            assert ready["t"] == "READY"
+            channel_url = f"{mock.api_base_url}/channels/{CHANNEL}"
+            await request(client, "POST", f"{channel_url}/messages/missing/threads", 404, json={"name": "bad"})
+            previous_sequence = ready["s"]
+            for path in ("threads", f"messages/{parent['id']}/threads"):
+                thread = await request(client, "POST", f"{channel_url}/{path}", 201, json={"name": "new thread"})
+                event = await ws.receive_json(timeout=2)
+                assert event == {"op": 0, "t": "THREAD_CREATE", "s": previous_sequence + 1, "d": thread}
+                assert event["d"]["id"] == thread["id"] and event["d"]["parent_id"] == CHANNEL
+                previous_sequence = event["s"]
+
+    asyncio.run(scenario())
+
+
 def test_gateway_handshake_heartbeat_and_message_broadcast():
     async def scenario():
         async with (

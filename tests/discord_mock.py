@@ -301,7 +301,9 @@ class DebugDiscordMock:
             "thread_metadata": {"archived": False, "auto_archive_duration": payload.get("auto_archive_duration", 60),
                                 "archive_timestamp": datetime.now(UTC).isoformat(), "locked": False},
         }
-        self._channels[thread["id"]] = thread
+        async with self._gateway_lock:
+            self._channels[thread["id"]] = thread
+            await self._broadcast("THREAD_CREATE", thread)
         return self._json(thread, status=201)
 
     async def _close_sockets(self, app: web.Application) -> None:
@@ -350,6 +352,14 @@ class DebugDiscordMock:
     def _event(self, name: str, data: dict) -> dict:
         return {"op": 0, "t": name, "s": next(self._seq), "d": data}
 
+    async def _broadcast(self, name: str, data: dict) -> None:
+        frame = self._event(name, data)
+        for ws in tuple(self._identified):
+            try:
+                await ws.send_json(frame)
+            except ConnectionError:
+                self._identified.discard(ws)
+
     async def _record_message(
         self, channel_id: str, content: str, author: dict, guild_id: str, attachments: list[dict],
     ) -> dict:
@@ -362,12 +372,7 @@ class DebugDiscordMock:
                 "embeds": [], "pinned": False,
             }
             self._messages.append(message)
-            frame = self._event("MESSAGE_CREATE", message)
-            for ws in tuple(self._identified):
-                try:
-                    await ws.send_json(frame)
-                except ConnectionError:
-                    self._identified.discard(ws)
+            await self._broadcast("MESSAGE_CREATE", message)
             return message
 
     async def inject_message(
