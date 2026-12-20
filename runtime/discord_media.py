@@ -50,7 +50,8 @@ _MEDIA_PREFIX_BEFORE_CODE_RE = re.compile(r"MEDIA:[ \t]*$", re.IGNORECASE)
 #   MEDIA:artifact-store://<artifact_id>
 _ARTIFACT_DIRECTIVE_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:ARTIFACT_MEDIA:[ \t]*(?:artifact-store://)?|MEDIA:[ \t]*artifact-store://)"
-    r"(?P<ref>\"[^\"\n\x00]+\"|'[^'\n\x00]+'|[^\s\x00,;)\]}>]+)",
+    r"(?P<ref>\"[^\"\n\x00]+\"|'[^'\n\x00]+'|"
+    r"[^\s\x00,;)\]}>、。」』）】》〉]+?(?=[.。!?！？、,;)\]}>」』）】》〉]*(?:\s|\x00|$)))",
     re.IGNORECASE,
 )
 

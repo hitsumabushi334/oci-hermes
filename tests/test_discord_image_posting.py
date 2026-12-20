@@ -251,6 +251,24 @@ def test_prepare_discord_outbound_preserves_lowercase_media_prose() -> None:
     assert prepared.stripped_raw_media_count == 0
 
 
+def test_prepare_discord_outbound_ignores_trailing_punctuation_after_artifact_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first = _register_artifact(monkeypatch, tmp_path, "jp.png", PNG_BYTES)
+    second = _register_artifact(monkeypatch, tmp_path, "en.png", PNG_BYTES)
+
+    text = f"結果はこちらです: ARTIFACT_MEDIA:{first['artifact_id']}。\nSee MEDIA:artifact-store://{second['artifact_id']}."
+    prepared = prepare_discord_outbound(text)
+
+    assert [img.artifact_id for img in prepared.images] == [
+        first["artifact_id"],
+        second["artifact_id"],
+    ]
+    assert prepared.rejected == ()
+    assert "。" in prepared.text
+    assert "." in prepared.text
+
+
 def test_hermes_send_poster_attaches_authorized_image_with_caption_and_signature(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
