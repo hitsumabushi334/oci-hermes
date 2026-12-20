@@ -6,6 +6,7 @@ import io
 import json
 import sys
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 
 import discord
 import pytest
@@ -149,6 +150,16 @@ def test_message_history_applies_cursors_before_the_limit():
                 await request(client, "GET", url, 400, params={cursor: "invalid"})
 
     asyncio.run(scenario())
+
+
+def test_snowflakes_remain_monotonic_when_a_millisecond_fills(monkeypatch):
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr("tests.discord_mock.time_ns", lambda: int(now.timestamp()) * 1_000_000_000)
+    mock = DebugDiscordMock()
+    ids = [int(mock._new_id()) for _ in range(4097)]
+    assert all(first < second for first, second in zip(ids, ids[1:], strict=False))
+    assert discord.utils.snowflake_time(ids[0]) == now
+    assert discord.utils.snowflake_time(ids[-1]) == now + timedelta(milliseconds=1)
 
 
 def test_multipart_attachment_round_trip():
@@ -394,6 +405,7 @@ def test_discord_py_client_can_receive_and_send_image(monkeypatch):
                 runner = asyncio.create_task(client.connect(reconnect=False))
                 try:
                     await asyncio.wait_for(client.wait_until_ready(), timeout=3)
+                    cutoff = datetime.now(UTC) - timedelta(seconds=1)
                     await mock.inject_message(CHANNEL, "show an image")
                     message = await asyncio.wait_for(inbound.get(), timeout=2)
                     assert message.content == "show an image"
@@ -404,6 +416,9 @@ def test_discord_py_client_can_receive_and_send_image(monkeypatch):
                     assert len(reply.attachments) == 1
                     assert reply.attachments[0].filename == "a.png"
                     assert await reply.attachments[0].read() == PNG
+                    assert cutoff < discord.utils.snowflake_time(message.id) <= datetime.now(UTC)
+                    history = [item.id async for item in message.channel.history(after=cutoff, limit=2)]
+                    assert history == [message.id, reply.id]
                 finally:
                     await client.close()
                     runner.cancel()

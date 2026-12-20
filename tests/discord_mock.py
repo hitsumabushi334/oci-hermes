@@ -9,6 +9,7 @@ import binascii
 import json
 from datetime import UTC, datetime
 from itertools import count
+from time import time_ns
 from typing import Self
 from urllib.parse import quote, unquote
 
@@ -17,6 +18,7 @@ from aiohttp.multipart import BodyPartReader, parse_content_disposition
 
 DEFAULT_GUILD_ID = "100000000000000001"
 DEFAULT_CHANNEL_ID = "100000000000000002"
+DISCORD_EPOCH_MS = 1420070400000
 BOT_USER = {"id": "100000000000000003", "username": "hermes", "discriminator": "0", "avatar": None, "bot": True}
 DEBUG_USER = {"id": "100000000000000004", "username": "debug-user", "discriminator": "0", "avatar": None, "bot": False}
 
@@ -47,7 +49,8 @@ class DebugDiscordMock:
         self._sockets: set[web.WebSocketResponse] = set()
         self._identified: set[web.WebSocketResponse] = set()
         self._gateway_lock = asyncio.Lock()
-        self._ids = count(100000000000000100)
+        self._snowflake_ms = -1
+        self._snowflake_seq = 0
         self._seq = count(1)
         self._runner: web.AppRunner | None = None
         self._clear()
@@ -122,7 +125,16 @@ class DebugDiscordMock:
             self._runner = None
 
     def _new_id(self) -> str:
-        return str(next(self._ids))
+        elapsed_ms = time_ns() // 1_000_000 - DISCORD_EPOCH_MS
+        if elapsed_ms > self._snowflake_ms:
+            self._snowflake_ms = elapsed_ms
+            self._snowflake_seq = 0
+        elif self._snowflake_seq == 0xFFF:
+            self._snowflake_ms += 1
+            self._snowflake_seq = 0
+        else:
+            self._snowflake_seq += 1
+        return str((self._snowflake_ms << 22) | self._snowflake_seq)
 
     def _clear(self) -> None:
         self._channels = {
