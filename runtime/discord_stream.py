@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import logging
+import re
+import time
+from collections import deque
+from typing import Any
+
+import requests
+
+from runtime.discord_media import contains_media_directive
+from runtime.redact import contains_secret_text
+
+logger = logging.getLogger("oci_hermes.router")
+_TOOL_ICONS = {
+    "calendar_list_events": "📅",
+    "secretary_current_datetime": "🕒",
+    "web_search": "🔍",
+    "web_extract": "🌐",
+}
+_BRIDGE_TOOLS = {"tool_search", "tool_describe", "tool_call"}
+_CURSOR = " ▉"
+
+
+class DiscordStream:
+    def __init__(self, target: str, token: str, *, clock=time.monotonic) -> None:
+        self.url = f"https://discord.com/api/v10/channels/{target}/messages"
+        self.headers = {"Authorization": f"Bot {token}"}
+        self.clock = clock
+        self.message_id: str | None = None
+        self.next_edit = 0.0
+        self.last_content = ""
+        self.tools: deque[str] = deque(maxlen=6)
+        self.partial = ""
+        self.hide_partial = False
+        self.disabled = False
+
+    def _request(self, method: str, content: str = "") -> requests.Response | None:
+        url = self.url + (f"/{self.message_id}" if method != "POST" else "")
+        body = {"content": content, "allowed_mentions": {"parse": []}}
+        try:
+            response = requests.request(
+                method, url, headers=self.headers, json=body if method != "DELETE" else None,
+                timeout=3, allow_redirects=False,
+            )
+        except requests.RequestException:
+            logger.warning("router_discord_stream_failed method=%s", method)
+            return None
+        if 200 <= response.status_code < 300 or (method == "DELETE" and response.status_code == 404):
+            return response
+        logger.warning("router_discord_stream_failed method=%s status=%d", method, response.status_code)
+        return None
+
+    def on_event(self, event: dict[str, Any]) -> None:
+        if self.disabled:
+            return
+        if event.get("type") == "tool_use":
+            name = event.get("name")
+            if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", name) or name in _BRIDGE_TOOLS:
+                return
+            self.tools.append(f"{_TOOL_ICONS.get(name, '⚙️')} {name}…")
+            self.partial = ""
+            self.hide_partial = False
+        elif event.get("type") == "text":
+            delta = event.get("text")
+            if not isinstance(delta, str) or self.hide_partial:
+                return
+            self.partial += delta
+            if contains_media_directive(self.partial) or contains_secret_text(self.partial):
+                self.hide_partial = True
+                self.partial = ""
+            else:
+                self.partial = self.partial[-4000:]
+        else:
+            return
+        partial = re.sub(r"<(?:think|reasoning)\b[^>]*>.*", "", self.partial, flags=re.I | re.S).strip()
+        if partial and "[SILENT]".startswith(partial):
+            partial = ""
+        progress = "\n".join(f"-# {tool}" for tool in self.tools)
+        content = "\n\n".join(part for part in (progress, partial) if part)
+        if not content:
+            return
+        content = content[:1800] + _CURSOR
+        if content == self.last_content or self.clock() < self.next_edit:
+            return
+        self.next_edit = self.clock() + 1
+        if self.message_id is None:
+            response = self._request("POST", content)
+            try:
+                message_id = response.json()["id"] if response is not None else ""
+            except (ValueError, KeyError, TypeError):
+                message_id = ""
+            if not isinstance(message_id, str) or not message_id.isascii() or not message_id.isdigit():
+                self.disabled = True
+                return
+            self.message_id = message_id
+        elif self._request("PATCH", content) is None:
+            self.disabled = True
+            return
+        self.last_content = content
+
+    def finish(self, content: str) -> bool:
+        if self.message_id is None or self._request("PATCH", content) is None:
+            return False
+        self.message_id = None
+        return True
+
+    def discard(self) -> None:
+        if self.message_id is not None:
+            self._request("DELETE")
+            self.message_id = None

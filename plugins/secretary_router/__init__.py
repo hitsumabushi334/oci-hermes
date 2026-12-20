@@ -60,6 +60,7 @@ from runtime.discord_media import (
     native_media_send_env,
     prepare_discord_outbound,
 )
+from runtime.discord_stream import DiscordStream
 from runtime.persona import render_or_original
 from runtime.redact import contains_secret_text
 from runtime.router import (
@@ -500,7 +501,14 @@ def default_messenger() -> SpecialistMessenger:
 
 
 def _default_job_runner(job: RouteJob) -> None:
-    run_job(job, messenger=default_messenger(), poster=HermesSendPoster())
+    target = job.thread_id or job.chat_id
+    token = os.getenv("DISCORD_BOT_TOKEN", "").strip() if job.platform == "discord" else ""
+    stream = DiscordStream(target, token) if token and re.fullmatch(r"[0-9]+", target) else None
+    try:
+        run_job(job, messenger=default_messenger(), poster=HermesSendPoster(), stream=stream)
+    finally:
+        if stream is not None:
+            stream.discard()
 
 
 def _split_for_discord(text: str, limit: int = DISCORD_CHUNK_CHARS) -> list[str]:
@@ -720,7 +728,7 @@ def _post_with_retry(
     return False
 
 
-def _send_to_specialist(job: RouteJob, messenger: Any) -> dict[str, Any]:
+def _send_to_specialist(job: RouteJob, messenger: Any, stream: DiscordStream | None) -> dict[str, Any]:
     args: dict[str, Any] = {
         "target": job.target, "message": job.message, "classification": ROUTED_CLASSIFICATION,
         "conversation_hint": job.conversation_hint,
@@ -731,6 +739,8 @@ def _send_to_specialist(job: RouteJob, messenger: Any) -> dict[str, Any]:
         args["public_search_company"] = job.public_company
     if job.image_paths:
         args["image_paths"] = job.image_paths
+    if stream is not None:
+        args["on_event"] = stream.on_event
     if job.target != "calendar" or job.ticket is None:
         return messenger.send(**args)
     try:
@@ -763,6 +773,7 @@ def run_job(
     *,
     messenger: Any | None = None,
     poster: Any | None = None,
+    stream: DiscordStream | None = None,
 ) -> None:
     """Deliver one routed message and always attempt a reply to the origin thread.
 
@@ -777,7 +788,7 @@ def run_job(
             _schedule_extraction(job.dialogue, text, job.tool_results, reply_restricted=reply_restricted)
         return
     try:
-        result = _send_to_specialist(job, messenger or default_messenger())
+        result = _send_to_specialist(job, messenger or default_messenger(), stream)
     except Exception as exc:
         result = {"success": False, "status": f"error:{type(exc).__name__}", "output": ""}
 
@@ -815,9 +826,18 @@ def run_job(
         text = f"{job.target} への依頼は完了しませんでした（status={status}）。"
         reply = text
 
-    posted = poster is not None and _post_with_retry(
-        poster, job, text, profile, image_artifacts=artifacts
-    )
+    posted = False
+    if stream is not None:
+        if stream.message_id and not artifacts and not contains_media_directive(text):
+            chunks = _split_for_discord(text)
+            if profile is not None:
+                chunks = sign_final_chunk(chunks, profile=profile, limit=DISCORD_CHUNK_CHARS)
+            if len(chunks) == 1 and stream.finish(chunks[0]):
+                posted = True
+        if not posted:
+            stream.discard()
+    if not posted and poster is not None:
+        posted = _post_with_retry(poster, job, text, profile, image_artifacts=artifacts)
     if posted or poster is None:
         reply_restricted = _fill_reply(job, reply)
         if job.dialogue is not None:
