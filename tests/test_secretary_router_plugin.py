@@ -293,6 +293,27 @@ def test_delegated_discord_stream_flushes_latest_progress_without_another_event(
     assert [method for method, _ in calls[-2:]] == ["POST", "DELETE"]
 
 
+def test_stream_never_publishes_long_reasoning_or_split_opening_tag(monkeypatch) -> None:
+    bodies = []
+
+    def request(method, url, **kwargs):
+        bodies.append(kwargs["json"]["content"])
+        return SimpleNamespace(status_code=200, json=lambda: {"id": "234"})
+
+    monkeypatch.setattr("runtime.discord_stream.requests.request", request)
+    times = iter(range(20))
+    stream = DiscordStream("123", "test-token", clock=lambda: next(times))
+    stream.on_event({"type": "text", "text": "Visible<rea"})
+    stream.on_event({"type": "text", "text": "soning>" + "internal " * 600})
+    stream.on_event({"type": "text", "text": "private</reasoning>"})
+    stream.on_event({"type": "tool_use", "name": "calendar_list_events"})
+    stream.on_event({"type": "text", "text": "<think>" + "hidden " * 750})
+    assert stream.finish("Final answer")
+    assert bodies[0] == "Visible ▉"
+    assert bodies[-1] == "Final answer"
+    assert not any(any(word in body for word in ("<", "internal", "private", "hidden")) for body in bodies)
+
+
 def test_default_runner_uses_regular_poster_without_discord_token_or_platform(monkeypatch) -> None:
     plugin = _load_plugin("secretary_router")
     hook, jobs, _ = _hook(plugin, decision=_decision("calendar"))

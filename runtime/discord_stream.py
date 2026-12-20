@@ -21,6 +21,15 @@ _TOOL_ICONS = {
 }
 _BRIDGE_TOOLS = {"tool_search", "tool_describe", "tool_call"}
 _CURSOR = " ▉"
+_REASONING_OPEN = re.compile(r"<(?:think|reasoning)\b", re.I)
+_REASONING_TAGS = ("<think", "<reasoning")
+
+
+def _without_pending_reasoning_tag(text: str) -> str:
+    start = text.rfind("<")
+    if start >= 0 and any(tag.startswith(text[start:].lower()) for tag in _REASONING_TAGS):
+        return text[:start]
+    return text
 
 
 class DiscordStream:
@@ -79,10 +88,14 @@ class DiscordStream:
                 self.hide_partial = True
                 self.partial = ""
             else:
+                opening = _REASONING_OPEN.search(self.partial)
+                if opening is not None:
+                    self.hide_partial = True
+                    self.partial = self.partial[:opening.start()]
                 self.partial = self.partial[-4000:]
         else:
             return
-        partial = re.sub(r"<(?:think|reasoning)\b[^>]*>.*", "", self.partial, flags=re.I | re.S).strip()
+        partial = _without_pending_reasoning_tag(self.partial).strip()
         if partial and "[SILENT]".startswith(partial):
             partial = ""
         progress = "\n".join(f"-# {tool}" for tool in self.tools)
