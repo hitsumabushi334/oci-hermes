@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from _support import load_plugin
+from jsonschema import Draft202012Validator
 
 from router_layer import GeminiDecisionClient, RoutingDecision, dst, load_router_config
 from router_layer import client as classifier
@@ -397,6 +398,7 @@ def test_dst_empty_model_patch_keeps_repeated_scope(monkeypatch, message):
         ], "2026-12-25", "午後", True),
         ([{"op": "test", "path": "/time_filter", "value": "午後"}], "2026-12-25", "午後", True),
         ([{"op": "replace", "path": "/target_date_jst", "value": "invalid date"}], "2026-12-25", "午後", True),
+        ([{"op": "replace", "path": "/time_filter", "value": "午前"}] * 2, "2026-12-25", "午後", True),
         ("malformed JSON", "2026-12-25", "午後", True),
         ("timeout", "2026-12-25", "午後", True),
         (None, "2026-12-25", "午後", True),
@@ -443,6 +445,10 @@ def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, dat
         payload = json.loads(request.data)
         assert payload["model"] == "hy4-flash"
         assert payload["reasoning_effort"] == "none"
+        assert payload["response_format"] == {
+            "type": "json_schema",
+            "json_schema": {"name": "dst_patch", "strict": True, "schema": classifier._DST_PATCH_SCHEMA},
+        }
         assert json.loads(payload["messages"][1]["content"]) == {
             "message": message,
             "received_at_jst": NOW.astimezone(dst.JST).isoformat(),
@@ -450,6 +456,29 @@ def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, dat
             "history": [],
             "state": {"target_date_jst": "2026-12-25", "time_filter": "午前", "company_candidates": []},
         }
+
+
+def test_dst_structured_response_schema_constrains_patch_operations():
+    schema = classifier._DST_PATCH_SCHEMA
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid([])
+    assert validator.is_valid([
+        {"op": "add", "path": "/target_date_jst", "value": None},
+        {"op": "replace", "path": "/time_filter", "value": "午後"},
+        {"op": "remove", "path": "/company_candidates"},
+    ])
+    assert validator.is_valid([{"op": "replace", "path": "/company_candidates", "value": ["株式会社サンプル"]}])
+    for operation in (
+        {"op": "move", "path": "/time_filter", "value": "午前"},
+        {"op": "remove", "path": "/event_refs"},
+        {"op": "remove", "path": "/time_filter", "value": None},
+        {"op": "replace", "path": "/target_date_jst", "value": "明日"},
+        {"op": "replace", "path": "/time_filter", "value": "終日"},
+        {"op": "add", "path": "/company_candidates", "value": [42]},
+        {"op": "add", "path": "/company_candidates", "value": ["株式会社サンプル"] * 11},
+    ):
+        assert not validator.is_valid([operation])
 
 
 @pytest.mark.parametrize("names", [(), ("株式会社サンプル",), ("株式会社サンプル", "合同会社候補")])
