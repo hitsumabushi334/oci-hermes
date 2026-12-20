@@ -245,7 +245,7 @@ def _legacy_owner(kwargs: dict[str, Any]) -> tuple[str | None, str | None, str |
 
 
 def _general_owner(kwargs: dict[str, Any]) -> tuple[str, str, str]:
-    session, _ = dispatch_ids(kwargs)
+    session, task = dispatch_ids(kwargs)
     user = _bound_user()
     try:
         profile = resolve_caller_profile(kwargs)
@@ -254,7 +254,7 @@ def _general_owner(kwargs: dict[str, Any]) -> tuple[str, str, str]:
             raise
         profile = "general"
     if profile == "general" and session:
-        lease = active_routed_turn(session)
+        lease = active_routed_turn(task)
         if lease.get("target") == "general":
             user = lease.get("user_id")
     if profile != "general" or not session or not isinstance(user, str) or not user.strip():

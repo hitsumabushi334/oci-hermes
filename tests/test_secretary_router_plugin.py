@@ -5,6 +5,8 @@ import json
 from subprocess import CompletedProcess
 from types import SimpleNamespace
 
+import pytest
+
 from _support import REPO_ROOT, prepend_path
 from _support import load_plugin as _load_plugin
 
@@ -223,7 +225,8 @@ def test_run_job_reports_specialist_failure_factually() -> None:
     assert "timed_out" in text
 
 
-def test_specialist_escalation_continues_original_turn_in_general(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("dispatch_session", ["calendar", "calendar-after-compression"])
+def test_specialist_escalation_continues_original_turn_in_general(tmp_path, monkeypatch, dispatch_session) -> None:
     monkeypatch.setattr(escalation_runtime, "_lease_directory", lambda home=None: tmp_path / "router-turns")
     profiles = {"calendar": "calendar", "general": "general"}
     monkeypatch.setattr(escalation_runtime, "resolve_caller_profile", lambda ids: profiles[ids["session_id"]])
@@ -250,21 +253,22 @@ def test_specialist_escalation_continues_original_turn_in_general(tmp_path, monk
         sent.append((argv, payload))
         if argv[2] == "calendar":
             hooks["pre_llm_call"](
-                session_id="calendar", platform="cli",
+                session_id="calendar", task_id="calendar-task", platform="cli",
                 user_message=[{"type": "text", "text": payload}, {"type": "image_url"}],
             )
             response = CompletedProcess(argv, 0, "\n".join(map(json.dumps, (
-                {"type": "tool_result", "name": "escalate_to_general", "output": handler({"reason": "Email needed", "context": "No changes made"}, session_id="calendar")},
-                {"type": "tool_result", "name": "escalate_to_general", "output": handler({"reason": "Duplicate"}, session_id="calendar")},
+                {"type": "tool_result", "name": "escalate_to_general", "output": handler({"reason": "Email needed", "context": "No changes made"}, session_id=dispatch_session, task_id="calendar-task")},
+                {"type": "tool_result", "name": "escalate_to_general", "output": handler({"reason": "Duplicate"}, session_id=dispatch_session, task_id="calendar-task")},
                 {"type": "result", "text": "Specialist stopping", "exit_code": 0},
             ))))
-            hooks["post_llm_call"](session_id="calendar")
+            hooks["post_llm_call"](session_id=dispatch_session, task_id="calendar-task")
+            assert "error" in json.loads(handler({"reason": "Already finished"}, task_id="calendar-task"))
             return response
-        plugin._pre_llm_call(session_id="general", user_message=payload, platform="cli")
-        assert escalation_runtime.active_routed_turn("general") == {
+        plugin._pre_llm_call(session_id="general", task_id="general-task", user_message=payload, platform="cli")
+        assert escalation_runtime.active_routed_turn("general-task") == {
             "target": "general", "user_id": "discord-requester",
         }
-        plugin._post_llm_call(session_id="general", platform="cli")
+        plugin._post_llm_call(session_id="general", task_id="general-task", platform="cli")
         return CompletedProcess(argv, 0, json.dumps({
             "type": "result", "text": "General response", "session_id": "general", "exit_code": 0,
         }))
@@ -307,18 +311,19 @@ def test_escalation_tool_rejects_empty_reason_and_non_cli_turn(tmp_path, monkeyp
     ))
     handler = handlers["escalate_to_general"]
     reason = {"reason": "Needs another specialist"}
-    assert "error" in json.loads(handler(reason, session_id="calendar"))
+    assert "error" in json.loads(handler(reason, session_id="calendar", task_id="calendar-task"))
     with escalation_runtime.routed_turn(target="calendar") as marker:
-        escalation_runtime.bind_routed_turn(session_id="calendar", user_message=marker, platform="cli")
-        escalation_runtime.bind_routed_turn(session_id="other", user_message=marker, platform="cli")
-        assert "error" in json.loads(handler(reason, session_id="other"))
-        assert "error" in json.loads(handler({"reason": ""}, session_id="calendar"))
-        assert json.loads(handler(reason, session_id="calendar"))["context"] == ""
-        surface = "discord"
+        escalation_runtime.bind_routed_turn(session_id="calendar", task_id="calendar-task", user_message=marker, platform="cli")
+        escalation_runtime.bind_routed_turn(session_id="other", task_id="other-task", user_message=marker, platform="cli")
+        assert "error" in json.loads(handler(reason, session_id="other", task_id="other-task"))
         assert "error" in json.loads(handler(reason, session_id="calendar"))
+        assert "error" in json.loads(handler({"reason": ""}, session_id="calendar", task_id="calendar-task"))
+        assert json.loads(handler(reason, session_id="calendar", task_id="calendar-task"))["context"] == ""
+        surface = "discord"
+        assert "error" in json.loads(handler(reason, session_id="calendar", task_id="calendar-task"))
     surface = "cli"
-    assert "error" in json.loads(handler(reason, session_id="calendar"))
-    escalation_runtime.clear_routed_turn(session_id="calendar")
+    assert "error" in json.loads(handler(reason, session_id="calendar", task_id="calendar-task"))
+    escalation_runtime.clear_routed_turn(task_id="calendar-task")
 
 
 def test_default_messenger_uses_router_caller_identity(monkeypatch) -> None:

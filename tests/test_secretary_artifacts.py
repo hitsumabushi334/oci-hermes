@@ -242,12 +242,12 @@ def test_general_handoff_artifact_is_owned_by_the_original_requester(artifact_to
     args = {"filename": "report.txt", "content": "handoff report"}
     assert not call("create_text_artifact", args)["success"]
     with escalation.routed_turn(target="general", user_id="discord-requester") as marker:
-        escalation.bind_routed_turn(session_id="sess-1", user_message=marker, platform="cli")
-        artifact = call("create_text_artifact", args)
+        escalation.bind_routed_turn(session_id="sess-1", task_id="general-task", user_message=marker, platform="cli")
+        artifact = call("create_text_artifact", args, task_id="general-task")
         assert artifact["success"]
-        assert not call("create_text_artifact", args, session_id="another")["success"]
-        escalation.clear_routed_turn(session_id="sess-1")
-    assert not call("create_text_artifact", args)["success"]
+        assert not call("create_text_artifact", args, session_id="another", task_id="other-task")["success"]
+        escalation.clear_routed_turn(task_id="general-task")
+    assert not call("create_text_artifact", args, task_id="general-task")["success"]
     directive = f'ARTIFACT_MEDIA:{artifact["artifact_id"]}'
     assert prepare_discord_outbound(
         directive, caller_profile="general", caller_user_id="discord-requester", caller_session_id="sess-1",

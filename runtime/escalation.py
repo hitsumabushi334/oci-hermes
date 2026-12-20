@@ -19,6 +19,7 @@ TOOL = "escalate_to_general"
 TOOLSET = "secretary_escalation"
 _MARKER = re.compile(r"^\[router_turn:([a-f0-9]{32})\]\n")
 _LOCK = threading.Lock()
+# Hermes keeps the dispatch task id through compression, even when the session id rotates.
 _BOUND: dict[str, Path] = {}
 
 
@@ -70,8 +71,8 @@ def routed_turn(*, target: str, user_id: str | None = None, home: str | None = N
         path.rmdir()
 
 
-def bind_routed_turn(*, session_id="", user_message=None, platform="", **_):
-    if not isinstance(session_id, str) or not session_id:
+def bind_routed_turn(*, session_id="", task_id="", user_message=None, platform="", **_):
+    if not isinstance(task_id, str) or not task_id:
         return
     if isinstance(user_message, list):
         user_message = next((
@@ -79,7 +80,7 @@ def bind_routed_turn(*, session_id="", user_message=None, platform="", **_):
             if isinstance(part, Mapping) and part.get("type") == "text"
         ), None)
     with _LOCK:
-        _BOUND.pop(session_id, None)
+        _BOUND.pop(task_id, None)
         match = _MARKER.match(user_message) if platform == "cli" and isinstance(user_message, str) else None
         if match is None:
             return
@@ -95,17 +96,17 @@ def bind_routed_turn(*, session_id="", user_message=None, platform="", **_):
             (path / "pending").rename(path / "active")
         except (CallerResolutionError, OSError, ValueError):
             return
-        _BOUND[session_id] = path / "active"
+        _BOUND[task_id] = path / "active"
 
 
-def clear_routed_turn(*, session_id="", **_):
+def clear_routed_turn(*, task_id="", **_):
     with _LOCK:
-        _BOUND.pop(session_id, None)
+        _BOUND.pop(task_id, None)
 
 
-def active_routed_turn(session_id: str) -> dict:
+def active_routed_turn(task_id: str) -> dict:
     with _LOCK:
-        path = _BOUND.get(session_id)
+        path = _BOUND.get(task_id)
     if path is None:
         return {}
     try:

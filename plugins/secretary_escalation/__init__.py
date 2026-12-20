@@ -25,8 +25,8 @@ _SCHEMA = {
 
 
 def register(ctx) -> None:
-    def escalate(args, *, session_id=""):
-        lease = active_routed_turn(session_id)
+    def escalate(args, *, task_id: str = "", **_):
+        lease = active_routed_turn(task_id)
         if ctx.session_surface() != "cli" or not lease or lease.get("target") == "general":
             return json.dumps({"error": "Automatic handoff is available only for router-delegated turns. Ask the user to continue in General."})
         request = Escalation.parse(args)
