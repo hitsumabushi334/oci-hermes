@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from router_layer import RoutingDecision, dst, load_router_config
+from router_layer.client import request_dst_patch
 from router_layer.config import demo_enabled
 from router_layer.discord_output import discord_signature, sign_final_chunk
 from router_layer.research_boundary import allows_public_search
@@ -1028,11 +1029,27 @@ def _await_general_reply(key: tuple[str, str, str], config: Any, given: str, hin
         )
 
 
-def _schedule_extraction(ticket: dst.Ticket, message: str) -> None:
+def _schedule_extraction(ticket: dst.Ticket, message: str, previous: dst.State) -> None:
     if not _EXTRACTION_SLOTS.acquire(blocking=False):
         return
 
     def extract() -> None:
+        try:
+            raw = request_dst_patch({
+                "message": message,
+                "received_at_jst": ticket.received_at.astimezone(dst.JST).isoformat(),
+                "state": {
+                    "target_date_jst": previous.target_date_jst,
+                    "time_filter": previous.time_filter,
+                    "company_candidates": [company.name for company in previous.company_candidates],
+                },
+            })
+            if raw is not None:
+                patch = dst.parse_user_json_patch(raw, message)
+                if not patch or _DST.apply_user(ticket, patch):
+                    return
+        except Exception as exc:  # noqa: BLE001 - extraction is best-effort
+            logger.warning("router_dialog_model_extraction_failed error=%s", type(exc).__name__)
         try:
             _DST.apply_user(ticket, dst.extract_user_patch(message, ticket.received_at))
         except Exception as exc:  # noqa: BLE001 - extraction is best-effort
@@ -1082,7 +1099,7 @@ def _post_gateway_admission(
         if demo_enabled() and isinstance(owner, str) and owner and key[1]:
             lane = (owner, key[0], key[1], str(source.get("thread_id") or key[1]))
             ticket, previous = _DST.begin(lane, datetime.now(dst.JST), message)
-            _schedule_extraction(ticket, message)
+            _schedule_extraction(ticket, message, previous)
         with _STATE_LOCK:
             state = _thread_state(key, config)
             current = state.current_target

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import threading
 from collections import OrderedDict
@@ -31,6 +32,7 @@ _CALENDAR_CONTEXT = re.compile(r"予定|日程|面接|面談|会議|空き|ス�
 _RESEARCH_CONTEXT = re.compile(r"製品|サービス|出典|発表|公開|発売|事業|売上")
 _REPLACES = re.compile(r"ではなく|じゃなく")
 _EVENT_FIELDS = ("event_id", "reference_id", "title", "start_jst", "end_jst")
+_USER_FIELDS = frozenset({"target_date_jst", "time_filter", "company_candidates"})
 
 
 @dataclass(frozen=True)
@@ -130,6 +132,36 @@ def extract_user_patch(text: str, received_at: datetime) -> dict[str, object]:
     return patch
 
 
+def parse_user_json_patch(raw: str, text: str) -> dict[str, object]:
+    operations = json.loads(raw)
+    if not isinstance(operations, list) or len(operations) > len(_USER_FIELDS):
+        raise ValueError("invalid DST patch")
+    patch: dict[str, object] = {}
+    for operation in operations:
+        if not isinstance(operation, dict):
+            raise ValueError("invalid DST patch operation")
+        op, path = operation.get("op"), operation.get("path")
+        if not isinstance(path, str) or not path.startswith("/") or path[1:] not in _USER_FIELDS:
+            raise ValueError("invalid DST patch path")
+        field = path[1:]
+        if field in patch:
+            raise ValueError("repeated DST patch path")
+        if op == "remove" and set(operation) == {"op", "path"}:
+            value = [] if field == "company_candidates" else None
+        elif op in ("add", "replace") and set(operation) == {"op", "path", "value"}:
+            value = operation["value"]
+        else:
+            raise ValueError("unsupported DST patch operation")
+        if field == "company_candidates":
+            if not isinstance(value, list) or len(value) > 10 or any(
+                not isinstance(name, str) or not name or name not in text for name in value
+            ):
+                raise ValueError("invalid DST company candidates")
+            value = tuple(Company(name, "user", "confirmed") for name in value)
+        patch[field] = value
+    return patch
+
+
 def _event(raw: object) -> Event | None:
     if not isinstance(raw, Mapping) or set(raw) != set(_EVENT_FIELDS):
         return None
@@ -213,7 +245,7 @@ class Store:
             return entry.state if entry else State()
 
     def apply_user(self, ticket: Ticket, patch: Mapping[str, object]) -> bool:
-        if not patch or set(patch) - {"target_date_jst", "time_filter", "company_candidates"}:
+        if not patch or set(patch) - _USER_FIELDS:
             return False
         target = patch.get("target_date_jst")
         if target is not None:

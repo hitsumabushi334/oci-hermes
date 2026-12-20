@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
+from io import BytesIO
 from threading import Event
 from types import SimpleNamespace
 
@@ -20,6 +22,7 @@ from runtime.config import (
     RuntimeSettings,
     render_gateway_config,
     render_profile_configs,
+    resolve_service_model_block,
 )
 from runtime.router import SpecialistMessenger
 
@@ -175,6 +178,7 @@ def test_company_extraction_preserves_internal_kana_and_multiple_names():
 
 def test_jev_does_not_wait_for_pending_extraction(monkeypatch):
     monkeypatch.setenv("HERMES_INTERVIEW_DEMO", "1")
+    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
     plugin = load_plugin("secretary_router")
     running, release, done = Event(), Event(), Event()
 
@@ -199,6 +203,81 @@ def test_jev_does_not_wait_for_pending_extraction(monkeypatch):
     finally:
         release.set()
         assert done.wait(3)
+
+
+def test_dst_service_resolves_opencode_go_hy4_flash():
+    assert resolve_service_model_block("dst") == {
+        "default": "hy4-flash",
+        "provider": "opencode-go",
+        "base_url": "https://opencode.ai/zen/go/v1",
+        "api_mode": "chat_completions",
+    }
+
+
+@pytest.mark.parametrize(
+    ("response", "date", "period", "has_company"),
+    [
+        ([
+            {"op": "add", "path": "/target_date_jst", "value": "2026-12-27"},
+            {"op": "remove", "path": "/time_filter"},
+            {"op": "replace", "path": "/company_candidates", "value": ["株式会社サンプル"]},
+        ], "2026-12-27", None, True),
+        ([], "2026-12-25", None, False),
+        ([
+            {"op": "replace", "path": "/target_date_jst", "value": "2026-12-27"},
+            {"op": "add", "path": "/event_refs", "value": []},
+        ], "2026-12-25", "午後", True),
+        ([{"op": "test", "path": "/time_filter", "value": "午後"}], "2026-12-25", "午後", True),
+        ([{"op": "replace", "path": "/target_date_jst", "value": "invalid date"}], "2026-12-25", "午後", True),
+        ("malformed JSON", "2026-12-25", "午後", True),
+        ("timeout", "2026-12-25", "午後", True),
+        (None, "2026-12-25", "午後", True),
+    ],
+)
+def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, date, period, has_company):
+    message = "午後の株式会社サンプルとの面接"
+    if response is None:
+        monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("OPENCODE_GO_API_KEY", "go-test-key")
+    plugin = load_plugin("secretary_router")
+    initial, _ = plugin._DST.begin(LANE, NOW)
+    assert plugin._DST.apply_user(initial, {"target_date_jst": "2026-12-25", "time_filter": "午前"})
+    ticket, previous = plugin._DST.begin(LANE, NOW, message)
+    calls = []
+
+    def urlopen(request, *, timeout):
+        calls.append((request, timeout))
+        if response == "timeout":
+            raise TimeoutError
+        content = response if isinstance(response, str) else json.dumps(response)
+        return BytesIO(json.dumps({
+            "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+        }).encode())
+
+    monkeypatch.setattr(classifier.urllib.request, "urlopen", urlopen)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        plugin._schedule_extraction(ticket, message, previous)
+    state = plugin._DST.snapshot(LANE)
+    assert (state.target_date_jst, state.time_filter) == (date, period)
+    assert state.company_candidates == ((dst.Company("株式会社サンプル", "user", "confirmed"),) if has_company else ())
+    if response is None:
+        assert calls == []
+    else:
+        [(request, timeout)] = calls
+        assert timeout == 3.0
+        assert request.full_url == "https://opencode.ai/zen/go/v1/chat/completions"
+        headers = {name.lower(): value for name, value in request.header_items()}
+        assert headers["authorization"] == "Bearer go-test-key"
+        assert headers["x-opencode-session"]
+        payload = json.loads(request.data)
+        assert payload["model"] == "hy4-flash"
+        assert json.loads(payload["messages"][1]["content"]) == {
+            "message": message,
+            "received_at_jst": NOW.astimezone(dst.JST).isoformat(),
+            "state": {"target_date_jst": "2026-12-25", "time_filter": "午前", "company_candidates": []},
+        }
 
 
 @pytest.mark.parametrize("names", [(), ("株式会社サンプル",), ("株式会社サンプル", "合同会社候補")])

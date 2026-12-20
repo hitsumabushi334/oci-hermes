@@ -68,6 +68,16 @@ model_aliases:
     - text
     - tools
     certified: false
+  opencode-go-hy4-flash@1:
+    provider_id: opencode-go
+    upstream_model: hy4-flash
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    certified: false
   opencodex-default@1:
     provider_id: opencodex
     upstream_model: gpt-5.6-sol
@@ -186,6 +196,8 @@ service_models:
   # Smart approvals guardian (auxiliary.approval); cheap/fast classifier.
   approval_reviewer:
     default_alias: opencodex-gemini-flash@1
+  dst:
+    default_alias: opencode-go-hy4-flash@1
 
 moa_policies:
   discussion_moa:
