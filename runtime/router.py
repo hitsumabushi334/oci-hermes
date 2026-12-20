@@ -310,7 +310,7 @@ class SpecialistMessenger:
         if images:
             argv.extend(("--image", str(images[0])))
         if on_event is not None:
-            argv.extend(("--format", "stream-json"))
+            argv.extend(("--format", "stream-json", "--source", "cli"))
         started = time.monotonic()
         child_env = {}
         if target == "calendar" and calendar_event_file is not None and calendar_job_id:

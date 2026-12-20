@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections import deque
 from typing import Any
@@ -34,6 +35,10 @@ class DiscordStream:
         self.partial = ""
         self.hide_partial = False
         self.disabled = False
+        self._lock = threading.Lock()
+        self._timer: threading.Timer | None = None
+        self._pending = ""
+        self._generation = 0
 
     def _request(self, method: str, content: str = "") -> requests.Response | None:
         url = self.url + (f"/{self.message_id}" if method != "POST" else "")
@@ -52,6 +57,10 @@ class DiscordStream:
         return None
 
     def on_event(self, event: dict[str, Any]) -> None:
+        with self._lock:
+            self._on_event(event)
+
+    def _on_event(self, event: dict[str, Any]) -> None:
         if self.disabled:
             return
         if event.get("type") == "tool_use":
@@ -78,11 +87,37 @@ class DiscordStream:
             partial = ""
         progress = "\n".join(f"-# {tool}" for tool in self.tools)
         content = "\n\n".join(part for part in (progress, partial) if part)
-        if not content:
+        content = content[:1800] + _CURSOR if content else ""
+        if not content or content == self.last_content:
+            self._cancel_pending()
             return
-        content = content[:1800] + _CURSOR
-        if content == self.last_content or self.clock() < self.next_edit:
+        delay = self.next_edit - self.clock()
+        if delay > 0:
+            self._pending = content
+            if self._timer is None:
+                self._timer = threading.Timer(delay, self._flush_pending, (self._generation,))
+                self._timer.daemon = True
+                self._timer.start()
             return
+        self._cancel_pending()
+        self._publish(content)
+
+    def _cancel_pending(self) -> None:
+        self._pending = ""
+        if self._timer is not None:
+            self._generation += 1
+            self._timer.cancel()
+            self._timer = None
+
+    def _flush_pending(self, generation: int) -> None:
+        with self._lock:
+            if generation != self._generation or self._timer is None:
+                return
+            content = self._pending
+            self._cancel_pending()
+            self._publish(content)
+
+    def _publish(self, content: str) -> None:
         self.next_edit = self.clock() + 1
         if self.message_id is None:
             response = self._request("POST", content)
@@ -100,12 +135,18 @@ class DiscordStream:
         self.last_content = content
 
     def finish(self, content: str) -> bool:
-        if self.message_id is None or self._request("PATCH", content) is None:
-            return False
-        self.message_id = None
-        return True
+        with self._lock:
+            self._cancel_pending()
+            self.disabled = True
+            if self.message_id is None or self._request("PATCH", content) is None:
+                return False
+            self.message_id = None
+            return True
 
     def discard(self) -> None:
-        if self.message_id is not None:
-            self._request("DELETE")
-            self.message_id = None
+        with self._lock:
+            self._cancel_pending()
+            self.disabled = True
+            if self.message_id is not None:
+                self._request("DELETE")
+                self.message_id = None
