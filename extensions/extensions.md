@@ -1,6 +1,6 @@
 # 独自拡張設計 v3.0
 
-独自拡張は Hermes 0.22.4 の前後に置く薄い Plugin、Typed Tool、または Loopback Sidecar とする。拡張は Hermes runtime の正本を置き換えず、Policy / Governance / Approval / Domain boundary を強制する。Agent loop、session、memory、Bot Chat、delegation、Kanban、Cron の実装を持たない。
+独自拡張は Hermes 1.0.0 の前後に置く薄い Plugin、Typed Tool、または Loopback Sidecar とする。拡張は Hermes runtime の正本を置き換えず、Policy / Governance / Approval / Domain boundary を強制する。Agent loop、session、memory、Bot Chat、delegation、Kanban、Cron の実装を持たない。
 
 ## 拡張一覧
 

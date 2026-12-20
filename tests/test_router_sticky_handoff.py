@@ -326,7 +326,7 @@ def _admission(
     profile: str = "general",
     **source_fields,
 ):
-    """The kwargs Hermes 0.22.4 passes to ``post_gateway_admission``.
+    """The kwargs Hermes 1.0.0 passes to ``post_gateway_admission``.
 
     ``session_key`` mirrors ``gateway/session.py`` build_session_key: a thread is
     shared by its participants, a channel root is one session per participant.

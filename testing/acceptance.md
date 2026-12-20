@@ -2,7 +2,7 @@
 
 ## Scope and gating
 
-この文書は Hermes 0.22.4 と oci-hermes v3.0 の境界を検証する。Live Gateway、Discord、Desktop Bot Chat、外部 Calendar/Gmail、Worker/Kanban、Cron、Hermes state DB に接続するケースは `HERMES_E2E=1` の場合だけ実行する。環境変数がない場合は `SKIP (live gateway required)` と記録し、PASS に数えない。実在の token、Discord ID、外部 resource ID、Mail 本文は fixture やログへ入れない。
+この文書は Hermes 1.0.0 と oci-hermes v3.0 の境界を検証する。Live Gateway、Discord、Desktop Bot Chat、外部 Calendar/Gmail、Worker/Kanban、Cron、Hermes state DB に接続するケースは `HERMES_E2E=1` の場合だけ実行する。環境変数がない場合は `SKIP (live gateway required)` と記録し、PASS に数えない。実在の token、Discord ID、外部 resource ID、Mail 本文は fixture やログへ入れない。
 
 ## Test levels
 
@@ -33,7 +33,7 @@
 
 ### VS-01 pinned Hermes
 
-Hermes version `0.22.4`、release `2026.9.24`、commit `4d04303818b61bf3aa09278af48356315515965b`、policy hash、plugin bundle hash、model alias、capability inventory hash を記録する。unpinned `main`、部分適用、unknown model/provider は拒否する。
+Hermes version `1.0.0`、release `2026.9.24`、commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`、policy hash、plugin bundle hash、model alias、capability inventory hash を記録する。unpinned `main`、部分適用、unknown model/provider は拒否する。
 
 ### VS-02 policy apply
 

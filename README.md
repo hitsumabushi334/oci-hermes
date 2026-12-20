@@ -5,9 +5,9 @@
 ## 固定条件
 
 - Current specification: v3.0
-- Hermes Agent: `0.22.4`
+- Hermes Agent: `1.0.0`
 - Release: `2026.9.24`
-- Commit: `4d04303818b61bf3aa09278af48356315515965b`
+- Commit: `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`
 - Cursor Direct Provider: `2.0.0`（provider plugin は保持）
 - OMP contract: `667111575ebba136dadfd6989379e7f67e0d40d9`
 - Dependency lock: [`versions.lock.yml`](versions.lock.yml)
@@ -35,7 +35,7 @@ Hermes が Profile/Bot、session、memory、Bot Chat、`delegate_task`、Worker/
 
 ## 運用原則
 
-1. Hermes 0.22.4 の Profile = Bot を作成し、Profile ごとの session、運用 memory、MCP、skills、toolsets、model pin を Hermes の正本として管理する。共有するユーザー長期記憶は、Wiki 有効 Profile のみが独立した LLM Wiki を参照・更新する。
+1. Hermes 1.0.0 の Profile = Bot を作成し、Profile ごとの session、運用 memory、MCP、skills、toolsets、model pin を Hermes の正本として管理する。共有するユーザー長期記憶は、Wiki 有効 Profile のみが独立した LLM Wiki を参照・更新する。
 2. Discord / Desktop は Hermes Multiplex Gateway の profile routes を使用する。General は軽い処理を自身で行い、短い独立作業は `delegate_task`、依存・長時間・再起動・レビュー・承認を含む作業は Worker + Kanban へ送る。
 3. Calendar と Mail の persistent context は同じ Bot Chat を再利用する。Discord の非 Bot-Chat session からは `message_specialist` が公式 CLI で canonical Bot Chat へ届ける。
 4. General、Worker、`discussion_moa` の capability ceiling を policy で fail-closed にする。Profile 分離は OS sandbox ではないため、raw shell、任意 file、business credential を許可しない。

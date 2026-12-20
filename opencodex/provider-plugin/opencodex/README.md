@@ -1,6 +1,6 @@
 # OpenCodex Hermes model-provider plugin
 
-This Hermes 0.22.4 plugin registers the `opencodex` provider at the local
+This Hermes 1.0.0 plugin registers the `opencodex` provider at the local
 OpenCodex gateway (`http://127.0.0.1:10100/v1`). Install the directory at:
 
 ```text

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hermes-secretary.local/schemas/profiles.schema.json",
   "title": "Hermes Secretary v3 Profile Overlay",
-  "description": "The renderer overlay for Hermes 0.22.4 Bots and oci-hermes policy metadata.",
+  "description": "The renderer overlay for Hermes 1.0.0 Bots and oci-hermes policy metadata.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -79,13 +79,13 @@
       ],
       "properties": {
         "version": {
-          "const": "0.22.4"
+          "const": "1.0.0"
         },
         "release": {
           "const": "2026.9.24"
         },
         "commit": {
-          "const": "4d04303818b61bf3aa09278af48356315515965b"
+          "const": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"
         }
       }
     },

@@ -40,9 +40,9 @@ def test_manifest_pins_hermes_and_declares_hooks_only() -> None:
     manifest = yaml.safe_load((PLUGIN_DIR / "plugin.yaml").read_text(encoding="utf-8"))
     assert manifest["name"] == "secretary_governance"
     assert manifest["compatibility"] == {
-        "hermes_version": "0.22.4",
+        "hermes_version": "1.0.0",
         "hermes_release": "2026.9.24",
-        "hermes_commit": "4d04303818b61bf3aa09278af48356315515965b",
+        "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
     }
     assert set(manifest["provides_hooks"]) == {"pre_tool_call", "post_approval_response"}
     assert manifest["provides_tools"] == []

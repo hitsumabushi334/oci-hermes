@@ -111,13 +111,15 @@ def _run(argv: list[str], *, env: dict[str, str], timeout: float) -> subprocess.
 
 
 def _bot_desktop_cdp_port() -> int | None:
-    from tools.bot_desktop.browser import profile_dir, running_instance_cdp_port
+    from browser.desktop_profile import profile_dir
+    from browser.launcher import running_instance
 
-    return running_instance_cdp_port(str(profile_dir()))
+    instance = running_instance(str(profile_dir()))
+    return instance[0] if instance is not None else None
 
 
 def _bot_desktop_lease():
-    from tools.bot_desktop import lease
+    from bots.desktop import lease
 
     return lease
 

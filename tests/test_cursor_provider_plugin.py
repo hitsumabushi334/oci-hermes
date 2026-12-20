@@ -105,10 +105,10 @@ def test_plugin_manifest_matches_hermes_model_provider_contract() -> None:
     assert manifest["name"] == "cursor"
     assert manifest["kind"] == "model-provider"
     assert manifest["version"] == "2.0.0"
-    assert manifest["compatibility"]["hermes_version"] == "0.22.4"
+    assert manifest["compatibility"]["hermes_version"] == "1.0.0"
     assert manifest["compatibility"]["hermes_release"] == "2026.9.24"
     assert manifest["compatibility"]["hermes_commit"] == (
-        "4d04303818b61bf3aa09278af48356315515965b"
+        "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"
     )
 
 

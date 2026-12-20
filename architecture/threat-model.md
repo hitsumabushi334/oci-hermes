@@ -8,7 +8,7 @@
 - Control Plane Config、Generated Routes、Snapshot、Audit
 - Evidence BundleとData Classification
 
-保護対象は v2.x から維持する。v3.0 では Hermes 0.22.4 が session、memory、Bot Chat、delegation、Kanban、Cron、Gateway、peer の実行正本となり、oci-hermes は policy と domain の境界を強制する。
+保護対象は v2.x から維持する。v3.0 では Hermes 1.0.0 が session、memory、Bot Chat、delegation、Kanban、Cron、Gateway、peer の実行正本となり、oci-hermes は policy と domain の境界を強制する。
 
 ## Trust Boundary
 

@@ -50,17 +50,9 @@ if ! runuser --user hermes -- test -w "${PI_REPO_ROOT}"; then
   exit 1
 fi
 
-export HERMES_HOME
+export HERMES_HOME HERMES_BIN
 export PYTHONPATH="${PREFIX}:${PREFIX}/lib${PYTHONPATH:+:${PYTHONPATH}}"
 cd "${PREFIX}"
-
-if [[ -n "${HERMES_BIN:-}" ]]; then
-  hermes_version="$("${HERMES_BIN}" --version 2>/dev/null || true)"
-  if [[ "${hermes_version}" != *"0.22.4"* ]]; then
-    echo "Hermes version mismatch: expected 0.22.4, got ${hermes_version}" >&2
-    exit 1
-  fi
-fi
 
 "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"

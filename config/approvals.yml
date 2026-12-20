@@ -1,4 +1,4 @@
-# Hermes 0.22.4 Smart approvals (rendered into `approvals` + `auxiliary.approval`
+# Hermes 1.0.0 Smart approvals (rendered into `approvals` + `auxiliary.approval`
 # of the root and every profile config by runtime/config.py).
 #
 # High-risk operations that already require an approval_token (Gmail send,

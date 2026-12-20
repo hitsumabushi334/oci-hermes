@@ -6,7 +6,7 @@
 
 | Requirement | Design | Machine contract / owner | Verification | Status |
 |---|---|---|---|---|
-| FR-001 Hermes 0.22.4 pin | README、architecture、capability audit | `versions.lock.yml`、Hermes profile pin | version/pin checks | designed |
+| FR-001 Hermes 1.0.0 pin | README、architecture、capability audit | `versions.lock.yml`、Hermes profile pin | version/pin checks | designed |
 | FR-002 Native Profile/Bot isolation | architecture、threat model、v3 requirements | `policy/profiles.yml`、Hermes profile config | isolation、runtime inventory | designed |
 | FR-003 Multiplex routing | architecture、EXT-03/04 | Hermes Gateway routes + policy hash | routing、drift、fail-closed | designed |
 | FR-004 General routing | architecture、v3 requirements | profile capability expectations | self/specialist/delegation/Worker routing | designed |
@@ -61,5 +61,5 @@
 - Threat model: [architecture/threat-model.md](architecture/threat-model.md)
 - Extensions: [extensions/extensions.md](extensions/extensions.md)
 - Acceptance: [testing/acceptance.md](testing/acceptance.md)
-- Hermes Agent `0.22.4`, release `2026.9.24`, commit `4d04303818b61bf3aa09278af48356315515965b`
+- Hermes Agent `1.0.0`, release `2026.9.24`, commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`
 - Oh My Pi Cursor provider contract: `667111575ebba136dadfd6989379e7f67e0d40d9`
