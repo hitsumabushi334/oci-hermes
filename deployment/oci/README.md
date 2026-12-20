@@ -136,6 +136,18 @@ sudo -u hermes -H env HERMES_HOME=/var/lib/hermes /opt/hermes/venv/bin/hermes pl
 sudo -u hermes -H env HERMES_HOME=/var/lib/hermes/profiles/general /opt/hermes/venv/bin/hermes plugins install claude-subscription-directsdk
 ```
 
+## OpenCode Go（Researcher / Calendar）
+
+Researcher と Calendar の既定モデルは DeepSeek V4.1 Flash 1214
+（`deepseek-v4.1-flash`）です。Hermes 1.0.0 組み込みの `opencode-go`
+プロバイダーが `https://opencode.ai/zen/go/v1` の Chat Completions API に直接接続します。
+OpenCodex や追加のプラグインは経由しません。必要な `x-opencode-session` ヘッダーは Hermes が会話ごとに付与します。
+
+OpenCode Go のサブスクリプションキーを、権限 `0600` の
+`/etc/hermes-secretary/gateway.env` に `OPENCODE_GO_API_KEY` として設定します。
+設定生成時に対象プロファイルだけの `.env` へ反映します。キーは `config.yaml` に書きません。
+スモークテストは各対象プロファイルのホームから Hermes CLI を実行し、応答を検証します。
+
 ## OpenCodex（使用 Profile がある場合のみ）
 
 `versions.lock.yml` の pin に従って install します。
@@ -168,7 +180,7 @@ Bot Admin の `apply_registry` と `apply_discord_channel` は、承認済みの
 
 結果は依頼と同じ場所の `*.result.json` に残ります。Discord Bot には「チャンネルの管理」権限が必要です。
 
-applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録され、`install.sh` を再実行しても Bot Admin による変更は保持されます。プロファイル登録簿の Hermes バージョン情報だけはロックファイルに合わせて更新されます。リポジトリの内容で戻したいときは `REGISTRY_RESET=1` を付けて `install.sh` を実行します。
+applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録され、`install.sh` を再実行しても Bot Admin による変更は保持されます。プロファイル登録簿の Hermes バージョン情報と許可プロバイダー一覧はリリースに合わせて更新されます。リポジトリの内容で戻したいときは `REGISTRY_RESET=1` を付けて `install.sh` を実行します。
 
 ## Router 層（Gemini Decisions）
 

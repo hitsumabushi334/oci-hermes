@@ -207,15 +207,16 @@
     },
     "allowedModelProvidersExact": {
       "type": "array",
-      "minItems": 3,
-      "maxItems": 3,
+      "minItems": 4,
+      "maxItems": 4,
       "uniqueItems": true,
       "items": {
-        "enum": ["cursor", "opencodex", "claude-subscription-directsdk-experimental"]
+        "enum": ["cursor", "opencodex", "opencode-go", "claude-subscription-directsdk-experimental"]
       },
       "allOf": [
         {"contains": {"const": "cursor"}},
         {"contains": {"const": "opencodex"}},
+        {"contains": {"const": "opencode-go"}},
         {"contains": {"const": "claude-subscription-directsdk-experimental"}}
       ]
     }

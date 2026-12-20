@@ -11,6 +11,15 @@ providers:
     auth_type: api_key
     supports_vision: false
     supports_native_tools: true
+  opencode-go:
+    type: hermes_builtin
+    enabled: true
+    base_url: https://opencode.ai/zen/go/v1
+    api_mode: chat_completions
+    api_key_env: OPENCODE_GO_API_KEY
+    auth_type: api_key
+    supports_vision: false
+    supports_native_tools: true
   cursor:
     type: hermes_model_provider_plugin
     enabled: true
@@ -48,9 +57,9 @@ model_aliases:
     - text
     - tools
     certified: false
-  opencodex-deepseek-v4-1-flash@1:
-    provider_id: opencodex
-    upstream_model: opencode-go/deepseek-v4.1-flash
+  opencode-go-deepseek-v4-1-flash@1:
+    provider_id: opencode-go
+    upstream_model: deepseek-v4.1-flash
     allowed_classifications:
     - PUBLIC
     - INTERNAL
@@ -122,17 +131,17 @@ profile_model_overrides:
     - cursor-model-composer-2-5@1
     - cursor-model-*
   researcher:
-    default_alias: opencodex-deepseek-v4-1-flash@1
+    default_alias: opencode-go-deepseek-v4-1-flash@1
     selectable_aliases:
-    - opencodex-deepseek-v4-1-flash@1
+    - opencode-go-deepseek-v4-1-flash@1
     - opencodex-default@1
     - opencodex-reasoning@1
     - cursor-model-composer-2-5@1
     - cursor-model-*
   calendar:
-    default_alias: opencodex-deepseek-v4-1-flash@1
+    default_alias: opencode-go-deepseek-v4-1-flash@1
     selectable_aliases:
-    - opencodex-deepseek-v4-1-flash@1
+    - opencode-go-deepseek-v4-1-flash@1
     - opencodex-default@1
     - opencodex-reasoning@1
     - cursor-model-composer-2-5@1

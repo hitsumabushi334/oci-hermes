@@ -255,20 +255,27 @@ def test_refresh_managed_profile_pins_preserves_registration(root: Path, tmp_pat
         assert plane.preview(operation, candidate)["status"] == "preview"
 
 
+@pytest.mark.parametrize(
+    ("old_providers", "blocked_profile"),
+    [
+        (["cursor", "opencodex"], "general"),
+        (["cursor", "opencodex", "claude-subscription-directsdk-experimental"], "calendar"),
+    ],
+)
 def test_managed_provider_allowlist_refresh_unblocks_preflight(
-    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    old_providers: list[str], blocked_profile: str,
 ) -> None:
     request = enqueue_request(plan_registry(root, TRAVEL), tmp_path / "spool", approval=APPROVAL)
     assert _run(root, request)["status"] == "applied"
     path = root / PROFILES
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    old_providers = ["cursor", "opencodex"]
     document["profile_defaults"]["allowed_model_providers"] = old_providers
     document["profiles"]["travel"]["allowed_model_providers"] = old_providers
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     monkeypatch.setattr(config, "CONFIG_DIR", root / "config")
     monkeypatch.setattr(preflight, "_CONFIG_DIR", root / "config")
-    with pytest.raises(preflight.PreflightError, match="general does not allow model provider"):
+    with pytest.raises(preflight.PreflightError, match=f"{blocked_profile} does not allow model provider"):
         preflight._validate_model_registry()
 
     refresh_managed_profile_metadata(root, RELEASE_PROFILES)
@@ -276,6 +283,7 @@ def test_managed_provider_allowlist_refresh_unblocks_preflight(
     count, _, providers = preflight._validate_model_registry()
     assert count == len(document["profiles"])
     assert "claude-subscription-directsdk-experimental" in providers
+    assert "opencode-go" in providers
     current = yaml.safe_load(path.read_text(encoding="utf-8"))
     allowed = current["profile_defaults"]["allowed_model_providers"]
     assert current["profiles"]["travel"] == {

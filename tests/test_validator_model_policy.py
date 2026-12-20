@@ -12,7 +12,7 @@ from scripts.validate_artifacts import validate_models, validate_opencodex_packa
 ROOT = Path(__file__).parents[1]
 VALIDATOR = ROOT / "scripts" / "validate_artifacts.py"
 CLAUDE_PROVIDER = "claude-subscription-directsdk-experimental"
-PROVIDER_SET = "{claude-subscription-directsdk-experimental, cursor, opencodex}"
+PROVIDER_SET = "{claude-subscription-directsdk-experimental, cursor, opencode-go, opencodex}"
 
 
 def load_models() -> dict:
@@ -82,6 +82,7 @@ def test_profile_defaults_reject_extra_model_provider(tmp_path: Path) -> None:
         "opencodex",
         "cursor",
         CLAUDE_PROVIDER,
+        "opencode-go",
         "anthropic",
     ]
     profiles_path.write_text(
@@ -111,6 +112,7 @@ def test_profile_override_rejects_extra_model_provider(tmp_path: Path) -> None:
         "opencodex",
         "cursor",
         CLAUDE_PROVIDER,
+        "opencode-go",
         "openai-api",
     ]
     profiles_path.write_text(
@@ -180,11 +182,12 @@ def test_profiles_schema_allowed_providers_exact_set() -> None:
     allowed_schema = schema["$defs"]["allowedModelProvidersExact"]
     validator = Draft202012Validator(allowed_schema)
 
-    validator.validate(["cursor", "opencodex", CLAUDE_PROVIDER])
-    validator.validate([CLAUDE_PROVIDER, "opencodex", "cursor"])
+    validator.validate(["cursor", "opencodex", CLAUDE_PROVIDER, "opencode-go"])
+    validator.validate([CLAUDE_PROVIDER, "opencodex", "cursor", "opencode-go"])
 
     for candidate in (
-        ["cursor", "opencodex", CLAUDE_PROVIDER, "anthropic"],
+        ["cursor", "opencodex", CLAUDE_PROVIDER, "opencode-go", "anthropic"],
+        ["cursor", "opencodex", CLAUDE_PROVIDER],
         ["cursor", "opencodex"],
         ["cursor"],
         ["openai-api", "cursor"],
@@ -203,6 +206,18 @@ def test_claude_subscription_provider_rejects_invalid_transport(field: str, inva
     validate_models(models, load_profile_ids(), errors)
     assert any(f"providers.{CLAUDE_PROVIDER}.{field}" in error for error in errors)
 
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [("base_url", ""), ("api_key_env", "OPENCODE_API_KEY"), ("api_mode", "codex_responses")],
+)
+def test_opencode_go_provider_rejects_invalid_transport(field: str, invalid: str) -> None:
+    models = load_models()
+    models["providers"]["opencode-go"][field] = invalid
+    errors: list[str] = []
+    validate_models(models, load_profile_ids(), errors)
+    assert any(f"providers.opencode-go.{field}" in error for error in errors)
 
 
 def test_opencodex_provider_contract_fields_are_enforced() -> None:

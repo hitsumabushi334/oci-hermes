@@ -48,7 +48,7 @@ FORBIDDEN_PROFILE_FIELDS = frozenset(
     }
 )
 CLAUDE_DIRECTSDK_PROVIDER = "claude-subscription-directsdk-experimental"
-ALLOWED_MODEL_PROVIDERS = frozenset({"cursor", "opencodex", CLAUDE_DIRECTSDK_PROVIDER})
+ALLOWED_MODEL_PROVIDERS = frozenset({"cursor", "opencodex", "opencode-go", CLAUDE_DIRECTSDK_PROVIDER})
 MODEL_PROVIDER_SET = "{" + ", ".join(sorted(ALLOWED_MODEL_PROVIDERS)) + "}"
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 TEMPORAL_TOOL = "secretary_current_datetime"
@@ -634,6 +634,26 @@ def validate_models(
             add_error(
                 errors,
                 f"config/models.yml.providers.opencodex.{field}",
+                f"must equal {expected!r}",
+            )
+
+    opencode_go_value = providers.get("opencode-go", {})
+    opencode_go = opencode_go_value if isinstance(opencode_go_value, dict) else {}
+    opencode_go_contract = {
+        "type": "hermes_builtin",
+        "enabled": True,
+        "base_url": "https://opencode.ai/zen/go/v1",
+        "api_mode": "chat_completions",
+        "api_key_env": "OPENCODE_GO_API_KEY",
+        "auth_type": "api_key",
+        "supports_vision": False,
+        "supports_native_tools": True,
+    }
+    for field, expected in opencode_go_contract.items():
+        if opencode_go.get(field) != expected:
+            add_error(
+                errors,
+                f"config/models.yml.providers.opencode-go.{field}",
                 f"must equal {expected!r}",
             )
 

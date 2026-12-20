@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
+import pytest
 import yaml
 
 from runtime.config import (
@@ -25,6 +26,10 @@ def test_smoke_test_uses_registry_and_independent_provider_health() -> None:
     assert "resolve_model_block" in text
     assert 'for field in ("provider", "default", "base_url", "api_mode")' in text
     assert "uses_opencodex" in text
+    assert "uses_opencode_go" in text
+    assert 'env -u OPENCODE_GO_API_KEY' in text
+    assert 'HERMES_HOME="${HERMES_HOME}/profiles/${profile}"' in text
+    assert '--provider opencode-go -m "${model}"' in text
     assert "uses_cursor" in text
     assert "uses_claude_directsdk" in text
     assert "opencodex readiness failed; profiles using opencodex are not ready" in text
@@ -50,6 +55,9 @@ def test_standard_deploy_registry_emits_api_mode_for_all_profiles(tmp_path: Path
         if profile_id == "general":
             assert expected["provider"] == "claude-subscription-directsdk-experimental"
             assert expected["api_mode"] == "chat_completions"
+        elif profile_id in {"researcher", "calendar"}:
+            assert expected["provider"] == "opencode-go"
+            assert expected["api_mode"] == "chat_completions"
         else:
             assert expected["provider"] == "opencodex"
             assert expected["api_mode"] == "codex_responses"
@@ -60,6 +68,29 @@ def test_standard_deploy_registry_emits_api_mode_for_all_profiles(tmp_path: Path
             ),
         )
         assert parsed["model"] == expected
+
+
+@pytest.mark.parametrize("key", ["go-test-key", ""])
+def test_opencode_go_credentials_are_only_provisioned_to_target_profiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", key)
+    settings = RuntimeSettings(
+        discord_guild_id="guild",
+        general_channel_id="general",
+        calendar_channel_id="calendar",
+    )
+    write_configs(tmp_path, settings)
+
+    for home in [tmp_path, *(tmp_path / "profiles").iterdir()]:
+        env_path = home / ".env"
+        config = (home / "config.yaml").read_text(encoding="utf-8")
+        assert "OPENCODE_GO_API_KEY" not in config
+        expected = bool(key) and home.name in {"researcher", "calendar"}
+        env = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+        assert ("OPENCODE_GO_API_KEY=" in env) is expected
+        if expected:
+            assert f"OPENCODE_GO_API_KEY={key}\n" in env
 
 
 def test_provider_health_gates_only_used_profiles() -> None:

@@ -426,7 +426,7 @@ def test_registry_model_provider_defaults_to_general_policy() -> None:
     assert gateway["model"]["provider"] == "claude-subscription-directsdk-experimental"
     assert gateway["model"]["default"] == "claude-opus-5-5"
     assert profiles["general"]["model"]["provider"] == "claude-subscription-directsdk-experimental"
-    assert profiles["calendar"]["model"]["provider"] == "opencodex"
+    assert profiles["calendar"]["model"]["provider"] == "opencode-go"
 
 
 def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> None:
@@ -505,7 +505,7 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
     researcher_config = tmp_path / "profiles" / "researcher" / "config.yaml"
     assert researcher_config.is_file()
     parsed = yaml.safe_load(researcher_config.read_text(encoding="utf-8"))
-    assert parsed["model"]["provider"] == "opencodex"
+    assert parsed["model"]["provider"] == "opencode-go"
     assert parsed["toolsets"] == [
         "hermes-cli",
         "secretary_time",
@@ -605,6 +605,7 @@ def _base_preflight_env(tmp_path: Path) -> dict[str, str]:
         "DISCORD_CALENDAR_CHANNEL_ID": "calendar-1",
         "HERMES_API_KEY": "hermes-key",
         "GOOGLE_CALENDAR_ID": "primary",
+        "OPENCODE_GO_API_KEY": "go-test-key",
         **_cursor_preflight_files(tmp_path),
     }
 
@@ -659,7 +660,15 @@ def test_preflight_without_cursor_does_not_require_cursor_credentials(
     result = validate_environment(env)
     assert result["cursor_direct"] == "not_required"
     assert "opencodex" in str(result["used_model_providers"])
+    assert "opencode-go" in str(result["used_model_providers"]).split(",")
     assert "claude-subscription-directsdk-experimental" in str(result["used_model_providers"])
+
+
+@pytest.mark.parametrize("key", ["", "  ", "<opencode-go-key>"])
+def test_preflight_requires_opencode_go_subscription_key_when_used(tmp_path: Path, key: str) -> None:
+    env = {**_base_preflight_env(tmp_path), "CALENDAR_PROVIDER": "fake", "OPENCODE_GO_API_KEY": key}
+    with pytest.raises(PreflightError, match="OPENCODE_GO_API_KEY"):
+        validate_environment(env)
 
 
 def test_preflight_missing_opencodex_key_fails_when_opencodex_used(

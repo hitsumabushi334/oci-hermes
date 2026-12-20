@@ -683,6 +683,9 @@ def validate_environment(
         if key_file and not opencodex_key:
             _required_non_empty_file(values, "HERMES_OPENCODEX_KEY_FILE")
 
+    if runtime_config.OPENCODE_GO_PROVIDER in gated_providers:
+        _required(values, runtime_config.OPENCODE_GO_KEY_ENV)
+
     provider_name = str(values.get("CALENDAR_PROVIDER", "google")).strip().lower()
     inline_json = str(values.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")).strip()
     credentials_file = str(values.get("GOOGLE_SERVICE_ACCOUNT_FILE", "")).strip()

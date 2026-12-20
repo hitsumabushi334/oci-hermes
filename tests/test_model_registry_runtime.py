@@ -193,10 +193,10 @@ def test_unknown_or_empty_provider_fails_closed(provider: str) -> None:
 def test_deepseek_profile_resolves_explicit_opencode_go_route(profile_id: str) -> None:
     block = resolve_model_block(profile_id)
     assert block == {
-        "default": "opencode-go/deepseek-v4.1-flash",
-        "provider": "opencodex",
-        "base_url": "http://127.0.0.1:10100/v1",
-        "api_mode": "codex_responses",
+        "default": "deepseek-v4.1-flash",
+        "provider": "opencode-go",
+        "base_url": "https://opencode.ai/zen/go/v1",
+        "api_mode": "chat_completions",
     }
     assert render_profile_configs(_settings())[profile_id]["model"] == block
     policy = effective_model_policy(profile_id)

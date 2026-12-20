@@ -453,6 +453,9 @@ while IFS= read -r provider_id; do
     opencodex)
       OPENCODEX_USED=1
       ;;
+    opencode-go)
+      echo "OpenCode Go is built into Hermes and requires OPENCODE_GO_API_KEY in ${ENV_FILE}."
+      ;;
     claude-subscription-directsdk-experimental)
       echo "Claude Code CLI login and the Claude DirectSDK plugin must be provisioned as described in deployment/oci/README.md."
       ;;

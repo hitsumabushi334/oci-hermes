@@ -23,6 +23,7 @@
       "required": [
         "cursor",
         "opencodex",
+        "opencode-go",
         "claude-subscription-directsdk-experimental"
       ],
       "properties": {
@@ -31,6 +32,9 @@
         },
         "opencodex": {
           "$ref": "#/$defs/opencodexProvider"
+        },
+        "opencode-go": {
+          "$ref": "#/$defs/opencodeGoProvider"
         },
         "claude-subscription-directsdk-experimental": {
           "$ref": "#/$defs/claudeDirectSdkProvider"
@@ -192,6 +196,30 @@
         }
       },
       "additionalProperties": false
+    },
+    "opencodeGoProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "enabled",
+        "api_mode",
+        "base_url",
+        "api_key_env",
+        "auth_type",
+        "supports_vision",
+        "supports_native_tools"
+      ],
+      "properties": {
+        "type": {"const": "hermes_builtin"},
+        "enabled": {"const": true},
+        "api_mode": {"const": "chat_completions"},
+        "base_url": {"const": "https://opencode.ai/zen/go/v1"},
+        "api_key_env": {"const": "OPENCODE_GO_API_KEY"},
+        "auth_type": {"const": "api_key"},
+        "supports_vision": {"const": false},
+        "supports_native_tools": {"const": true}
+      }
     },
     "claudeDirectSdkProvider": {
       "type": "object",
@@ -422,6 +450,7 @@
       "enum": [
         "cursor",
         "opencodex",
+        "opencode-go",
         "claude-subscription-directsdk-experimental"
       ]
     }

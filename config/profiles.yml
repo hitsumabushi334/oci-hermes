@@ -7,6 +7,7 @@ hermes:
 profile_defaults:
   allowed_model_providers:
   - opencodex
+  - opencode-go
   - cursor
   - claude-subscription-directsdk-experimental
 profiles:
