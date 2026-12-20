@@ -223,6 +223,25 @@ def test_prepare_discord_outbound_strips_raw_media_and_preserves_code_examples(
     assert "> MEDIA:/example/in/quote.png" in prepared.text
 
 
+def test_prepare_discord_outbound_strips_inline_code_raw_media_directives(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ARTIFACT_ROOT", str(tmp_path))
+    unregistered = tmp_path / "registry.db"
+    unregistered.write_bytes(b"sqlite")
+
+    text = (
+        f"Check `MEDIA:{unregistered}` and MEDIA:`{unregistered}`\n"
+        "Keep `plain_code` intact."
+    )
+    prepared = prepare_discord_outbound(text)
+
+    assert prepared.images == ()
+    assert prepared.stripped_raw_media_count == 2
+    assert str(unregistered) not in prepared.text
+    assert "`plain_code`" in prepared.text
+
+
 def test_hermes_send_poster_attaches_authorized_image_with_caption_and_signature(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

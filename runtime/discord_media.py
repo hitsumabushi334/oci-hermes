@@ -35,25 +35,31 @@ ARTIFACT_URI_PREFIX = "artifact-store://"
 ARTIFACT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 # Mask protected markdown spans (length-preserving) so code examples / quotes
-# never trigger live attachment uploads or get rewritten.
+# never trigger live attachment uploads or get rewritten.  Inline code spans
+# carrying a MEDIA: directive (e.g. `` `MEDIA:/path` `` or ``MEDIA:`/path` ``)
+# are intentionally left unmasked because Hermes's native media extractor
+# executes them.
 _FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 _BLOCKQUOTE_RE = re.compile(r"^>.*$", re.MULTILINE)
+_MEDIA_PREFIX_BEFORE_CODE_RE = re.compile(r"MEDIA:[ \t]*$", re.IGNORECASE)
 
 # Authorized directives:
 #   ARTIFACT_MEDIA:<artifact_id>
 #   ARTIFACT_MEDIA:artifact-store://<artifact_id>
 #   MEDIA:artifact-store://<artifact_id>
 _ARTIFACT_DIRECTIVE_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:ARTIFACT_MEDIA:\s*(?:artifact-store://)?|MEDIA:\s*artifact-store://)"
-    r"(?P<ref>\"[^\"\n]+\"|'[^'\n]+'|[^\s,;)\]}>]+)",
+    r"(?<![A-Za-z0-9_])(?:ARTIFACT_MEDIA:[ \t]*(?:artifact-store://)?|MEDIA:[ \t]*artifact-store://)"
+    r"(?P<ref>\"[^\"\n\x00]+\"|'[^'\n\x00]+'|[^\s\x00,;)\]}>]+)",
     re.IGNORECASE,
 )
 
-# Any remaining raw MEDIA:<...> directive (local paths, URLs, etc.) that must
-# be stripped before reaching Hermes's native media extractor.
+# Any remaining raw MEDIA:<...> directive (local paths, URLs, backtick-wrapped
+# inline code directives, etc.) that must be stripped before reaching Hermes's
+# native media extractor.
 _RAW_MEDIA_DIRECTIVE_RE = re.compile(
-    r"(?<![A-Za-z0-9_])MEDIA:\s*(?:\"[^\"\n]+\"|'[^'\n]+'|`[^`\n]+`|[^\s,;)\]}>]+)",
+    r"`[ \t]*MEDIA:[ \t]*[^`\n\x00]+`"
+    r"|(?<![A-Za-z0-9_])MEDIA:[ \t]*(?:\"[^\"\n\x00]+\"|'[^'\n\x00]+'|`[^`\n\x00]+`|[^\s\x00,;)\]}>]+)",
     re.IGNORECASE,
 )
 
@@ -336,16 +342,23 @@ def resolve_authorized_image(
 
 
 def _blank_protected_spans(text: str) -> str:
-    spans: list[tuple[int, int]] = []
-    for pattern in (_FENCED_CODE_RE, _INLINE_CODE_RE, _BLOCKQUOTE_RE):
-        spans.extend(match.span() for match in pattern.finditer(text))
+    spans: list[tuple[int, int]] = [match.span() for match in _FENCED_CODE_RE.finditer(text)]
+    for match in _INLINE_CODE_RE.finditer(text):
+        start = match.start()
+        if _MEDIA_PREFIX_BEFORE_CODE_RE.search(text[max(0, start - 20) : start]):
+            continue
+        inner = match.group(0)[1:-1].strip()
+        if inner.upper().startswith("MEDIA:"):
+            continue
+        spans.append(match.span())
+    spans.extend(match.span() for match in _BLOCKQUOTE_RE.finditer(text))
     if not spans:
         return text
     chars = list(text)
     for start, end in spans:
         for index in range(start, end):
             if chars[index] != "\n":
-                chars[index] = " "
+                chars[index] = "\x00"
     return "".join(chars)
 
 
