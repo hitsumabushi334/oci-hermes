@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import json
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -137,36 +136,6 @@ def extract_user_patch(text: str, received_at: datetime) -> dict[str, object]:
     return patch
 
 
-def parse_user_json_patch(raw: str, text: str) -> dict[str, object]:
-    operations = json.loads(raw)
-    if not isinstance(operations, list) or len(operations) > len(_USER_FIELDS):
-        raise ValueError("invalid DST patch")
-    patch: dict[str, object] = {}
-    for operation in operations:
-        if not isinstance(operation, dict):
-            raise ValueError("invalid DST patch operation")
-        op, path = operation.get("op"), operation.get("path")
-        if not isinstance(path, str) or not path.startswith("/") or path[1:] not in _USER_FIELDS:
-            raise ValueError("invalid DST patch path")
-        field = path[1:]
-        if field in patch:
-            raise ValueError("repeated DST patch path")
-        if op == "remove" and set(operation) == {"op", "path"}:
-            value = [] if field == "company_candidates" else None
-        elif op in ("add", "replace") and set(operation) == {"op", "path", "value"}:
-            value = operation["value"]
-        else:
-            raise ValueError("unsupported DST patch operation")
-        if field == "company_candidates":
-            if not isinstance(value, list) or len(value) > 10 or any(
-                not isinstance(name, str) or not name or name not in text for name in value
-            ):
-                raise ValueError("invalid DST company candidates")
-            value = tuple(Company(name, "user", "confirmed") for name in value)
-        patch[field] = value
-    return patch
-
-
 def _event(raw: object) -> Event | None:
     if not isinstance(raw, Mapping) or set(raw) != set(_EVENT_FIELDS):
         return None
@@ -249,6 +218,23 @@ class Store:
         with self._lock:
             entry = self._entries.get(lane)
             return entry.state if entry else State()
+
+    def restrict(self, lane: Lane) -> None:
+        with self._lock:
+            entry = self._entries.get(lane)
+            if entry is not None:
+                entry.state = replace(entry.state, contains_restricted=True)
+
+    def is_current(self, ticket: Ticket) -> bool:
+        with self._lock:
+            entry = self._entries.get(ticket.lane)
+            return entry is not None and entry.ticket == ticket
+
+    def commit_if_current(self, ticket: Ticket, commit: Callable[[], bool]) -> bool:
+        with self._lock:
+            entry = self._entries.get(ticket.lane)
+            return bool(entry is not None and entry.ticket == ticket
+                        and not entry.state.contains_restricted and commit())
 
     def apply_user(self, ticket: Ticket, patch: Mapping[str, object]) -> bool:
         if not patch or set(patch) - _USER_FIELDS:

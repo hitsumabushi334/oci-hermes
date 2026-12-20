@@ -37,17 +37,18 @@ import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from router_layer import RoutingDecision, dst, load_router_config
+from router_layer import RoutingDecision, dst, load_router_config, working_memory
 from router_layer.client import request_dst_patch
 from router_layer.config import demo_enabled
 from router_layer.discord_output import discord_signature, sign_final_chunk
 from router_layer.research_boundary import allows_public_search
-from runtime.calendar_events import read_events
+from runtime.calendar_events import READ_TOOLS, read_events
 from runtime.caller import (
     CallerResolutionError,
     is_root_general_turn,
@@ -60,6 +61,7 @@ from runtime.discord_media import (
     prepare_discord_outbound,
 )
 from runtime.persona import render_or_original
+from runtime.redact import contains_secret_text
 from runtime.router import (
     IMAGE_ONLY_MESSAGE,
     RouterError,
@@ -87,6 +89,7 @@ _JOB_RUNNER: Callable[[Any], None] | None = None
 _STATE_LOCK = threading.Lock()
 _PATH_FORBIDDEN = re.compile(r"(?:;|['\"]|--|/\*|\*/|\x00)")
 _DST = dst.Store(MAX_TRACKED_THREADS)
+_MEMORY = working_memory.Store()
 _EXTRACTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dialog-state")
 _EXTRACTION_SLOTS = threading.BoundedSemaphore(8)
 
@@ -286,6 +289,17 @@ def _state_store() -> Any:
     return _STATE_STORE
 
 
+class DialogueTurn:
+    def __init__(
+        self, ticket: dst.Ticket, previous: dst.State, message: str,
+        history: tuple[dict[str, str], ...] | None = (),
+    ) -> None:
+        self.ticket = ticket
+        self.previous = previous
+        self.message = message
+        self.history = history
+
+
 class TurnEntry:
     """One transcript line; an assistant entry is reserved at dispatch and filled on reply.
 
@@ -295,7 +309,7 @@ class TurnEntry:
     handoff ``pre_llm_call`` adds to that turn once.
     """
 
-    __slots__ = ("expect", "hint", "max_chars", "profile", "restricted", "role", "text", "timestamp_jst")
+    __slots__ = ("dialogue", "expect", "hint", "lane", "max_chars", "profile", "restricted", "role", "text", "timestamp_jst")
 
     def __init__(
         self,
@@ -306,6 +320,8 @@ class TurnEntry:
         max_chars: int,
         expect: str | None = None,
         hint: str | None = None,
+        lane: dst.Lane | None = None,
+        dialogue: DialogueTurn | None = None,
         recorded_at: datetime | None = None,
         restricted: bool = False,
     ) -> None:
@@ -315,17 +331,22 @@ class TurnEntry:
         self.expect = expect
         self.hint = hint
         self.restricted = restricted
+        self.lane = lane
+        self.dialogue = dialogue
         self.text: str | None = None
         self.timestamp_jst: str | None = None
         if text is not None:
             self.record(text, recorded_at=recorded_at)
 
     def record(self, text: str, *, recorded_at: datetime | None = None) -> None:
-        self.restricted = self.restricted or dst.is_restricted(text)
+        self.restricted = self.restricted or dst.is_restricted(text) or (
+            self.lane is not None and (contains_secret_text(text) or contains_media_directive(text))
+        )
         self.text = text[: self.max_chars]
         self.timestamp_jst = (recorded_at or datetime.now(dst.JST)).astimezone(dst.JST).isoformat()
         self.expect = None
         self.hint = None
+        self.dialogue = None
 
 
 class ThreadState:
@@ -372,6 +393,7 @@ class RouteJob:
         image_paths: tuple[Path, ...] = (),
         caller_user_id: str | None = None,
         caller_session_id: str | None = None,
+        dialogue: DialogueTurn | None = None,
     ) -> None:
         self.target = target
         self.message = message
@@ -388,6 +410,8 @@ class RouteJob:
         self.image_paths = image_paths
         self.caller_user_id = caller_user_id
         self.caller_session_id = caller_session_id
+        self.dialogue = dialogue
+        self.tool_results: list[dict[str, Any]] = []
 
 
 class BoundedDispatcher:
@@ -725,7 +749,10 @@ def _send_to_specialist(job: RouteJob, messenger: Any) -> dict[str, Any]:
         result = messenger.send(**args, calendar_event_file=file, calendar_job_id=job_id)
         try:
             if (events := read_events(file, job_id)) is not None:
-                _DST.apply_events(job.ticket, events)
+                if _DST.apply_events(job.ticket, events):
+                    if any(dst.is_restricted(row["title"]) for row in events):
+                        _DST.restrict(job.ticket.lane)
+                    job.tool_results = _calendar_tool_facts(events)
         except OSError as exc:
             logger.warning("calendar_event_ipc_failed error=%s", type(exc).__name__)
         return result
@@ -745,9 +772,9 @@ def run_job(
     started = time.monotonic()
     if job.clarify_company:
         text = "会社の候補が複数あります。調べる会社名を教えてください。"
-        _fill_reply(job, text)
-        if poster is not None:
-            _post_with_retry(poster, job, text)
+        reply_restricted = _fill_reply(job, text)
+        if (poster is None or _post_with_retry(poster, job, text)) and job.dialogue is not None:
+            _schedule_extraction(job.dialogue, text, job.tool_results, reply_restricted=reply_restricted)
         return
     try:
         result = _send_to_specialist(job, messenger or default_messenger())
@@ -792,7 +819,12 @@ def run_job(
         poster, job, text, profile, image_artifacts=artifacts
     )
     if posted or poster is None:
-        _fill_reply(job, reply)
+        reply_restricted = _fill_reply(job, reply)
+        if job.dialogue is not None:
+            _schedule_extraction(
+                job.dialogue, reply, job.tool_results, restricted=dst.is_restricted(text),
+                reply_restricted=reply_restricted,
+            )
     elif poster is not None and result.get("success"):
         _post_with_retry(poster, job, "返信または添付ファイルの配信を確認できませんでした。")
     logger.info(
@@ -855,11 +887,12 @@ def _persist_state(key: tuple[str, str, str], state: ThreadState) -> None:
         logger.warning("router_state_save_failed error=%s", type(exc).__name__)
 
 
-def _fill_reply(job: RouteJob, text: str) -> None:
+def _fill_reply(job: RouteJob, text: str) -> bool:
     if job.reply_slot is None or not text.strip():
-        return
+        return False
     with _STATE_LOCK:
         job.reply_slot.record(text)
+        return job.reply_slot.restricted
 
 
 def _origin_label(key: tuple[str, str, str]) -> str:
@@ -905,13 +938,13 @@ def _build_handoff(context: str | None, key: tuple[str, str, str]) -> str | None
     return f"{_origin_label(key)}\n{context}"
 
 
-def _build_dst_history(state: ThreadState, config: Any) -> tuple[dict[str, str], ...] | None:
+def _build_dst_history(state: ThreadState, config: Any, lane: dst.Lane) -> tuple[dict[str, str], ...] | None:
     budget = config.handoff_max_chars
     history: list[dict[str, str]] = []
     for entry in reversed(state.transcript):
         if len(history) >= config.history_messages or budget <= 0:
             break
-        if not entry.text:
+        if not entry.text or entry.lane != lane:
             continue
         if entry.restricted:
             return None
@@ -965,14 +998,15 @@ def _route(
     context: str | None,
     current: str | None,
     config: Any,
-    ticket: dst.Ticket | None = None,
-    previous: dst.State | None = None,
+    dialogue: DialogueTurn | None = None,
     image_paths: tuple[Path, ...] = (),
     *,
     reply_restricted: bool = False,
     context_restricted: bool = False,
 ) -> dict[str, str] | None:
     options = {}
+    previous = dialogue.previous if dialogue is not None else None
+    ticket = dialogue.ticket if dialogue is not None else None
     if image_paths:
         options["image_paths"] = image_paths
     if previous is not None and (supplement := dst.supplements(previous, message, "jev")):
@@ -1013,7 +1047,7 @@ def _route(
     with _STATE_LOCK:
         state = _thread_state(key, config)
         slot = TurnEntry(
-            "assistant", target, None, max_chars=config.handoff_max_chars,
+            "assistant", target, None, max_chars=config.handoff_max_chars, lane=ticket.lane if ticket else None,
             restricted=reply_restricted or (hint is not None and context_restricted),
         )
         state.transcript.append(slot)
@@ -1034,6 +1068,7 @@ def _route(
             image_paths=image_paths,
             caller_user_id=source.get("user_id"),
             caller_session_id=source.get("session_id"),
+            dialogue=dialogue,
         )
     )
     with _STATE_LOCK:
@@ -1053,54 +1088,97 @@ def _route(
 
 
 def _await_general_reply(
-    key: tuple[str, str, str], config: Any, given: str, hint: str | None, *, restricted: bool
+    key: tuple[str, str, str], config: Any, given: str, hint: str | None, dialogue: DialogueTurn | None,
+    *, restricted: bool,
 ) -> None:
     """Reserve General's reply in thread order; ``post_llm_call`` fills it."""
     with _STATE_LOCK:
         _thread_state(key, config).transcript.append(
             TurnEntry(
-                "assistant", config.entry_profile, None, max_chars=config.handoff_max_chars,
-                expect=given, hint=hint, restricted=restricted,
+                "assistant", config.entry_profile, None, max_chars=config.handoff_max_chars, expect=given, hint=hint,
+                lane=dialogue.ticket.lane if dialogue is not None else None, dialogue=dialogue, restricted=restricted,
             )
         )
 
 
+def _calendar_tool_facts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {field: row[field] for field in ("title", "start_jst", "end_jst")}
+        for row in rows[:10]
+        if all(isinstance(row.get(field), str) and 0 < len(row[field]) <= 300
+               for field in ("title", "start_jst", "end_jst"))
+    ]
+
+
+def _general_tool_facts(history: Any) -> tuple[list[dict[str, Any]], bool]:
+    facts: list[dict[str, Any]] = []
+    restricted = False
+    if not isinstance(history, list):
+        return facts, restricted
+    for entry in reversed(history):
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("role") == "user":
+            break
+        content = entry.get("content")
+        if entry.get("role") != "tool" or not isinstance(content, str):
+            continue
+        restricted |= dst.is_restricted(content)
+        if len(facts) >= 10 or entry.get("name") not in READ_TOOLS or len(content) > 64 * 1024:
+            continue
+        try:
+            result = json.loads(content)
+        except ValueError:
+            continue
+        if not isinstance(result, dict) or result.get("status") != "completed":
+            continue
+        if isinstance(items := result.get("items"), list):
+            facts.extend(_calendar_tool_facts([
+                {"title": row.get("summary"), "start_jst": row.get("start_at"), "end_jst": row.get("end_at")}
+                for row in items[:10] if isinstance(row, dict)
+            ]))
+    return facts[:10], restricted
+
+
+def _focused_event(memory: dict[str, Any]) -> dict[str, Any]:
+    focused = set(memory["focus"])
+    scopes = [
+        attributes
+        for entity in memory["entities"]
+        if entity["type"] == "event" and entity["id"] in focused
+        and (attributes := entity.get("attributes", {})).get("calendar_scope") is True
+    ]
+    return scopes[0] if len(scopes) == 1 else {}
+
+
 def _schedule_extraction(
-    ticket: dst.Ticket, message: str, previous: dst.State, history: tuple[dict[str, str], ...] | None = ()
+    turn: DialogueTurn, reply: str, tool_results: list[dict[str, Any]], *,
+    restricted: bool = False, reply_restricted: bool = False,
 ) -> None:
+    ticket, message, previous = turn.ticket, turn.message, turn.previous
+    texts = (message, reply, *(value for row in tool_results for value in row.values()))
+    if restricted or any(dst.is_restricted(text) or contains_secret_text(text) for text in texts):
+        _DST.restrict(ticket.lane)
+    has_media = any(contains_media_directive(text) for text in texts)
     if not _EXTRACTION_SLOTS.acquire(blocking=False):
         return
+    raw_path = os.environ.get(STATE_DB_ENV, "").strip()
+    home = os.environ.get("HERMES_HOME", "").strip()
+    path = Path(raw_path + ".dst") if raw_path else (Path(home) / "secretary_router" / "working-memory.db" if home else None)
 
     def extract() -> None:
         try:
-            if history is not None and not (previous.contains_restricted or dst.is_restricted(message)):
-                received_at_jst = ticket.received_at.astimezone(dst.JST)
-                raw = request_dst_patch({
-                    "message": message,
-                    "received_at_jst": received_at_jst.isoformat(),
-                    "received_weekday_jst": "月火水木金土日"[received_at_jst.weekday()] + "曜日",
-                    "history": history,
-                    "state": {
-                        "target_date_jst": previous.target_date_jst,
-                        "time_filter": previous.time_filter,
-                        "company_candidates": [company.name for company in previous.company_candidates],
-                    },
-                })
-                if raw is not None:
-                    patch = dst.parse_user_json_patch(raw, message)
-                    repeated = {
-                        field: value for field, value in dst.extract_user_patch(message, ticket.received_at).items()
-                        if field not in patch and getattr(previous, field) == value
-                    }
-                    patch.update(repeated)
-                    if not patch or _DST.apply_user(ticket, patch):
-                        return
+            if not _DST.is_current(ticket):
+                return
+            if (
+                has_media or reply_restricted or turn.history is None or previous.contains_restricted
+                or _DST.snapshot(ticket.lane).contains_restricted
+            ):
+                _DST.apply_user(ticket, dst.extract_user_patch(message, ticket.received_at))
+                return
+            _extract_working_memory(turn, reply, tool_results, path)
         except Exception as exc:  # noqa: BLE001 - extraction is best-effort
             logger.warning("router_dialog_model_extraction_failed error=%s", type(exc).__name__)
-        try:
-            _DST.apply_user(ticket, dst.extract_user_patch(message, ticket.received_at))
-        except Exception as exc:  # noqa: BLE001 - extraction is best-effort
-            logger.warning("router_dialog_extraction_failed error=%s", type(exc).__name__)
 
     try:
         future = _EXTRACTOR.submit(extract)
@@ -1108,6 +1186,62 @@ def _schedule_extraction(
         _EXTRACTION_SLOTS.release()
     else:
         future.add_done_callback(lambda _: _EXTRACTION_SLOTS.release())
+
+
+def _extract_working_memory(
+    turn: DialogueTurn, reply: str, tool_results: list[dict[str, Any]], path: Path | None,
+) -> None:
+    ticket, message, previous = turn.ticket, turn.message, turn.previous
+    received = ticket.received_at.astimezone(dst.JST)
+    store = working_memory.Store(_validate_state_path(path)) if path is not None else _MEMORY
+    with (closing(store) if path is not None else nullcontext(store)):
+        version, memory = store.snapshot(ticket.lane)
+        try:
+            raw = request_dst_patch({
+                "working_memory": memory,
+                "recent_history": turn.history,
+                "latest_user_input": message[:6000],
+                "agent_reply": reply[:6000],
+                "tool_results": tool_results,
+                "received_at_jst": received.isoformat(),
+                "received_weekday_jst": "月火水木金土日"[received.weekday()] + "曜日",
+            })
+        except OSError:
+            raw = None
+        if raw is None:
+            _DST.apply_user(ticket, dst.extract_user_patch(message, ticket.received_at))
+            return
+        updated = working_memory.apply_patch(memory, raw)
+        if updated != memory and not _DST.commit_if_current(
+            ticket, lambda: store.commit(ticket.lane, version, updated),
+        ):
+            return
+    before_event, event = _focused_event(memory), _focused_event(updated)
+    explicit = dst.extract_user_patch(message, ticket.received_at)
+    patch = {field: value for field, value in explicit.items() if getattr(previous, field) == value}
+    local = _DST.snapshot(ticket.lane)
+    date = event.get("date")
+    before_date = before_event.get("date")
+    date_changed = date != before_date
+    if date != local.target_date_jst and (date_changed or (date is not None and "target_date_jst" not in explicit)):
+        patch["target_date_jst"] = date
+    period = event.get("time_period")
+    period = period if period in ("午前", "午後") else None
+    before_period = before_event.get("time_period")
+    before_period = before_period if before_period in ("午前", "午後") else None
+    if (period != local.time_filter or "target_date_jst" in patch) and (
+        period != before_period or (period is not None and not {"target_date_jst", "time_filter"} & explicit.keys())
+    ):
+        patch["time_filter"] = period
+    focused = set(updated["focus"])
+    explicit_companies = set(dst.requested_companies(message))
+    companies = tuple(
+        dst.Company(entity["name"], "user", "confirmed") for entity in updated["entities"]
+        if entity["id"] in focused and entity["type"] == "organization" and entity["name"] in explicit_companies
+    )[:10]
+    if companies:
+        patch["company_candidates"] = companies
+    _DST.apply_user(ticket, patch)
 
 
 def _admitted_images(media: dict[str, Any]) -> tuple[Path, ...]:
@@ -1127,7 +1261,7 @@ def _post_gateway_admission(
     *, session_key, platform, source, message_id=None, text="", **media
 ) -> dict[str, str] | None:
     del message_id
-    recorded: tuple[tuple[str, str, str], Any, str] | None = None
+    recorded: tuple[tuple[str, str, str], Any, str, DialogueTurn | None] | None = None
     reply_restricted = context_restricted = False
     try:
         if not isinstance(source, dict) or source.get("profile") != "general":
@@ -1142,33 +1276,38 @@ def _post_gateway_admission(
 
         config = load_router_config()
         key = _history_key(platform, source.get("chat_id"), session_key)
-        ticket, previous = None, None
+        ticket, previous, dialogue = None, None, None
         owner = source.get("user_id")
         if demo_enabled() and isinstance(owner, str) and owner and key[1]:
             lane = (owner, key[0], key[1], str(source.get("thread_id") or key[1]))
             ticket, previous = _DST.begin(lane, datetime.now(dst.JST), message)
+            if source.get("classification") == "RESTRICTED":
+                _DST.restrict(lane)
         with _STATE_LOCK:
             state = _thread_state(key, config)
             current = state.current_target
             # One snapshot of the past, taken before this turn is recorded: Jev
             # routes on it and a switch hands exactly it over.
             context, context_restricted = _build_conversation_context(state, config)
-            history = _build_dst_history(state, config) if ticket is not None else ()
             reply_restricted = (
-                dst.is_restricted(message) or (previous is not None and previous.contains_restricted)
+                source.get("classification") == "RESTRICTED" or dst.is_restricted(message)
+                or (previous is not None and previous.contains_restricted)
                 or any(entry.role == "user" and entry.restricted for entry in state.transcript)
             )
+            if ticket is not None and previous is not None:
+                dialogue = DialogueTurn(
+                    ticket, previous, message, _build_dst_history(state, config, ticket.lane),
+                )
             state.transcript.append(TurnEntry(
-                "user", None, message, max_chars=config.handoff_max_chars,
+                "user", None, message, max_chars=config.handoff_max_chars, lane=ticket.lane if ticket else None,
                 recorded_at=ticket.received_at if ticket is not None else None,
+                restricted=source.get("classification") == "RESTRICTED",
             ))
-        recorded = (key, config, message)
-        if ticket is not None and previous is not None:
-            _schedule_extraction(ticket, message, previous, history)
+        recorded = (key, config, message, dialogue)
         if current not in config.candidates:
             current = None
         result = _route(
-            key, source, message, context, current, config, ticket, previous, image_paths=images,
+            key, source, message, context, current, config, dialogue, image_paths=images,
             reply_restricted=reply_restricted, context_restricted=context_restricted,
         )
     except RouterError as exc:
@@ -1181,11 +1320,11 @@ def _post_gateway_admission(
         return result
     if recorded is not None:
         # Every non-handled exit leaves the turn to General's normal gateway flow.
-        key, config, message = recorded
+        key, config, message, dialogue = recorded
         try:
             hint = (result or {}).get("hint")
             _await_general_reply(
-                key, config, message, hint,
+                key, config, message, hint, dialogue,
                 restricted=reply_restricted or (hint is not None and context_restricted),
             )
         except Exception as exc:
@@ -1193,27 +1332,33 @@ def _post_gateway_admission(
     return None
 
 
-def _general_slot(user_message: str) -> TurnEntry | None:
+def _general_slot(
+    user_message: str, *, session_key: str = "", actor: str | None = None,
+) -> TurnEntry | None:
     """Caller holds ``_STATE_LOCK``.  The newest waiting General entry of exactly one lane.
 
-    ``post_llm_call`` carries no chat or thread id, so the lane is found by the
-    text General was given; an exact match wins over one inside a gateway prefix.
+    The bound gateway session and actor narrow the search when available. An
+    exact text match wins over one inside a gateway prefix.
     Text waited for in more than one lane is ambiguous and is not recorded.
     """
-    exact: dict[tuple[str, str, str], TurnEntry] = {}
-    contained: dict[tuple[str, str, str], TurnEntry] = {}
+    exact: list[tuple[tuple[str, str, str], TurnEntry]] = []
+    contained: list[tuple[tuple[str, str, str], TurnEntry]] = []
     for key, state in _THREADS.items():
+        if session_key and session_key != key[2]:
+            continue
         for entry in state.transcript:
             if entry.expect is None:
                 continue
+            if entry.lane is not None and actor is not None and actor != entry.lane[0]:
+                continue
             if entry.expect == user_message:
-                exact[key] = entry
+                exact.append((key, entry))
             elif entry.expect in user_message:
-                contained[key] = entry
+                contained.append((key, entry))
     matches = exact or contained
-    if len(matches) != 1:
+    if len({(key, entry.lane) for key, entry in matches}) != 1:
         return None
-    return next(iter(matches.values()))
+    return matches[-1][1]
 
 
 def _pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
@@ -1246,12 +1391,27 @@ def _post_llm_call(**kwargs: Any) -> None:
         # Empty or an intentional [SILENT]: the gateway sends nothing to the user.
         if response.strip() in ("", "[SILENT]"):
             return None
+        session_key, actor = "", None
+        if demo_enabled():
+            try:
+                session_context = importlib.import_module("gateway.session_context")
+            except ImportError:
+                pass
+            else:
+                session_key = session_context.bound_session_key()
+                actor = session_context.bound_session_env("HERMES_SESSION_ACTOR_ID") if session_key else ""
         with _STATE_LOCK:
-            slot = _general_slot(user_message)
+            slot = _general_slot(user_message, session_key=session_key, actor=actor)
+            dialogue = slot.dialogue if slot is not None else None
+            reply_restricted = False
             if slot is not None:
                 slot.record(response)
+                reply_restricted = slot.restricted
         if slot is not None:
             logger.info("router_general_reply recorded=True")
+        if dialogue is not None:
+            facts, restricted = _general_tool_facts(kwargs.get("conversation_history"))
+            _schedule_extraction(dialogue, response, facts, restricted=restricted, reply_restricted=reply_restricted)
     except Exception as exc:
         logger.warning("router_general_reply_failed error=%s", type(exc).__name__)
     return None
