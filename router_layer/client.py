@@ -15,7 +15,7 @@ from runtime.config import OPENCODE_GO_PROVIDER, load_models_doc, resolve_servic
 
 from .config import RouterConfig
 
-_DST_TIMEOUT_SECONDS = 3.0
+_DST_TIMEOUT_SECONDS = 6.0
 _DST_RESPONSE_LIMIT = 64 * 1024
 _DST_INSTRUCTIONS = """Extract updates stated by the user for dialogue state tracking.
 Return only an RFC 6902 JSON Patch array. Use only add, replace, or remove, with at most one operation per path:
@@ -224,6 +224,7 @@ def request_dst_patch(state_input: Mapping[str, Any]) -> str | None:
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
+            "User-Agent": "HermesSecretary-DST/1.0",
             "x-opencode-session": uuid4().hex,
         },
         method="POST",

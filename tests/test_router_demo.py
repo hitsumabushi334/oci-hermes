@@ -266,10 +266,11 @@ def test_dst_background_model_patch_or_regex_fallback(monkeypatch, response, dat
         assert calls == []
     else:
         [(request, timeout)] = calls
-        assert timeout == 3.0
+        assert timeout == 6.0
         assert request.full_url == "https://opencode.ai/zen/go/v1/chat/completions"
         headers = {name.lower(): value for name, value in request.header_items()}
         assert headers["authorization"] == "Bearer go-test-key"
+        assert headers["user-agent"] == "HermesSecretary-DST/1.0"
         assert headers["x-opencode-session"]
         payload = json.loads(request.data)
         assert payload["model"] == "hy4-flash"
