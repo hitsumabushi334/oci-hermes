@@ -136,7 +136,7 @@ sudo -u hermes -H env HERMES_HOME=/var/lib/hermes /opt/hermes/venv/bin/hermes pl
 sudo -u hermes -H env HERMES_HOME=/var/lib/hermes/profiles/general /opt/hermes/venv/bin/hermes plugins install claude-subscription-directsdk
 ```
 
-## OpenCode Go（Researcher / Calendar）
+## OpenCode Go（Researcher / Calendar / DST）
 
 Researcher と Calendar の既定モデルは DeepSeek V4.1 Flash 1214
 （`deepseek-v4.1-flash`）です。Hermes はモデル ID
@@ -155,7 +155,7 @@ sudo systemctl restart opencodex.service
 ```
 
 旧構成からの移行後、Researcher / Calendar の `.env` から `OPENCODE_GO_API_KEY` を削除できます。
-面接デモの対話状態抽出（DST）やネイティブプロバイダーを使う場合は、`gateway.env` のキーを残してください。
+面接デモの対話状態抽出（DST）も同じ OpenCodex 登録を利用します。`gateway.env` に `OPENCODE_GO_API_KEY` が必要なのは、ネイティブの `opencode-go` プロバイダーを明示的に使う場合だけです。
 スモークテストは各対象プロファイルのホームから Hermes CLI を実行し、
 OpenCodex 経由の応答を検証します。
 
@@ -203,7 +203,7 @@ General チャンネルの振り分けには既定で Gemini Decisions API（`ge
 
 面接デモでは `HERMES_INTERVIEW_DEMO=1` を設定して Gateway 設定を生成します。
 振り分け先の候補は General、Calendar、Researcher の3つになり、Calendar は読み取り専用になります。
-対話状態（DST）の抽出には `config/models.yml` の `service_models.dst` を使い、OpenCodex のローカル Chat Completions API 経由で OpenCode Go の `hy4-flash` を呼びます。振り分けモデルとは別です。OpenCodex のバージョンと OpenCode Go の登録手順は [PR #33](https://github.com/hitsumabushi334/oci-hermes/pull/33) に従ってください。
+対話状態（DST）の抽出には `config/models.yml` の `service_models.dst` を使い、OpenCodex のローカル Chat Completions API 経由で OpenCode Go の `hy4-flash` を呼びます。振り分けモデルとは別です。OpenCodex は `versions.lock.yml` のバージョンと、上記 OpenCode Go の登録手順を使います。
 `gateway.env` の `HERMES_OPENCODEX_KEY` はローカル OpenCodex 用です。上流用の `OPENCODE_API_KEY` は Gateway ではなく OpenCodex サービス側に設定します。担当の回答が確定した後、同じ利用者・スレッドの Working Memory、直近の履歴、最新の発言、回答、許可されたカレンダー結果の要約、JST の受信日時と曜日を送ります。履歴は `config/router.yml` の `history_messages` 件、合計 `handoff_max_chars` 文字までです。履歴内の相対日は各発言・応答の JST タイムスタンプを基準に解釈します。振り分けや Discord の返信はモデルを待ちません。
 モデルは [汎用スキーマ](../../schemas/working-memory.schema.json) の `entities`、`relations`、`focus`、`current_goal` に対する RFC 6902 JSON Patch のみを返します。`hy4-flash` の構造化出力で操作・パスを制限し、適用後のスキーマ、日時形式、ID 参照を検証し、不正なパッチや競合した更新は破棄します。キーなし・通信失敗時の正規表現は、面接デモのローカルな日付・社名補完にだけ使い、Working Memory は更新しません。
 `RESTRICTED`、資格情報の形式、または添付ファイル用の指示が検出された入力は DST モデルへ送信しません。制限された入力や引き継ぎに基づく応答も、マーカーがなくても制限付きの履歴として扱います。ツールの生出力、内部 ID、予定の詳細メモも送信しません。Working Memory は権限を絞った SQLite（既定: `${HERMES_HOME}/secretary_router/working-memory.db`、`SECRETARY_ROUTER_STATE_DB` 指定時はそのパスに `.dst` を追加）に保存します。どちらの環境変数もない場合はプロセス内だけに保持します。
