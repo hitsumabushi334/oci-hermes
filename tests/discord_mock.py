@@ -96,7 +96,7 @@ class DebugDiscordMock:
             web.put("/api/v10/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me", self._no_content),
             web.post("/api/v10/channels/{channel_id}/threads", self._create_thread),
             web.post("/api/v10/channels/{channel_id}/messages/{message_id}/threads", self._create_thread),
-            web.post("/api/v10/interactions/{interaction_id}/{interaction_token}/callback", self._no_content),
+            web.post("/api/v10/interactions/{interaction_id}/{interaction_token}/callback", self._interaction_callback),
             web.get("/attachments/{channel_id}/{attachment_id}/{filename}", self._get_attachment),
             web.post("/_debug/inject_message", self._debug_inject),
             web.get("/_debug/messages", self._debug_messages),
@@ -146,12 +146,13 @@ class DebugDiscordMock:
     @web.middleware
     async def _auth_and_log(self, request: web.Request, handler):
         debug = request.path.startswith("/_debug/")
+        interaction = "interaction_token" in request.match_info
         if not debug:
             path = request.path
-            if "interaction_token" in request.match_info:
+            if interaction:
                 path = f"/api/v10/interactions/{request.match_info['interaction_id']}/[redacted]/callback"
             self._requests.append({"method": request.method, "path": path})
-        if request.path.startswith("/api/") or (debug and self.bot_token is not None):
+        if (request.path.startswith("/api/") and not interaction) or (debug and self.bot_token is not None):
             scheme, _, token = request.headers.get("Authorization", "").partition(" ")
             if scheme != "Bot" or not token or token.split() != [token] or (
                 self.bot_token is not None and token != self.bot_token
@@ -280,6 +281,15 @@ class DebugDiscordMock:
 
     async def _no_content(self, request: web.Request) -> web.Response:
         return web.Response(status=204)
+
+    async def _interaction_callback(self, request: web.Request) -> web.Response:
+        if request.query.get("with_response", "").lower() != "true":
+            return web.Response(status=204)
+        try:
+            payload = self._json_object(await request.json()) if request.can_read_body else {}
+        except (TypeError, ValueError) as exc:
+            return self._error(400, str(exc))
+        return self._json({"interaction": {"id": request.match_info["interaction_id"], "type": payload.get("type", 4)}})
 
     async def _create_thread(self, request: web.Request) -> web.Response:
         channel_id = request.match_info["channel_id"]

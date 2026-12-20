@@ -204,6 +204,23 @@ def test_threads_typing_reactions_and_interaction_callback():
     asyncio.run(scenario())
 
 
+def test_interaction_callback_uses_url_token_and_optional_response():
+    async def scenario():
+        async with DebugDiscordMock(bot_token=TOKEN) as mock, session() as client:
+            callback = f"{mock.api_base_url}/interactions/123/fixture-interaction-token/callback"
+            await request(client, "POST", callback, 204, auth=None, json={"type": 5})
+            assert await request(client, "POST", f"{callback}?with_response=true", auth=None, json={"type": 5}) == {
+                "interaction": {"id": "123", "type": 5},
+            }
+            assert await request(client, "POST", f"{callback}?with_response=TrUe", auth=None, json={}) == {
+                "interaction": {"id": "123", "type": 4},
+            }
+            await request(client, "POST", f"{callback}?with_response=true", 400, auth=None, json=[])
+            await request(client, "POST", f"{callback}?with_response=false", 204, auth=None, json={"type": 5})
+
+    asyncio.run(scenario())
+
+
 async def identify(ws, token=TOKEN, interval=1000):
     assert await ws.receive_json(timeout=2) == {"op": 10, "d": {"heartbeat_interval": interval}}
     await ws.send_json({"op": 2, "d": {"token": token}})
