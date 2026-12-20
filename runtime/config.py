@@ -957,17 +957,28 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         _write_profile_soul(profile_dir, souls / profile_id / "SOUL.md", persona)
         _write_memory_assets(profile_dir, _profile_memory(profile_id, memory_doc, profiles_doc))
         _write_opencode_go_credentials(profile_dir, config)
+        if config["model"]["provider"] == "opencodex":
+            _link_profile_plugin(root, profile_dir, Path("plugins", "model-providers", "opencodex"))
+            _write_profile_opencodex_key(profile_dir)
         if profile_id == "general" and "secretary_router" in config["plugins"]["enabled"]:
-            _link_profile_router(root, profile_dir)
+            _link_profile_plugin(root, profile_dir, Path("plugins", "secretary_router"))
 
 
-def _link_profile_router(root: Path, profile_dir: Path) -> None:
-    name = "secretary_router"
-    source = root / "plugins" / name
-    target = profile_dir / "plugins" / name
+def _link_profile_plugin(root: Path, profile_dir: Path, plugin_path: Path) -> None:
+    source = root / plugin_path
+    target = profile_dir / plugin_path
     if source.is_dir() and not (target.exists() or target.is_symlink()):
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.symlink_to(Path("..", "..", "..", "plugins", name), target_is_directory=True)
+        target.symlink_to(os.path.relpath(source, target.parent), target_is_directory=True)
+
+
+def _write_profile_opencodex_key(home: Path) -> None:
+    key = os.environ.get("HERMES_OPENCODEX_KEY", "").strip()
+    key_file = os.environ.get("HERMES_OPENCODEX_KEY_FILE", "").strip()
+    if not key and key_file:
+        key = Path(key_file).read_text(encoding="utf-8").strip()
+    if key:
+        set_profile_env(home, "HERMES_OPENCODEX_KEY", key, preserve_existing=True)
 
 
 def _write_memory_assets(home, settings, *, root=False):

@@ -475,6 +475,36 @@ def test_write_configs_exposes_deployed_router_to_the_routed_general_home(tmp_pa
     assert not (tmp_path / "profiles" / "calendar" / "plugins" / source.name).exists()
 
 
+@pytest.mark.parametrize("file_only", [False, True])
+def test_write_configs_provisions_opencodex_in_routed_profile_homes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_only: bool,
+) -> None:
+    plugin_path = Path("plugins", "model-providers", "opencodex")
+    source = tmp_path / plugin_path
+    source.mkdir(parents=True)
+    (source / "plugin.yaml").write_text("name: opencodex\n", encoding="utf-8")
+    monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
+    monkeypatch.delenv("HERMES_OPENCODEX_KEY_FILE", raising=False)
+    if file_only:
+        key_file = tmp_path / "placeholder.key"
+        key_file.write_text("local-placeholder\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_OPENCODEX_KEY_FILE", str(key_file))
+    else:
+        monkeypatch.setenv("HERMES_OPENCODEX_KEY", "local-placeholder")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    for profile_id in ("researcher", "calendar"):
+        home = tmp_path / "profiles" / profile_id
+        assert (home / plugin_path / "plugin.yaml").resolve() == source / "plugin.yaml"
+        assert (home / ".env").read_text(encoding="utf-8") == "HERMES_OPENCODEX_KEY=local-placeholder\n"
+    general = tmp_path / "profiles" / "general"
+    assert not (general / plugin_path).exists()
+    assert not (general / ".env").exists()
+
+
 def test_write_configs_composes_shared_persona_for_every_installed_soul(tmp_path: Path) -> None:
     sources = Path(__file__).resolve().parents[1] / "profiles"
     persona = (sources / "persona.md").read_text(encoding="utf-8").strip()
