@@ -1047,6 +1047,11 @@ def _schedule_extraction(ticket: dst.Ticket, message: str, previous: dst.State) 
                 })
                 if raw is not None:
                     patch = dst.parse_user_json_patch(raw, message)
+                    repeated = {
+                        field: value for field, value in dst.extract_user_patch(message, ticket.received_at).items()
+                        if field not in patch and getattr(previous, field) == value
+                    }
+                    patch.update(repeated)
                     if not patch or _DST.apply_user(ticket, patch):
                         return
         except Exception as exc:  # noqa: BLE001 - extraction is best-effort

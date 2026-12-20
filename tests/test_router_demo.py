@@ -232,6 +232,21 @@ def test_dst_never_sends_restricted_message_or_retained_state(monkeypatch):
     assert plugin._DST.snapshot(LANE).time_filter == "午後"
 
 
+@pytest.mark.parametrize("message", ["午後だけ", "明日の午後の予定"])
+def test_dst_empty_model_patch_keeps_repeated_scope(monkeypatch, message):
+    plugin = load_plugin("secretary_router")
+    monkeypatch.setattr(plugin, "request_dst_patch", lambda _: "[]")
+    ticket, _ = plugin._DST.begin(LANE, NOW)
+    assert plugin._DST.apply_user(ticket, {"target_date_jst": "2026-12-24", "time_filter": "午後"})
+    ticket, previous = plugin._DST.begin(LANE, NOW, message)
+    assert plugin._DST.snapshot(LANE).time_filter is None
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        monkeypatch.setattr(plugin, "_EXTRACTOR", worker)
+        plugin._schedule_extraction(ticket, message, previous)
+    state = plugin._DST.snapshot(LANE)
+    assert (state.target_date_jst, state.time_filter) == ("2026-12-24", "午後")
+
+
 @pytest.mark.parametrize(
     ("response", "date", "period", "has_company"),
     [
