@@ -267,7 +267,19 @@ class DebugDiscordMock:
                 raise ValueError
         except ValueError:
             return self._error(400, "Invalid limit")
-        return self._json(self._channel_messages(channel_id)[:limit])
+        try:
+            before = int(request.query["before"]) if "before" in request.query else None
+            after = int(request.query["after"]) if "after" in request.query else None
+        except ValueError:
+            return self._error(400, "Invalid message cursor")
+        messages = self._channel_messages(channel_id)
+        if before is not None:
+            messages = [message for message in messages if int(message["id"]) < before]
+        if after is not None:
+            messages = [message for message in messages if int(message["id"]) > after]
+            # Use the nearest page to the cursor, still ordered newest-first.
+            messages = messages[max(len(messages) - limit, 0):]
+        return self._json(messages[:limit])
 
     def _find_message(self, channel_id: str, message_id: str) -> dict | None:
         return next((message for message in self._messages

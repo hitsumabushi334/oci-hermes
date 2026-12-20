@@ -133,6 +133,23 @@ def test_rest_discovery_and_message_history():
     asyncio.run(scenario())
 
 
+def test_message_history_applies_cursors_before_the_limit():
+    async def scenario():
+        async with DebugDiscordMock() as mock, session() as client:
+            url = f"{mock.api_base_url}/channels/{CHANNEL}/messages"
+            first, second, third, fourth = [
+                await mock.inject_message(CHANNEL, text) for text in ("one", "two", "three", "four")
+            ]
+            assert await request(client, "GET", url, params={"before": fourth["id"], "limit": 2}) == [third, second]
+            assert await request(client, "GET", url, params={"after": first["id"], "limit": 2}) == [third, second]
+            assert await request(client, "GET", url, params={"after": fourth["id"], "limit": 2}) == []
+            assert await request(client, "GET", url, params={"after": first["id"], "limit": 0}) == []
+            for cursor in ("before", "after"):
+                await request(client, "GET", url, 400, params={cursor: "invalid"})
+
+    asyncio.run(scenario())
+
+
 def test_multipart_attachment_round_trip():
     async def scenario():
         async with DebugDiscordMock() as mock, session() as client:
