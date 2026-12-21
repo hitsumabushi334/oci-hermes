@@ -52,6 +52,19 @@ OBSIDIAN_VAULT="${OBSIDIAN_VAULT:-/var/lib/hermes-secretary/obsidian-vault}"
 export HERMES_HOME HERMES_BIN PYTHON_BIN
 export PI_REPO_ROOT PI_WORKTREE_ROOT ARTIFACT_ROOT OBSIDIAN_VAULT
 
+if [[ "${OCI_ENCRYPTED_CREDENTIALS:-0}" == "1" ]]; then
+  for name in DISCORD_BOT_TOKEN GEMINI_API_KEY API_SERVER_KEY HERMES_API_KEY \
+    GOOGLE_CALENDAR_ID GOOGLE_SERVICE_ACCOUNT_JSON GOOGLE_SERVICE_ACCOUNT_FILE \
+    HERMES_OPENCODEX_KEY HERMES_OPENCODEX_KEY_FILE OPENCODE_GO_API_KEY \
+    OPENCODE_API_KEY TAVILY_API_KEY PARALLEL_API_KEY SUPERMEMORY_API_KEY SHARED_WIKI_TOKEN \
+    ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL; do
+    if [[ -n "${!name:-}" ]]; then
+      echo "Remove ${name} from the install environment in encrypted credential mode." >&2
+      exit 1
+    fi
+  done
+fi
+
 if [[ ! -x "${PYTHON_BIN}" ]]; then
   PYTHON_BIN="$(command -v python3 || true)"
 fi
@@ -585,10 +598,19 @@ from runtime.registry_applier import refresh_managed_profile_metadata
 
 refresh_managed_profile_metadata(Path.cwd(), Path(sys.argv[1]))
 PY
-"${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
+if [[ "${OCI_ENCRYPTED_CREDENTIALS:-0}" == "1" ]]; then
+  systemd-creds decrypt --name=gateway.json /etc/credstore.encrypted/hermes-secretary/gateway.json - |
+    "${PYTHON_BIN}" "${SCRIPT_DIR}/oci_credentials.py" preflight \
+      "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
+else
+  "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
+fi
 chown -R hermes:hermes "${HERMES_HOME}"
 # Renders each SOUL with the shared persona and installs Wiki assets in enabled homes.
 runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
+if [[ "${OCI_ENCRYPTED_CREDENTIALS:-0}" == "1" ]]; then
+  runuser -u hermes -- "${PYTHON_BIN}" "${SCRIPT_DIR}/oci_credentials.py" link "${HERMES_HOME}"
+fi
 # Hermes runs cron pre-run scripts only from the profile's scripts/ dir. The
 # github-pr-review job uses this shim for deterministic head-SHA dedupe.
 if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
@@ -676,6 +698,13 @@ install -o root -g root -m 0644 \
 for registry_unit in hermes-secretary-registry-applier.service hermes-secretary-registry-applier.path; do
   install -o root -g root -m 0644 "${SCRIPT_DIR}/${registry_unit}" "/etc/systemd/system/${registry_unit}"
 done
+if [[ "${OCI_ENCRYPTED_CREDENTIALS:-0}" == "1" ]]; then
+  for entry in hermes-secretary-minimal.service:gateway opencodex.service:opencodex hermes-secretary-registry-applier.service:registry; do
+    unit_dir="/etc/systemd/system/${entry%:*}.d"
+    install -d -o root -g root -m 0755 "${unit_dir}"
+    install -o root -g root -m 0644 "${SCRIPT_DIR}/credentials.d/${entry#*:}.conf" "${unit_dir}/20-credentials.conf"
+  done
+fi
 systemctl daemon-reload
 if [[ "${START_SERVICE:-1}" == "1" ]]; then
   systemctl enable --now hermes-secretary-registry-applier.path
