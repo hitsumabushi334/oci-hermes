@@ -479,6 +479,82 @@ def test_write_configs_exposes_deployed_router_to_the_routed_general_home(tmp_pa
     assert not (tmp_path / "profiles" / "calendar" / "plugins" / source.name).exists()
 
 
+def test_write_configs_reconciles_enabled_bundled_plugins(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    names = ("secretary_calendar", "secretary_time", "secretary_governance", "weixin", "unconfigured")
+    for name in names:
+        source = plugins_dir / name
+        source.mkdir(parents=True)
+        (source / "plugin.yaml").write_text(f"name: {name}\n", encoding="utf-8")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+    calendar = tmp_path / "profiles" / "calendar" / "plugins"
+    moa = tmp_path / "profiles" / "discussion_moa" / "plugins"
+    local = calendar / "unconfigured"
+    local.mkdir(parents=True)
+    (local / "notes.txt").touch()
+
+    write_configs(tmp_path, settings)
+
+    for name in names[:3]:
+        assert (calendar / name / "plugin.yaml").resolve() == plugins_dir / name / "plugin.yaml"
+    assert (moa / "secretary_governance" / "plugin.yaml").resolve() == (
+        plugins_dir / "secretary_governance" / "plugin.yaml"
+    )
+    for name in ("secretary_calendar", "secretary_time", "weixin", "unconfigured"):
+        assert not (moa / name).exists()
+    assert not (calendar / "weixin").exists()
+    assert (local / "notes.txt").is_file()
+
+    # Move Calendar's link into a profile where it is not enabled and leave a stale link in its place.
+    (calendar / "secretary_calendar").rename(moa / "secretary_calendar")
+    (calendar / "secretary_time").rename(calendar / "secretary_calendar")
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    for name in names[:3]:
+        assert (calendar / name / "plugin.yaml").resolve() == plugins_dir / name / "plugin.yaml"
+    assert not (moa / "secretary_calendar").exists()
+    assert (local / "notes.txt").is_file()
+
+    removed_source = plugins_dir / "secretary_calendar"
+    (removed_source / "plugin.yaml").unlink()
+    removed_source.rmdir()
+    write_configs(tmp_path, settings)
+    assert not (calendar / "secretary_calendar").is_symlink()
+    assert not (calendar / "secretary_calendar").is_junction()
+
+
+def test_write_configs_removes_disabled_links_to_an_old_home(tmp_path: Path) -> None:
+    root = tmp_path / "current"
+    profile_plugins = root / "profiles" / "discussion_moa" / "plugins"
+    profile_plugins.mkdir(parents=True)
+    old_plugins = tmp_path / "old" / "plugins"
+    external = tmp_path / "local-plugin"
+    for name, destination in {
+        "secretary_calendar": old_plugins / "secretary_calendar",
+        "secretary_time": old_plugins / "secretary_time",
+        "local-plugin": external,
+    }.items():
+        destination.mkdir(parents=True)
+        link = profile_plugins / name
+        try:
+            link.symlink_to(destination, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            from _winapi import CreateJunction
+
+            CreateJunction(str(destination), str(link))
+    (old_plugins / "secretary_time").rmdir()
+    (root / "plugins" / "secretary_calendar").mkdir(parents=True)
+
+    write_configs(root, RuntimeSettings("guild-1", "general-1", "calendar-1"))
+
+    assert sorted(p.name for p in profile_plugins.iterdir()) == ["local-plugin"]
+    assert (profile_plugins / "local-plugin").resolve() == external.resolve()
+    assert (old_plugins / "secretary_calendar").is_dir()
+
+
 def test_write_configs_links_escalation_only_in_specialists(tmp_path: Path) -> None:
     source = tmp_path / "plugins" / "secretary_escalation"
     source.mkdir(parents=True)
