@@ -505,6 +505,9 @@ class CalendarService:
             recurring_parent_id=event.recurring_parent_id,
             has_future_occurrences=event.has_future_occurrences,
             is_all_day=event.is_all_day,
+            location=event.location,
+            attendees=event.attendees,
+            description=event.description,
         )
 
     @staticmethod
