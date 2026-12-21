@@ -602,8 +602,11 @@ from runtime.registry_applier import refresh_managed_profile_metadata
 refresh_managed_profile_metadata(Path.cwd(), Path(sys.argv[1]))
 PY
 if [[ "${OCI_ENCRYPTED_CREDENTIALS:-0}" == "1" ]]; then
+  OCI_CREDENTIALS_HELPER=/usr/local/lib/hermes-secretary/oci_credentials.py
+  install -d -o root -g root -m 0755 "${OCI_CREDENTIALS_HELPER%/*}"
+  install -o root -g root -m 0644 "${SCRIPT_DIR}/oci_credentials.py" "${OCI_CREDENTIALS_HELPER}"
   systemd-creds decrypt --name=gateway.json /etc/credstore.encrypted/hermes-secretary/gateway.json - |
-    "${PYTHON_BIN}" "${SCRIPT_DIR}/oci_credentials.py" preflight \
+    "${PYTHON_BIN}" "${OCI_CREDENTIALS_HELPER}" preflight \
       "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
 else
   "${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
@@ -612,7 +615,7 @@ chown -R hermes:hermes "${HERMES_HOME}"
 # Renders each SOUL with the shared persona and installs Wiki assets in enabled homes.
 runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 if [[ "${OCI_ENCRYPTED_CREDENTIALS:-0}" == "1" ]]; then
-  runuser -u hermes -- "${PYTHON_BIN}" "${SCRIPT_DIR}/oci_credentials.py" link "${HERMES_HOME}"
+  runuser -u hermes -- "${PYTHON_BIN}" "${OCI_CREDENTIALS_HELPER}" link "${HERMES_HOME}"
 fi
 # Hermes runs cron pre-run scripts only from the profile's scripts/ dir. The
 # github-pr-review job uses this shim for deterministic head-SHA dedupe.

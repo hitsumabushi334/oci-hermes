@@ -126,6 +126,20 @@ def test_gateway_loads_all_profile_bundles():
     } == bundled
 
 
+def test_services_and_install_link_use_installed_credential_helper():
+    deployment = Path(credentials.__file__).parent
+    installer = (deployment / "install.sh").read_text(encoding="utf-8")
+    assignment = next(line for line in installer.splitlines() if line.strip().startswith("OCI_CREDENTIALS_HELPER="))
+    helper = assignment.split("=", 1)[1]
+    assert helper == "/usr/local/lib/hermes-secretary/oci_credentials.py"
+    install = 'install -o root -g root -m 0644 "${SCRIPT_DIR}/oci_credentials.py" "${OCI_CREDENTIALS_HELPER}"'
+    link = 'runuser -u hermes -- "${PYTHON_BIN}" "${OCI_CREDENTIALS_HELPER}" link "${HERMES_HOME}"'
+    assert installer.index(install) < installer.index(link)
+    for service in ("gateway", "opencodex", "registry"):
+        dropin = (deployment / "credentials.d" / f"{service}.conf").read_text(encoding="utf-8")
+        assert f"ExecStart=/opt/hermes/venv/bin/python {helper} {service} " in dropin
+
+
 @pytest.mark.skipif(os.name == "nt", reason="OCI credential permissions are POSIX")
 @pytest.mark.parametrize("purpose", ["gateway", "opencodex"])
 def test_service_materializes_only_own_credentials(inputs, tmp_path, monkeypatch, purpose):
