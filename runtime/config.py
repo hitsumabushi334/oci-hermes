@@ -971,6 +971,11 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     _write_profile_soul(root, souls / "general" / "SOUL.md", persona)
     _write_memory_assets(root, _profile_memory("general", memory_doc, profiles_doc), root=True)
     _write_opencode_go_credentials(root, gateway_config)
+    plugins_dir = root / "plugins"
+    bundled_plugins = (
+        {path.name for path in plugins_dir.iterdir() if path.is_dir() and path.name != "model-providers"}
+        if plugins_dir.is_dir() else set()
+    )
     for profile_id, config in render_profile_configs(settings).items():
         profile_dir = root / "profiles" / profile_id
         profile_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -981,25 +986,60 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
             encoding="utf-8",
         )
         _write_profile_soul(profile_dir, souls / profile_id / "SOUL.md", persona)
-        _write_memory_assets(profile_dir, _profile_memory(profile_id, memory_doc, profiles_doc))
+        memory_settings = _profile_memory(profile_id, memory_doc, profiles_doc)
+        _write_memory_assets(profile_dir, memory_settings)
+        enabled = set(config["plugins"]["enabled"])
+        if profile_id != "general":
+            enabled.discard("secretary_router")
+        if memory_settings and "owner_identities" in memory_settings:
+            enabled.add("shared-wiki")
+        enabled.difference_update(config["plugins"]["disabled"])
+        profile_plugins = profile_dir / "plugins"
+        existing_links = (
+            {path.name for path in profile_plugins.iterdir()
+             if path.name != "model-providers" and (path.is_symlink() or path.is_junction())}
+            if profile_plugins.is_dir() else set()
+        )
+        for name in sorted(bundled_plugins | existing_links):
+            _link_profile_plugin(root, profile_dir, Path("plugins", name), enabled=name in enabled)
         _write_opencode_go_credentials(profile_dir, config)
-        if config["model"]["provider"] == "opencodex":
-            _link_profile_plugin(root, profile_dir, Path("plugins", "model-providers", "opencodex"))
+        provider = config["model"]["provider"]
+        for name in ("cursor", "opencodex"):
+            _link_profile_plugin(
+                root, profile_dir, Path("plugins", "model-providers", name),
+                enabled=provider == name and name not in config["plugins"]["disabled"],
+            )
+        if provider == "opencodex":
             _write_profile_opencodex_key(profile_dir)
-        if profile_id == "general" and "secretary_router" in config["plugins"]["enabled"]:
-            _link_profile_plugin(root, profile_dir, Path("plugins", "secretary_router"))
-        if RESEARCH_WEB_SEARCH_PLUGIN in config["plugins"]["enabled"]:
-            _link_profile_plugin(root, profile_dir, Path("plugins", RESEARCH_WEB_SEARCH_PLUGIN))
-        if ESCALATION_TOOLSET in config["plugins"]["enabled"]:
-            _link_profile_plugin(root, profile_dir, Path("plugins", ESCALATION_TOOLSET))
 
 
-def _link_profile_plugin(root: Path, profile_dir: Path, plugin_path: Path) -> None:
+def _link_profile_plugin(root: Path, profile_dir: Path, plugin_path: Path, *, enabled: bool) -> None:
     source = root / plugin_path
     target = profile_dir / plugin_path
-    if source.is_dir() and not (target.exists() or target.is_symlink()):
-        target.parent.mkdir(parents=True, exist_ok=True)
+    should_link = enabled and source.is_dir()
+    junction = target.is_junction()
+    if target.is_symlink() or junction:
+        points_to_source = (
+            target.resolve() == source.resolve() if junction
+            else Path(os.path.abspath(target.parent / target.readlink())) == source.absolute()
+        )
+        if points_to_source == should_link:
+            return
+        if junction:
+            target.rmdir()
+        else:
+            target.unlink()
+    if not should_link or target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
         target.symlink_to(os.path.relpath(source, target.parent), target_is_directory=True)
+    except OSError as exc:
+        if os.name != "nt" or getattr(exc, "winerror", None) != 1314:
+            raise
+        from _winapi import CreateJunction
+
+        CreateJunction(str(source.absolute()), str(target.absolute()))
 
 
 def _write_profile_opencodex_key(home: Path) -> None:
@@ -1024,11 +1064,6 @@ def _write_memory_assets(home, settings, *, root=False):
     skill = home / "skills" / "shared-wiki-memory" / "SKILL.md"
     metadata = home / "shared-wiki.json"
     if wiki:
-        root_home = home if root else home.parent.parent
-        plugin = home / "plugins" / "shared-wiki"
-        if not root and (root_home / "plugins" / "shared-wiki").is_dir() and not plugin.exists():
-            plugin.parent.mkdir(parents=True, exist_ok=True)
-            plugin.symlink_to(Path("..", "..", "..", "plugins", "shared-wiki"), target_is_directory=True)
         skill.parent.mkdir(parents=True, exist_ok=True)
         source = CONFIG_DIR.parent / "services" / "skills" / "shared-wiki-memory" / "SKILL.md"
         skill.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
