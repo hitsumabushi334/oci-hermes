@@ -115,6 +115,11 @@ sudo deployment/oci/smoke-test.sh
 `sudo env START_SERVICE=0 deployment/oci/install.sh` はユニットを配置するだけで、
 サービスやタイマーを起動・有効化しません。
 
+`install.sh` は `HERMES_INSTALL_STATE_DIR`（既定値は
+`<HERMES_HOME>/oci-install-state`）を `gateway.env` に書き込みます。Gateway は
+この設定で Hermes の自動生成環境ではなく、インストーラーが準備した Python 環境を
+使います。
+
 ### systemd の暗号化 credential
 
 新規 OCI 配置では `gateway.env` に `OCI_ENCRYPTED_CREDENTIALS=1` と

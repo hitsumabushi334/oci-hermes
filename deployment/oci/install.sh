@@ -43,6 +43,7 @@ set -a
 source "${ENV_FILE}"
 set +a
 HERMES_HOME="${HERMES_HOME:-/var/lib/hermes}"
+HERMES_INSTALL_STATE_DIR="${HERMES_INSTALL_STATE_DIR:-${HERMES_HOME}/oci-install-state}"
 HERMES_BIN="${HERMES_BIN:-/opt/hermes/venv/bin/hermes}"
 PYTHON_BIN="${PYTHON_BIN:-/opt/hermes/venv/bin/python}"
 PI_REPO_ROOT="${PI_REPO_ROOT:-/var/lib/hermes-secretary/pi/repo}"
@@ -118,6 +119,8 @@ persist_env_value PI_REPO_ROOT "${PI_REPO_ROOT}"
 persist_env_value PI_WORKTREE_ROOT "${PI_WORKTREE_ROOT}"
 persist_env_value ARTIFACT_ROOT "${ARTIFACT_ROOT}"
 persist_env_value OBSIDIAN_VAULT "${OBSIDIAN_VAULT}"
+persist_env_value HERMES_INSTALL_STATE_DIR "${HERMES_INSTALL_STATE_DIR}"
+export HERMES_INSTALL_STATE_DIR
 
 if ! command -v gh >/dev/null 2>&1; then
   echo "GitHub CLI (gh) is required for PR review; install gh before running this script." >&2

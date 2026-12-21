@@ -1,4 +1,6 @@
+import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -42,6 +44,37 @@ def test_oci_installer_defers_all_unit_activation_when_requested() -> None:
         text=True,
     )
     assert result.stdout.splitlines() == ["daemon-reload"]
+
+
+def test_oci_installer_persists_the_gateway_python_environment(tmp_path: Path) -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    setup = install[install.index('\nHERMES_HOME=') : install.index('\nHERMES_BIN=')]
+    persist = install[install.index('\npersist_env_value()') : install.index('\nif ! command -v gh')]
+    env_file = tmp_path / "gateway.env"
+    env_file.write_text("# operator settings\nDISCORD_BOT_TOKEN=test-fixture\n", encoding="utf-8")
+    shell = f"""
+chown() {{ :; }}
+unset HERMES_INSTALL_STATE_DIR
+PYTHON_BIN={shlex.quote(sys.executable)}
+ENV_FILE={shlex.quote(str(env_file))}
+HERMES_HOME=/var/lib/custom-hermes
+PI_REPO_ROOT=/pi
+PI_WORKTREE_ROOT=/worktrees
+ARTIFACT_ROOT=/artifacts
+OBSIDIAN_VAULT=/vault
+{setup}
+{persist}
+export -p | grep 'HERMES_INSTALL_STATE_DIR='
+"""
+    result = subprocess.run(["bash", "-ec", shell], check=True, capture_output=True, text=True)
+    assert "HERMES_INSTALL_STATE_DIR=" in result.stdout
+    expected = "HERMES_INSTALL_STATE_DIR=/var/lib/custom-hermes/oci-install-state"
+    assert expected in env_file.read_text(encoding="utf-8").splitlines()
+    subprocess.run(["bash", "-ec", shell], check=True, capture_output=True, text=True)
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    assert lines.count(expected) == 1
+    assert lines[:2] == ["# operator settings", "DISCORD_BOT_TOKEN=test-fixture"]
+    assert env_file.stat().st_mode & 0o777 == 0o600
 
 
 def test_all_primary_units_apply_baseline_hardening() -> None:
