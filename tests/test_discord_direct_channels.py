@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from runtime import config
 from runtime.config import RuntimeSettings, render_gateway_config, render_profile_configs
 
 
@@ -81,6 +82,29 @@ def test_configured_direct_discord_channels_route_to_profiles() -> None:
         "worker-1",
         "bot-admin-1",
     ]
+
+
+def test_research_route_is_mention_free_unless_overridden(tmp_path, monkeypatch) -> None:
+    routes = tmp_path / "discord-routes.yml"
+    routes.write_text(
+        "routes:\n"
+        "  - {name: research, chat_id: '123', profile: researcher}\n"
+        "  - {name: disabled, chat_id: '456', profile: researcher, enabled: false}\n"
+        "  - {name: other, chat_id: '789', profile: librarian}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config, "DISCORD_ROUTES_PATH", routes)
+
+    default = config.render_gateway_config(RuntimeSettings("guild", "general", "calendar"))
+    assert default["discord"]["require_mention"] is True
+    assert default["discord"]["free_response_channels"] == ["general", "calendar", "123"]
+    assert default["discord"]["allowed_channels"] == ["general", "calendar", "123", "789"]
+    assert default["profile_routes"][2]["profile"] == "researcher"
+
+    override = config.render_gateway_config(RuntimeSettings(
+        "guild", "general", "calendar", free_response_channel_ids=("general",),
+    ))
+    assert override["discord"]["free_response_channels"] == ["general"]
 
 
 def test_placeholder_direct_channel_ids_are_omitted() -> None:
