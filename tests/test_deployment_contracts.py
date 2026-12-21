@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).parents[1]
@@ -27,13 +28,17 @@ def test_oci_installer_renders_service_user_writable_home_without_root() -> None
     assert [line.strip() for line in smoke.splitlines() if "-m runtime.config --output" in line] == renders
 
 
-def test_oci_installer_is_executable_and_installs_requirements_before_yaml_import() -> None:
-    path = ROOT / "deployment" / "oci" / "install.sh"
-    assert path.stat().st_mode & 0o111
-    install = path.read_text(encoding="utf-8")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not expose POSIX executable bits")
+def test_oci_installer_is_executable() -> None:
+    assert (ROOT / "deployment" / "oci" / "install.sh").stat().st_mode & 0o111
+
+
+def test_oci_installer_installs_requirements_before_yaml_import() -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
     assert install.index('-r "${REPO_ROOT}/runtime/requirements.txt"') < install.index("import yaml")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="OCI installer requires POSIX Bash")
 def test_oci_installer_defers_all_unit_activation_when_requested() -> None:
     install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
     activation = install[install.index("systemctl daemon-reload") : install.index('echo "Installed Hermes')]
@@ -46,6 +51,7 @@ def test_oci_installer_defers_all_unit_activation_when_requested() -> None:
     assert result.stdout.splitlines() == ["daemon-reload"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="OCI installer requires POSIX Bash and file modes")
 def test_oci_installer_persists_the_gateway_python_environment(tmp_path: Path) -> None:
     install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
     setup = install[install.index('\nHERMES_HOME=') : install.index('\nHERMES_BIN=')]
@@ -77,6 +83,7 @@ export -p | grep 'HERMES_INSTALL_STATE_DIR='
     assert env_file.stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="OCI installer requires POSIX Bash and paths")
 def test_oci_installer_removes_only_its_drop_ins_when_encryption_is_disabled(tmp_path: Path) -> None:
     install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
     cleanup = install[install.index("\nfor entry in hermes-secretary-minimal.service:gateway") :
