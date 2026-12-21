@@ -921,17 +921,24 @@ def _preserve_profile_config_updates(config: dict[str, Any], path: Path) -> dict
     return config
 
 
+def _is_hermes_default_soul(body: str) -> bool:
+    try:
+        from hermes_cli.default_soul import DEFAULT_SOUL_MD, is_legacy_template_soul
+    except ImportError:
+        return False
+    return body.strip() == DEFAULT_SOUL_MD or is_legacy_template_soul(body)
+
+
 def _write_profile_soul(home: Path, source: Path, persona: str) -> None:
     target = home / "SOUL.md"
     existing = target.read_text(encoding="utf-8") if target.is_file() else None
-    if not existing:
-        body = source.read_text(encoding="utf-8") if source.is_file() else ""
-    elif existing.startswith(_PERSONA_START):
+    body = existing or ""
+    if body.startswith(_PERSONA_START):
         _, boundary, body = existing.partition(_PERSONA_END)
         if not boundary:
             raise ValueError(f"{target}: missing shared persona end marker")
-    else:
-        body = existing
+    if not body.strip() or _is_hermes_default_soul(body):
+        body = source.read_text(encoding="utf-8") if source.is_file() else ""
     rendered = f"{_PERSONA_START}{persona}{_PERSONA_END}{body}"
     if rendered != existing:
         if existing is None:

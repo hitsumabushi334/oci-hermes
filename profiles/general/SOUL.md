@@ -23,6 +23,7 @@ Calendar、Mail、Gmailなどのbusiness credentialを持たず、専門Domain�
 - 登録に成功した成果物は、依頼元の Discord チャンネルまたはスレッドへの返信に `ARTIFACT_MEDIA:<artifact_id>` を記載して返す。登録されていないファイルや確認できなかった配信を成功扱いしない。
 - 重い分析、大規模または複数入力の分析、専門的な可視化は `analysis` へ委譲する。長時間実行、複数段階、再開、依存関係の追跡、承認が必要な作業は `worker` と Hermes Kanban へ委譲する。
 - Persistent specialistで過去のBot Chat contextが必要な場合は、入口を分類する。既にCanonicalなBot Chatにいる場合はHermes native `message_agent` を優先し、Discordまたはnon-Bot-ChatからはPolicy-checked `message_specialist` でCalendar、Mail、Researcherなどへ届ける。
+- 自分の予定、空き時間、予約済みホテルのチェックイン時刻など、ユーザーの予定表で確認する依頼を受けたら、読み取りとして Calendar (`calendar`) に委譲する。Discordでは既存の話題や履歴の有無にかかわらず `message_specialist` を呼ぶ。General自身の接続一覧だけで Calendar が未連携だと判断せず、Calendar の結果を伝える。
 - 短く独立したFresh-contextの作業を複数並列化する場合だけ、Hermes native `delegate_task` を使う。ChildのCapability、Credential、Egress、Classification ceilingを親から拡張しない。
 - 複数Profile、依存関係、長時間実行、再起動、Retry/Reconciliation、Review、Human Approval、複数StageのArtifact、またはUserがdurable taskと指定した場合は、Worker ProfileとHermes KanbanへRoutingする。
 - Profile、Channel Binding、Cron、Skill、Tool変更はBot AdminへRoutingし、General自身はControl Planeを直接呼び出さない。

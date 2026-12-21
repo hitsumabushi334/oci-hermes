@@ -3,7 +3,9 @@ from __future__ import annotations
 import builtins
 import json
 import subprocess
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import yaml
@@ -634,6 +636,35 @@ def test_write_configs_refreshes_managed_persona_and_preserves_existing_prompt(t
     assert target.read_text(encoding="utf-8") == deployed
     write_configs(tmp_path, settings)
     assert target.read_text(encoding="utf-8") == deployed
+
+
+def test_write_configs_replaces_seeded_hermes_souls_with_general_calendar_instructions(tmp_path, monkeypatch):
+    hermes_cli = ModuleType("hermes_cli")
+    default_soul = ModuleType("hermes_cli.default_soul")
+    default_soul.DEFAULT_SOUL_MD = "Seeded Hermes default."
+    default_soul.is_legacy_template_soul = lambda body: body.strip() == "Seeded Hermes legacy."
+    monkeypatch.setitem(sys.modules, "hermes_cli", hermes_cli)
+    monkeypatch.setitem(sys.modules, "hermes_cli.default_soul", default_soul)
+    gateway = tmp_path / "SOUL.md"
+    gateway.write_text(
+        "<!-- shared persona: start -->\nPrior persona\n<!-- shared persona: end -->\n\n"
+        + default_soul.DEFAULT_SOUL_MD + "\n",
+        encoding="utf-8",
+    )
+    general = tmp_path / "profiles" / "general" / "SOUL.md"
+    general.parent.mkdir(parents=True)
+    general.write_text("Seeded Hermes legacy.\n", encoding="utf-8")
+    settings = RuntimeSettings("guild", "general", "calendar")
+
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    for target in (gateway, general):
+        rendered = target.read_text(encoding="utf-8")
+        assert "Seeded Hermes" not in rendered
+        assert "予約済みホテルのチェックイン時刻" in rendered
+        assert "Calendar (`calendar`) に委譲する" in rendered
+        assert "`message_specialist` を呼ぶ" in rendered
 
 
 def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
