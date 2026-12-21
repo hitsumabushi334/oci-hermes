@@ -542,8 +542,8 @@ class AttachmentSendError(HermesSendError):
 
 
 class HermesSendPoster:
-    def __init__(self, *, hermes_bin: str = "hermes", runner: Callable[..., Any] | None = None) -> None:
-        self.hermes_bin = hermes_bin or "hermes"
+    def __init__(self, *, hermes_bin: str | None = None, runner: Callable[..., Any] | None = None) -> None:
+        self.hermes_bin = hermes_bin or os.getenv("HERMES_BIN") or "hermes"
         self._runner = runner or self._run
         self._requires_receipt = runner is None
 
@@ -1059,6 +1059,7 @@ def _route(
     dialogue: DialogueTurn | None = None,
     image_paths: tuple[Path, ...] = (),
     *,
+    message_id: str | None = None,
     reply_restricted: bool = False,
     context_restricted: bool = False,
 ) -> dict[str, str] | None:
@@ -1073,6 +1074,15 @@ def _route(
         message, conversation_context=context, current_target=current, **options
     )
     target = decision.target
+    logger.info(
+        "router_decision message_id=%s current=%s target=%s reason=%s domain_change=%s probabilities=%s",
+        message_id if isinstance(message_id, str) and re.fullmatch(r"[0-9]{1,20}", message_id) else None,
+        current,
+        target,
+        decision.reason,
+        decision.domain_change,
+        json.dumps(decision.probabilities, sort_keys=True, separators=(",", ":")),
+    )
     if target == config.entry_profile:
         return _stay_with_general(key, message, decision, current, context, config)
 
@@ -1329,7 +1339,6 @@ def _admitted_images(media: dict[str, Any]) -> tuple[Path, ...]:
 def _post_gateway_admission(
     *, session_key, platform, source, message_id=None, text="", **media
 ) -> dict[str, str] | None:
-    del message_id
     recorded: tuple[tuple[str, str, str], Any, str, DialogueTurn | None] | None = None
     reply_restricted = context_restricted = False
     try:
@@ -1377,7 +1386,7 @@ def _post_gateway_admission(
             current = None
         result = _route(
             key, source, message, context, current, config, dialogue, image_paths=images,
-            reply_restricted=reply_restricted, context_restricted=context_restricted,
+            message_id=message_id, reply_restricted=reply_restricted, context_restricted=context_restricted,
         )
     except RouterError as exc:
         logger.info("router_fallback reason=policy_denied error=%s", type(exc).__name__)

@@ -55,7 +55,7 @@ class RuntimeSettings:
     model_provider: str = ""
     openai_base_url: str = ""
     custom_providers_json: str = ""
-    # None means derive from general+calendar channel IDs.
+    # None means use the default mention-free channels.
     free_response_channel_ids: tuple[str, ...] | None = None
 
     @classmethod
@@ -88,7 +88,7 @@ class RuntimeSettings:
 def _parse_free_response_channels(raw: str | None) -> tuple[str, ...] | None:
     """Parse Hermes DISCORD_FREE_RESPONSE_CHANNELS (comma-separated IDs).
 
-    Unset/blank means the generator should derive general+calendar defaults.
+    Unset/blank means the generator should use the default mention-free channels.
     A non-empty value is an explicit override written into config.yaml.
     """
     if raw is None:
@@ -178,10 +178,10 @@ def _merge_registry_routes(
     return list(merged.values())
 
 
-def _free_response_channels(settings: RuntimeSettings) -> list[str]:
+def _free_response_channels(settings: RuntimeSettings, profile_routes: list[dict[str, Any]]) -> list[str]:
     if settings.free_response_channel_ids is not None:
         return list(settings.free_response_channel_ids)
-    return [
+    direct_channels = [
         cid
         for cid in [
             settings.general_channel_id,
@@ -193,6 +193,8 @@ def _free_response_channels(settings: RuntimeSettings) -> list[str]:
         ]
         if _configured_channel_id(cid) is not None
     ]
+    research_channels = (route["chat_id"] for route in profile_routes if route["profile"] == "researcher")
+    return list(dict.fromkeys([*direct_channels, *research_channels]))
 
 
 _DEMO_EXTERNAL_TOOLS = [
@@ -698,7 +700,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         "discord": {
             "require_mention": True,
             "allowed_channels": [route["chat_id"] for route in profile_routes],
-            "free_response_channels": _free_response_channels(settings),
+            "free_response_channels": _free_response_channels(settings, profile_routes),
             "auto_thread": True,
             "free_response_auto_thread": True,
             "history_backfill": True,
