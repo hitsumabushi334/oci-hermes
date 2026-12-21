@@ -667,6 +667,20 @@ def test_write_configs_replaces_seeded_hermes_souls_with_general_calendar_instru
         assert "`message_specialist` を呼ぶ" in rendered
 
 
+def test_write_configs_installs_general_delegation_skill_for_general_only(tmp_path: Path) -> None:
+    relative = Path("skills/general-delegation/SKILL.md")
+    source = Path(__file__).resolve().parents[1] / "services" / relative
+    settings = RuntimeSettings("guild", "general", "calendar")
+
+    write_configs(tmp_path, settings)
+
+    assert (tmp_path / relative).read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+    installed = list((tmp_path / "profiles").glob(f"*/{relative.as_posix()}"))
+    assert installed == [tmp_path / "profiles" / "general" / relative]
+    assert installed[0].read_bytes() == source.read_bytes()
+    assert "`general-delegation`" in (tmp_path / "profiles/general/SOUL.md").read_text(encoding="utf-8")
+
+
 def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
     settings = RuntimeSettings(
         discord_guild_id="guild-1",

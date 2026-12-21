@@ -953,6 +953,14 @@ def _write_opencode_go_credentials(home: Path, config: Mapping[str, Any]) -> Non
             set_profile_env(home, OPENCODE_GO_KEY_ENV, key, preserve_existing=True)
 
 
+def _write_general_delegation_skill(home: Path) -> None:
+    relative = Path("skills", "general-delegation", "SKILL.md")
+    source = CONFIG_DIR.parent / "services" / relative
+    target = home / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+
+
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     root = Path(output_root)
     souls = CONFIG_DIR.parent / "profiles"
@@ -976,6 +984,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         encoding="utf-8",
     )
     _write_profile_soul(root, souls / "general" / "SOUL.md", persona)
+    _write_general_delegation_skill(root)
     _write_memory_assets(root, _profile_memory("general", memory_doc, profiles_doc), root=True)
     _write_opencode_go_credentials(root, gateway_config)
     plugins_dir = root / "plugins"
@@ -993,6 +1002,8 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
             encoding="utf-8",
         )
         _write_profile_soul(profile_dir, souls / profile_id / "SOUL.md", persona)
+        if profile_id == "general":
+            _write_general_delegation_skill(profile_dir)
         memory_settings = _profile_memory(profile_id, memory_doc, profiles_doc)
         _write_memory_assets(profile_dir, memory_settings)
         enabled = set(config["plugins"]["enabled"])
