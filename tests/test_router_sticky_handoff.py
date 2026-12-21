@@ -159,6 +159,25 @@ def test_decide_follow_up_keeps_current_specialist() -> None:
     assert decision.domain_change == pytest.approx(0.05)
 
 
+@pytest.mark.parametrize(("current", "reason"), [(None, "confident"), ("general", "switch")])
+def test_shipped_classifier_guides_interview_company_lookup_to_calendar(current, reason) -> None:
+    question = "明日の面接の会社ってなんだっけ？"
+
+    class Classifier:
+        def classify_route(self, *, state, candidates, instructions, domain_change_instructions):
+            assert state == question
+            assert f"「{question}」「次の打ち合わせの参加者は？」は calendar" in instructions
+            assert "会社名" in candidates["calendar"]
+            assert "会社の決算・ニュースなど公開情報" in instructions
+            if current:
+                assert "本人の予定・予約の日時やその他の詳細" in domain_change_instructions
+            return ClassifierAnswer(probabilities={"calendar": 0.94, "general": 0.06})
+
+    decision = decide(question, client=Classifier(), config=load_router_config(), current_target=current)
+
+    assert (decision.target, decision.reason) == ("calendar", reason)
+
+
 def test_file_follow_up_prompts_for_general_and_switches_from_researcher() -> None:
     class Classifier:
         def classify_route(self, *, state, candidates, instructions, domain_change_instructions):
