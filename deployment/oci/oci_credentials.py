@@ -23,12 +23,12 @@ PROFILE_CREDENTIALS = {
 }
 
 
-def read_values(stream, keys):
+def read_values(stream, keys, *, optional_keys=frozenset()):
     try:
         values = json.load(stream)
     except (ValueError, UnicodeError) as exc:
         raise ValueError("Invalid credential JSON") from exc
-    if not isinstance(values, dict) or values.keys() != keys:
+    if not isinstance(values, dict) or not keys <= values.keys() <= keys | optional_keys:
         raise ValueError("Unexpected credential keys")
     if any(not isinstance(v, str) or not v.strip() or "\0" in v for v in values.values()):
         raise ValueError("Invalid credential value")
@@ -45,6 +45,9 @@ def dotenv(values):
 
 
 def pack(values):
+    research = RESEARCH_KEYS & values.keys()
+    if not research:
+        raise ValueError("Provide TAVILY_API_KEY or PARALLEL_API_KEY")
     try:
         google = json.loads(values["GOOGLE_SERVICE_ACCOUNT_JSON"])
     except ValueError as exc:
@@ -67,13 +70,13 @@ def pack(values):
             "GOOGLE_CALENDAR_ID": values["GOOGLE_CALENDAR_ID"],
             "GOOGLE_SERVICE_ACCOUNT_JSON": values["GOOGLE_SERVICE_ACCOUNT_JSON"],
         }),
-        "researcher.env": dotenv({**profile, **{key: values[key] for key in RESEARCH_KEYS}}),
+        "researcher.env": dotenv({**profile, **{key: values[key] for key in research}}),
     }
 
 
 def encrypt(stream):
-    supplied = GATEWAY_KEYS - {"API_SERVER_KEY", "HERMES_OPENCODEX_KEY"} | OPENCODEX_KEYS | RESEARCH_KEYS
-    bundles = pack(read_values(stream, supplied))
+    required = GATEWAY_KEYS - {"API_SERVER_KEY", "HERMES_OPENCODEX_KEY"} | OPENCODEX_KEYS
+    bundles = pack(read_values(stream, required, optional_keys=RESEARCH_KEYS))
     STORE.mkdir(mode=0o700, parents=True, exist_ok=True)
     if STORE.is_symlink() or STORE.stat().st_uid != ROOT_UID or STORE.stat().st_mode & 0o077:
         raise ValueError("Credential store must be root-owned and private")

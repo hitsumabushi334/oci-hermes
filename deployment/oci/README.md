@@ -128,8 +128,11 @@ stdin で渡してください（シェル引数や一時ファイルには置�
 
 ```text
 DISCORD_BOT_TOKEN GEMINI_API_KEY GOOGLE_CALENDAR_ID GOOGLE_SERVICE_ACCOUNT_JSON
-OPENCODE_API_KEY TAVILY_API_KEY PARALLEL_API_KEY
+OPENCODE_API_KEY
 ```
+
+Researcher 用に `TAVILY_API_KEY` または `PARALLEL_API_KEY` を少なくとも
+一つ指定してください。両方を指定すると Tavily を優先し、Parallel にフォールバックします。
 
 ```bash
 sudo systemd-creds setup

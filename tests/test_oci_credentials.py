@@ -81,7 +81,8 @@ def test_encrypted_mode_blocks_plaintext_writes_in_new_profiles(tmp_path, monkey
 
 
 @pytest.mark.skipif(os.name == "nt", reason="OCI credential permissions are POSIX")
-def test_encryption_passes_plaintext_only_on_stdin(inputs, tmp_path, monkeypatch):
+@pytest.mark.parametrize("omitted", [None, "TAVILY_API_KEY", "PARALLEL_API_KEY"])
+def test_encryption_passes_plaintext_only_on_stdin(inputs, tmp_path, monkeypatch, omitted):
     store = tmp_path / "store"
     monkeypatch.setattr(credentials, "STORE", store)
     monkeypatch.setattr(credentials, "ROOT_UID", os.getuid())
@@ -96,6 +97,8 @@ def test_encryption_passes_plaintext_only_on_stdin(inputs, tmp_path, monkeypatch
         output.write_bytes(b"encrypted")
 
     monkeypatch.setattr(credentials.subprocess, "run", encrypt)
+    if omitted:
+        del inputs[omitted]
     credentials.encrypt(io.StringIO(json.dumps(inputs)))
     assert json.loads(payloads["gateway.json"])["DISCORD_BOT_TOKEN"] == inputs["DISCORD_BOT_TOKEN"]
     assert store.stat().st_mode & 0o777 == 0o700
@@ -103,6 +106,15 @@ def test_encryption_passes_plaintext_only_on_stdin(inputs, tmp_path, monkeypatch
     for path in store.iterdir():
         assert path.read_bytes() == b"encrypted"
         assert path.stat().st_mode & 0o777 == 0o600
+    for key in credentials.RESEARCH_KEYS:
+        assert (f"{key}=" in payloads["researcher.env"]) == (key in inputs)
+
+
+def test_encryption_requires_at_least_one_research_key(inputs):
+    for key in credentials.RESEARCH_KEYS:
+        del inputs[key]
+    with pytest.raises(ValueError, match="Provide TAVILY_API_KEY or PARALLEL_API_KEY"):
+        credentials.encrypt(io.StringIO(json.dumps(inputs)))
 
 
 def test_registry_reads_credentials_without_exporting_profile_key(inputs, tmp_path, monkeypatch):
