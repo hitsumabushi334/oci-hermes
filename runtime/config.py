@@ -6,6 +6,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,6 +31,13 @@ LEGACY_PROVIDER_MAP = {
 }
 _PERSONA_START = "<!-- shared persona: start -->\n"
 _PERSONA_END = "\n<!-- shared persona: end -->\n\n"
+# Historical stock General SOUL bodies, after universal-newline decoding.
+_PRIOR_GENERAL_SOUL_DIGESTS = frozenset({
+    "e45079c07a8a5b145052d1f527eabd94f61441417669c60d6adbeeb9b640e719",
+    "f81b6f319da6d0396261d06b8c29097e514dc39c256ea429b0fe8867af4df2fc",
+    "cb25867a81866d4f05b40b45de4f84ad9869c7ff40caa35bccdf4d3ace3714f8",
+    "f7c1909143d7f97e8af85316a15dd7894d72cba445222e703af86d8388831944",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -937,7 +945,10 @@ def _write_profile_soul(home: Path, source: Path, persona: str) -> None:
         _, boundary, body = existing.partition(_PERSONA_END)
         if not boundary:
             raise ValueError(f"{target}: missing shared persona end marker")
-    if not body.strip() or _is_hermes_default_soul(body):
+    is_prior_general = source.parent.name == "general" and (
+        sha256(body.encode("utf-8")).hexdigest() in _PRIOR_GENERAL_SOUL_DIGESTS
+    )
+    if not body.strip() or is_prior_general or _is_hermes_default_soul(body):
         body = source.read_text(encoding="utf-8") if source.is_file() else ""
     rendered = f"{_PERSONA_START}{persona}{_PERSONA_END}{body}"
     if rendered != existing:

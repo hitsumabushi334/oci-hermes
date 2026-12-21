@@ -667,6 +667,32 @@ def test_write_configs_replaces_seeded_hermes_souls_with_general_calendar_instru
         assert "`message_specialist` を呼ぶ" in rendered
 
 
+def test_write_configs_upgrades_stock_general_soul_without_overwriting_local_edits(tmp_path: Path) -> None:
+    old = Path(__file__).with_name("fixtures").joinpath("general-soul-before-delegation.md").read_text(encoding="utf-8")
+    settings = RuntimeSettings("guild", "general", "calendar")
+    gateway = tmp_path / "SOUL.md"
+    gateway.write_text(old, encoding="utf-8")
+    general = tmp_path / "profiles" / "general" / "SOUL.md"
+    general.parent.mkdir(parents=True)
+    general.write_text(
+        "<!-- shared persona: start -->\nPrior persona\n<!-- shared persona: end -->\n\n" + old,
+        encoding="utf-8",
+    )
+
+    write_configs(tmp_path, settings)
+
+    for target in (gateway, general):
+        rendered = target.read_text(encoding="utf-8")
+        assert "Calendar (`calendar`) に委譲する" in rendered
+        assert "`general-delegation`" in rendered
+    custom = old + "\nKeep this operator instruction.\n"
+    general.write_text(custom, encoding="utf-8")
+
+    write_configs(tmp_path, settings)
+
+    assert general.read_text(encoding="utf-8").endswith(custom)
+
+
 def test_write_configs_installs_general_delegation_skill_for_general_only(tmp_path: Path) -> None:
     relative = Path("skills/general-delegation/SKILL.md")
     source = Path(__file__).resolve().parents[1] / "services" / relative
