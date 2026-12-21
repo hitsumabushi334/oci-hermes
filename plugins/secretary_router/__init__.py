@@ -46,7 +46,7 @@ from typing import Any
 from router_layer import RoutingDecision, dst, load_router_config, working_memory
 from router_layer.client import request_dst_patch
 from router_layer.config import demo_enabled
-from router_layer.discord_output import discord_signature, sign_final_chunk
+from router_layer.discord_output import discord_signature, sign_final_chunk, strip_own_bot_signature
 from router_layer.research_boundary import allows_public_search
 from runtime.calendar_events import READ_TOOLS, read_events
 from runtime.caller import (
@@ -1511,17 +1511,19 @@ def _transform_llm_output(
     platform: str = "",
     **_: Any,
 ) -> str | None:
-    """Authorize ``ARTIFACT_MEDIA:`` directives and strip raw ``MEDIA:`` on gateway replies."""
+    """Sign General's Discord replies and authorize gateway media directives."""
     del model
     if platform not in ("discord", "gateway") or not isinstance(response_text, str):
         return None
-    if not contains_media_directive(response_text):
+    has_media = contains_media_directive(response_text)
+    if response_text.strip() in ("", "[SILENT]"):
         return None
     try:
         caller_profile = resolve_caller_profile({"session_id": session_id})
     except CallerResolutionError:
         caller_profile = None
     caller_user_id = None
+    delivery_platform = platform
     try:
         bound_session_env = importlib.import_module("gateway.session_context").bound_session_env
     except ImportError:
@@ -1532,8 +1534,16 @@ def _transform_llm_output(
             caller_profile = bound_session_env("HERMES_SESSION_PROFILE") or None
             if caller_profile in (None, "default") and is_root_general_turn(session_id):
                 caller_profile = "general"
-        if bound_session_env("HERMES_SESSION_PLATFORM") not in ("", "discord"):
+        delivery_platform = bound_session_env("HERMES_SESSION_PLATFORM") or platform
+        if delivery_platform not in ("gateway", "discord"):
             caller_user_id = None
+    sign_reply = delivery_platform == "discord" and caller_profile == "general"
+    if not has_media:
+        if not sign_reply:
+            return None
+        body = strip_own_bot_signature(response_text, is_own_bot=True).rstrip()
+        signed = f"{body}\n{discord_signature('General')}" if body else "[SILENT]"
+        return signed if signed != response_text else None
     prepared = prepare_discord_outbound(
         response_text, caller_profile=caller_profile, caller_user_id=caller_user_id,
         caller_session_id=session_id or None,
@@ -1550,9 +1560,14 @@ def _transform_llm_output(
             rejected.reason,
         )
     if prepared.rejected and (caller_profile == "general" or prepared.has_deliverable):
-        return "添付ファイルを確認できなかったため、配信できませんでした。"
+        notice = "添付ファイルを確認できなかったため、配信できませんでした。"
+        return f"{notice}\n{discord_signature('General')}" if sign_reply else notice
     if prepared.attachments:
         prepared = replace(prepared, text=_render_attachment_caption(prepared.text))
+    if sign_reply and prepared.has_deliverable:
+        body = strip_own_bot_signature(prepared.text, is_own_bot=True).rstrip()
+        signature = discord_signature("General")
+        prepared = replace(prepared, text=f"{body}\n{signature}" if body else signature)
     rendered = prepared.render_for_gateway()
     if not rendered.strip():
         return "[SILENT]"

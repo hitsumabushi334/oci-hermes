@@ -3,7 +3,9 @@ from __future__ import annotations
 import builtins
 import json
 import subprocess
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import yaml
@@ -634,6 +636,75 @@ def test_write_configs_refreshes_managed_persona_and_preserves_existing_prompt(t
     assert target.read_text(encoding="utf-8") == deployed
     write_configs(tmp_path, settings)
     assert target.read_text(encoding="utf-8") == deployed
+
+
+def test_write_configs_replaces_seeded_hermes_souls_with_general_calendar_instructions(tmp_path, monkeypatch):
+    hermes_cli = ModuleType("hermes_cli")
+    default_soul = ModuleType("hermes_cli.default_soul")
+    default_soul.DEFAULT_SOUL_MD = "Seeded Hermes default."
+    default_soul.is_legacy_template_soul = lambda body: body.strip() == "Seeded Hermes legacy."
+    monkeypatch.setitem(sys.modules, "hermes_cli", hermes_cli)
+    monkeypatch.setitem(sys.modules, "hermes_cli.default_soul", default_soul)
+    gateway = tmp_path / "SOUL.md"
+    gateway.write_text(
+        "<!-- shared persona: start -->\nPrior persona\n<!-- shared persona: end -->\n\n"
+        + default_soul.DEFAULT_SOUL_MD + "\n",
+        encoding="utf-8",
+    )
+    general = tmp_path / "profiles" / "general" / "SOUL.md"
+    general.parent.mkdir(parents=True)
+    general.write_text("Seeded Hermes legacy.\n", encoding="utf-8")
+    settings = RuntimeSettings("guild", "general", "calendar")
+
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    for target in (gateway, general):
+        rendered = target.read_text(encoding="utf-8")
+        assert "Seeded Hermes" not in rendered
+        assert "予約済みホテルのチェックイン時刻" in rendered
+        assert "Calendar (`calendar`) に委譲する" in rendered
+        assert "`message_specialist` を呼ぶ" in rendered
+
+
+def test_write_configs_upgrades_stock_general_soul_without_overwriting_local_edits(tmp_path: Path) -> None:
+    old = Path(__file__).with_name("fixtures").joinpath("general-soul-before-delegation.md").read_text(encoding="utf-8")
+    settings = RuntimeSettings("guild", "general", "calendar")
+    gateway = tmp_path / "SOUL.md"
+    gateway.write_text(old, encoding="utf-8")
+    general = tmp_path / "profiles" / "general" / "SOUL.md"
+    general.parent.mkdir(parents=True)
+    general.write_text(
+        "<!-- shared persona: start -->\nPrior persona\n<!-- shared persona: end -->\n\n" + old,
+        encoding="utf-8",
+    )
+
+    write_configs(tmp_path, settings)
+
+    for target in (gateway, general):
+        rendered = target.read_text(encoding="utf-8")
+        assert "Calendar (`calendar`) に委譲する" in rendered
+        assert "`general-delegation`" in rendered
+    custom = old + "\nKeep this operator instruction.\n"
+    general.write_text(custom, encoding="utf-8")
+
+    write_configs(tmp_path, settings)
+
+    assert general.read_text(encoding="utf-8").endswith(custom)
+
+
+def test_write_configs_installs_general_delegation_skill_for_general_only(tmp_path: Path) -> None:
+    relative = Path("skills/general-delegation/SKILL.md")
+    source = Path(__file__).resolve().parents[1] / "services" / relative
+    settings = RuntimeSettings("guild", "general", "calendar")
+
+    write_configs(tmp_path, settings)
+
+    assert (tmp_path / relative).read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+    installed = list((tmp_path / "profiles").glob(f"*/{relative.as_posix()}"))
+    assert installed == [tmp_path / "profiles" / "general" / relative]
+    assert installed[0].read_bytes() == source.read_bytes()
+    assert "`general-delegation`" in (tmp_path / "profiles/general/SOUL.md").read_text(encoding="utf-8")
 
 
 def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:

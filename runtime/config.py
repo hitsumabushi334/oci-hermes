@@ -6,6 +6,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,6 +31,13 @@ LEGACY_PROVIDER_MAP = {
 }
 _PERSONA_START = "<!-- shared persona: start -->\n"
 _PERSONA_END = "\n<!-- shared persona: end -->\n\n"
+# Historical stock General SOUL bodies, after universal-newline decoding.
+_PRIOR_GENERAL_SOUL_DIGESTS = frozenset({
+    "e45079c07a8a5b145052d1f527eabd94f61441417669c60d6adbeeb9b640e719",
+    "f81b6f319da6d0396261d06b8c29097e514dc39c256ea429b0fe8867af4df2fc",
+    "cb25867a81866d4f05b40b45de4f84ad9869c7ff40caa35bccdf4d3ace3714f8",
+    "f7c1909143d7f97e8af85316a15dd7894d72cba445222e703af86d8388831944",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -921,17 +929,27 @@ def _preserve_profile_config_updates(config: dict[str, Any], path: Path) -> dict
     return config
 
 
+def _is_hermes_default_soul(body: str) -> bool:
+    try:
+        from hermes_cli.default_soul import DEFAULT_SOUL_MD, is_legacy_template_soul
+    except ImportError:
+        return False
+    return body.strip() == DEFAULT_SOUL_MD or is_legacy_template_soul(body)
+
+
 def _write_profile_soul(home: Path, source: Path, persona: str) -> None:
     target = home / "SOUL.md"
     existing = target.read_text(encoding="utf-8") if target.is_file() else None
-    if not existing:
-        body = source.read_text(encoding="utf-8") if source.is_file() else ""
-    elif existing.startswith(_PERSONA_START):
+    body = existing or ""
+    if body.startswith(_PERSONA_START):
         _, boundary, body = existing.partition(_PERSONA_END)
         if not boundary:
             raise ValueError(f"{target}: missing shared persona end marker")
-    else:
-        body = existing
+    is_prior_general = source.parent.name == "general" and (
+        sha256(body.encode("utf-8")).hexdigest() in _PRIOR_GENERAL_SOUL_DIGESTS
+    )
+    if not body.strip() or is_prior_general or _is_hermes_default_soul(body):
+        body = source.read_text(encoding="utf-8") if source.is_file() else ""
     rendered = f"{_PERSONA_START}{persona}{_PERSONA_END}{body}"
     if rendered != existing:
         if existing is None:
@@ -944,6 +962,14 @@ def _write_opencode_go_credentials(home: Path, config: Mapping[str, Any]) -> Non
         key = os.environ.get(OPENCODE_GO_KEY_ENV, "").strip()
         if key:
             set_profile_env(home, OPENCODE_GO_KEY_ENV, key, preserve_existing=True)
+
+
+def _write_general_delegation_skill(home: Path) -> None:
+    relative = Path("skills", "general-delegation", "SKILL.md")
+    source = CONFIG_DIR.parent / "services" / relative
+    target = home / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
@@ -969,6 +995,7 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         encoding="utf-8",
     )
     _write_profile_soul(root, souls / "general" / "SOUL.md", persona)
+    _write_general_delegation_skill(root)
     _write_memory_assets(root, _profile_memory("general", memory_doc, profiles_doc), root=True)
     _write_opencode_go_credentials(root, gateway_config)
     plugins_dir = root / "plugins"
@@ -986,6 +1013,8 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
             encoding="utf-8",
         )
         _write_profile_soul(profile_dir, souls / profile_id / "SOUL.md", persona)
+        if profile_id == "general":
+            _write_general_delegation_skill(profile_dir)
         memory_settings = _profile_memory(profile_id, memory_doc, profiles_doc)
         _write_memory_assets(profile_dir, memory_settings)
         enabled = set(config["plugins"]["enabled"])
