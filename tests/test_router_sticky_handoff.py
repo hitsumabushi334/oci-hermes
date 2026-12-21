@@ -194,6 +194,38 @@ def test_decide_domain_change_switches_to_calendar() -> None:
     assert decision.reason == "domain_change"
 
 
+@pytest.mark.parametrize(
+    "message,target,current",
+    [
+        ("明日の面接の時間は?", "calendar", None),
+        ("明日のホテルのチェックインの時間は？", "calendar", "general"),
+        ("今日の東京の天気を調べて", "researcher", "general"),
+        ("明日の予定と東京の天気を教えて", "general", None),
+        ("東京の天気を調べてPDFファイルにまとめて", "general", "researcher"),
+        ("こんにちは", "general", None),
+    ],
+)
+def test_general_first_routing_policy_examples(message, target, current):
+    config = load_router_config()
+
+    class Classifier:
+        def classify_route(self, *, state, candidates, instructions, domain_change_instructions):
+            assert state == message
+            assert "明日の面接の時間は?" in instructions
+            assert "明日のホテルのチェックインの時間は？" in instructions
+            assert "今日の東京の天気を調べて" in instructions
+            assert "複数領域を一度に尋ねる依頼は general" in instructions
+            assert "ファイル・文書などの成果物" in instructions
+            assert "予約済みイベント" in candidates["calendar"]
+            if current:
+                assert "本人の予定・予約の日時" in domain_change_instructions
+            other = current if current and current != target else ("calendar" if target == "general" else "general")
+            return ClassifierAnswer(probabilities={target: 0.85, other: 0.15})
+
+    assert config.initial_threshold == config.switch_threshold == 0.8
+    assert decide(message, client=Classifier(), config=config, current_target=current).target == target
+
+
 @pytest.mark.parametrize("error", [RuntimeError("down"), TimeoutError("slow")])
 def test_classifier_failure_keeps_current_target(error) -> None:
     jev = _Jev({}, error=error)
