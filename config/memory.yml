@@ -44,3 +44,12 @@ auto_capture_max_classification: INTERNAL
 excluded_profiles:
   - discussion_moa
   - reviewer
+
+# Opt-in via SHARED_WIKI_URL. Add authenticated sender IDs as quoted strings.
+shared_wiki:
+  profiles:
+    - general
+    - worker
+  owner_identities: {}
+  # owner_identities:
+  #   discord: ["123456789012345678"]

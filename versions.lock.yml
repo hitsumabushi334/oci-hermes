@@ -1,10 +1,10 @@
 lock_version: 1
-observed_on: "2026-10-23"
+observed_on: "2026-12-19"
 
 hermes:
-  version: "0.22.4"
+  version: "1.0.0"
   release: "2026.9.24"
-  commit: 4d04303818b61bf3aa09278af48356315515965b
+  commit: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
   source: https://github.com/NousResearch/hermes-agent
   update_gate: canary_contract_suite
 
@@ -32,7 +32,7 @@ opencli:
   update_gate: canary_contract_suite
 
 opencodex:
-  version: "2.9.1"
+  version: "2.100.29"
   package: "@bitkyc08/opencodex"
   binary: ocx
   install_prefix: /opt/opencodex

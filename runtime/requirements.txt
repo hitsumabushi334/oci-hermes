@@ -1,3 +1,5 @@
 PyYAML>=6.0
 google-auth[requests]>=2.37
 typesafe-sdk>=0.1.0
+google-genai>=3.2
+jsonschema>=4.23.0

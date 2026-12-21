@@ -2,6 +2,7 @@ schema_version: 3.0.0
 toolset_catalog:
   clarify:
     kind: hermes_builtin
+  # Hermes uses the existing memory toolset to expose external provider tools.
   memory:
     kind: hermes_builtin
   session_search:
@@ -62,6 +63,13 @@ toolset_catalog:
     - artifact_resolve
     roots:
     - /var/lib/hermes-secretary/artifacts
+  secretary_general_artifacts:
+    kind: hermes_plugin
+    plugin: secretary_artifacts
+    only_profiles: [general]
+    tool_names:
+    - create_text_artifact
+    - run_general_python_sandbox
   secretary_librarian:
     kind: hermes_plugin
     plugin: secretary_librarian
@@ -73,13 +81,13 @@ toolset_catalog:
   secretary_pi:
     kind: hermes_plugin
     plugin: secretary_pi
-  secretary_persona:
-    kind: hermes_plugin
-    plugin: secretary_persona
-    tool_name: persona_render
   secretary_router:
     kind: hermes_plugin
     plugin: secretary_router
+  secretary_escalation:
+    kind: hermes_plugin
+    plugin: secretary_escalation
+    only_profiles: [worker, calendar, mail, researcher, discussion, analysis, librarian, briefing]
   # Reviewer-only fixed-argv `gh` tools (PR view/diff, comment review post).
   # PR text is attacker-controlled, so the reviewer gets no shell.
   secretary_github_review:
@@ -106,6 +114,7 @@ profile_toolsets:
     - secretary_reference_read
     - web
     - code_execution
+    - secretary_general_artifacts
     disabled_tools:
     - terminal
     - file
@@ -120,6 +129,7 @@ profile_toolsets:
     - shared-reference-read
   worker:
     allow:
+    - secretary_escalation
     - clarify
     - memory
     - session_search
@@ -143,6 +153,7 @@ profile_toolsets:
     - kanban
   calendar:
     allow:
+    - secretary_escalation
     - clarify
     - secretary_current_datetime
     - secretary_calendar
@@ -161,6 +172,7 @@ profile_toolsets:
     - google-calendar
   mail:
     allow:
+    - secretary_escalation
     - clarify
     - secretary_current_datetime
     - secretary_mail
@@ -180,6 +192,7 @@ profile_toolsets:
     - gmail
   researcher:
     allow:
+    - secretary_escalation
     - secretary_current_datetime
     - web
     - secretary_research_browser
@@ -200,6 +213,7 @@ profile_toolsets:
     credential_scopes: []
   discussion:
     allow:
+    - secretary_escalation
     - clarify
     - secretary_current_datetime
     - secretary_bridge
@@ -251,6 +265,7 @@ profile_toolsets:
     skills: []
   analysis:
     allow:
+    - secretary_escalation
     - secretary_current_datetime
     - code_execution
     - secretary_artifact_workspace
@@ -268,6 +283,7 @@ profile_toolsets:
     - artifact-store
   librarian:
     allow:
+    - secretary_escalation
     - secretary_current_datetime
     - secretary_librarian
     - secretary_reference_read
@@ -289,11 +305,11 @@ profile_toolsets:
     - shared-reference-note
   briefing:
     allow:
+    - secretary_escalation
     - secretary_current_datetime
     - secretary_bridge
     - secretary_reference_read
     - secretary_delivery
-    - secretary_persona
     disabled_tools:
     - terminal
     - file

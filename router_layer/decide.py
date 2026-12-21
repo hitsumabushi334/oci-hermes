@@ -5,6 +5,7 @@ import math
 import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping, Protocol
 
 from .client import ClassifierAnswer
@@ -14,9 +15,9 @@ logger = logging.getLogger("oci_hermes.router")
 
 # A hung classifier call cannot be interrupted, only abandoned.  All calls share
 # one small pool, and a call is refused while every slot is still busy, so an
-# unresponsive Jev endpoint cannot grow threads or connections without bound.
+# unresponsive provider cannot grow threads or connections without bound.
 _MAX_IN_FLIGHT = 2
-_POOL = ThreadPoolExecutor(max_workers=_MAX_IN_FLIGHT, thread_name_prefix="jev-router")
+_POOL = ThreadPoolExecutor(max_workers=_MAX_IN_FLIGHT, thread_name_prefix="route-classifier")
 _SLOTS = threading.BoundedSemaphore(_MAX_IN_FLIGHT)
 # Jev choice probabilities are one distribution over the candidates.  Accept
 # rounding error only; anything further off is not a usable distribution.
@@ -43,14 +44,20 @@ class _Classifier(Protocol):
     ) -> Mapping[str, float]: ...
 
 
-def _build_state(message: str, conversation_context: str | None) -> str:
+def _build_state(
+    message: str, conversation_context: str | None, supplement: str | None = None
+) -> str:
     """Past turns and the current request in separate sections, never both in one."""
-    if not isinstance(conversation_context, str) or not conversation_context.strip():
+    context = conversation_context.strip() if isinstance(conversation_context, str) else ""
+    if not context and not supplement:
         return str(message)
-    return (
-        f"Recent conversation:\n{conversation_context.strip()}\n"
-        f"Current user request:\n{message}"
-    )
+    sections = []
+    if context:
+        sections.append(f"Recent conversation:\n{context}")
+    if supplement:
+        sections.append(f"Prior dialog state (latest user request takes precedence):\n{supplement}")
+    sections.append(f"Current user request:\n{message}")
+    return "\n".join(sections)
 
 
 def _unit_interval(value: Any) -> float | None:
@@ -127,7 +134,7 @@ def _fallback(
 
 
 def _classify(
-    client: Any, state: str, cfg: RouterConfig, current_target: str | None
+    client: Any, state: str, cfg: RouterConfig, current_target: str | None, image_paths: tuple[Path, ...]
 ) -> ClassifierAnswer:
     domain_instructions = None
     if current_target is not None:
@@ -136,11 +143,13 @@ def _classify(
         )
     route = getattr(client, "classify_route", None)
     if callable(route):
+        media = {"image_paths": image_paths} if image_paths else {}
         return route(
             state=state,
             candidates=cfg.candidates,
             instructions=cfg.instructions,
             domain_change_instructions=domain_instructions,
+            **media,
         )
     # Choice-only classifiers: no domain-change signal, only the switch threshold.
     raw = client.classify(state=state, candidates=cfg.candidates, instructions=cfg.instructions)
@@ -154,17 +163,19 @@ def decide(
     config: RouterConfig | None = None,
     conversation_context: str | None = None,
     current_target: str | None = None,
+    supplement: str | None = None,
+    image_paths: tuple[Path, ...] = (),
 ) -> RoutingDecision:
     """``conversation_context`` is the bounded past of the thread, without ``message``."""
     cfg = config or load_router_config()
-    state = _build_state(message, conversation_context)
+    state = _build_state(message, conversation_context, supplement)
 
     if not _SLOTS.acquire(blocking=False):
         return _fallback(cfg, "busy", current_target=current_target)
 
     def _call() -> Any:
         try:
-            return _classify(client, state, cfg, current_target)
+            return _classify(client, state, cfg, current_target, image_paths)
         finally:
             _SLOTS.release()
 

@@ -7,10 +7,21 @@ SYSTEMD = ROOT / "deployment" / "systemd"
 OCI_UNIT = ROOT / "deployment" / "oci" / "hermes-secretary-minimal.service"
 
 HERMES_COMPATIBILITY = {
-    "hermes_version": "0.22.4",
+    "hermes_version": "1.0.0",
     "hermes_release": "2026.9.24",
-    "hermes_commit": "4d04303818b61bf3aa09278af48356315515965b",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
 }
+
+
+def test_oci_installer_renders_service_user_writable_home_without_root() -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    renders = [line.strip() for line in install.splitlines() if "-m runtime.config --output" in line]
+    assert renders == [
+        'runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"'
+    ]
+    assert install.index('chown -R hermes:hermes "${HERMES_HOME}"') < install.index(renders[0])
+    smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
+    assert [line.strip() for line in smoke.splitlines() if "-m runtime.config --output" in line] == renders
 
 
 def test_all_primary_units_apply_baseline_hardening() -> None:

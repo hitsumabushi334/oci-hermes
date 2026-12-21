@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -8,11 +9,20 @@ import yaml
 
 DESIGN_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG_PATH = DESIGN_ROOT / "config" / "router.yml"
+DEMO_PROFILES = ("general", "calendar", "researcher")
 DEFAULT_DOMAIN_CHANGE_INSTRUCTIONS = (
     "直前の担当は「{current}」（{description}）。"
     "最新の依頼は、この担当の能力範囲を明確に離れ、別の担当の能力を必要とするか"
 )
 DEFAULT_STATE_TTL_SECONDS = 604800
+_PROVIDER_DEFAULTS = {
+    "gemini": ("gemini-decision-2", "GEMINI_API_KEY"),
+    "typesafe": ("jev-latest", "TYPESAFE_API_KEY"),
+}
+
+
+def demo_enabled() -> bool:
+    return os.getenv("HERMES_INTERVIEW_DEMO") == "1"
 
 
 @dataclass(frozen=True)
@@ -35,6 +45,7 @@ class RouterConfig:
     handoff_max_chars: int = 6000
     # Persisted sticky-routing metadata older than this is ignored and purged.
     state_ttl_seconds: int = DEFAULT_STATE_TTL_SECONDS
+    provider: str = "gemini"
 
     @property
     def initial_threshold(self) -> float:
@@ -53,10 +64,17 @@ def load_router_config(path: str | Path | None = None) -> RouterConfig:
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, Mapping):
         raise ValueError("router config must be a mapping")
+    legacy_jev = str(raw.get("model", "")).startswith("jev-") or raw.get("api_key_env") == "TYPESAFE_API_KEY"
+    provider = raw.get("provider", "typesafe" if legacy_jev else "gemini")
+    if not isinstance(provider, str) or provider not in _PROVIDER_DEFAULTS:
+        raise ValueError("router provider must be gemini or typesafe")
+    default_model, default_key = _PROVIDER_DEFAULTS[provider]
     candidates_raw = raw.get("candidates") or {}
     if not isinstance(candidates_raw, Mapping):
         raise ValueError("router candidates must be a mapping")
     candidates = {str(k): str(v) for k, v in candidates_raw.items()}
+    if path is None and demo_enabled():
+        candidates = {profile: candidates[profile] for profile in DEMO_PROFILES if profile in candidates}
     timeout = float(raw.get("timeout_seconds", 3.0))
     if not (0 < timeout <= 3.0):
         raise ValueError("timeout_seconds must be in (0, 3.0]")
@@ -78,8 +96,8 @@ def load_router_config(path: str | Path | None = None) -> RouterConfig:
     if isinstance(state_ttl, bool) or not isinstance(state_ttl, int) or state_ttl <= 0:
         raise ValueError("state.ttl_seconds must be a positive integer")
     return RouterConfig(
-        model=str(raw.get("model", "jev-latest")),
-        api_key_env=str(raw.get("api_key_env", "TYPESAFE_API_KEY")),
+        model=str(raw.get("model", default_model)),
+        api_key_env=str(raw.get("api_key_env", default_key)),
         threshold=initial_threshold,
         timeout_seconds=timeout,
         history_messages=history_messages,
@@ -96,4 +114,5 @@ def load_router_config(path: str | Path | None = None) -> RouterConfig:
         handoff_max_messages=handoff_max_messages,
         handoff_max_chars=handoff_max_chars,
         state_ttl_seconds=state_ttl,
+        provider=provider,
     )

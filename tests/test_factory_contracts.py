@@ -76,6 +76,7 @@ def test_capability_catalog_uses_hermes_entries_not_forbidden_sidecars() -> None
         "secretary_research_browser",
         "secretary_attachment_read",
         "secretary_artifact_workspace",
+        "secretary_general_artifacts",
         "secretary_delivery",
     }
     assert native_capabilities <= catalog.keys()

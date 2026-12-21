@@ -31,9 +31,9 @@ CALLER_IDS: set[str] = set()
 CALLER_KINDS = frozenset({"routing_layer"})
 EXPECTED_ROLES = frozenset({"orchestrator", "specialist", "moa", "gateway", "admin", "developer"})
 EXPECTED_HERMES_PIN = {
-    "version": "0.22.4",
+    "version": "1.0.0",
     "release": "2026.9.24",
-    "commit": "4d04303818b61bf3aa09278af48356315515965b",
+    "commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
 }
 FORBIDDEN_PROFILE_FIELDS = frozenset(
     {
@@ -47,7 +47,9 @@ FORBIDDEN_PROFILE_FIELDS = frozenset(
         "profile.invoke",
     }
 )
-ALLOWED_MODEL_PROVIDERS = frozenset({"cursor", "opencodex"})
+CLAUDE_DIRECTSDK_PROVIDER = "claude-subscription-directsdk-experimental"
+ALLOWED_MODEL_PROVIDERS = frozenset({"cursor", "opencodex", "opencode-go", CLAUDE_DIRECTSDK_PROVIDER})
+MODEL_PROVIDER_SET = "{" + ", ".join(sorted(ALLOWED_MODEL_PROVIDERS)) + "}"
 PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 TEMPORAL_TOOL = "secretary_current_datetime"
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -155,6 +157,9 @@ def _validate_string_list(value: Any, path: str, errors: list[str]) -> list[str]
 def validate_profiles(
     root: Path, profiles_doc: dict[str, Any], errors: list[str]
 ) -> set[str]:
+    persona = root / "profiles" / "persona.md"
+    if not persona.is_file() or not persona.read_text(encoding="utf-8").strip():
+        add_error(errors, "profiles/persona.md", "must be a non-empty shared persona")
     _reject_forbidden_fields(profiles_doc, "config/profiles.yml", errors)
     if profiles_doc.get("registry_version") != 3:
         add_error(errors, "config/profiles.yml.registry_version", "must equal 3")
@@ -169,7 +174,7 @@ def validate_profiles(
         add_error(
             errors,
             "config/profiles.yml.profile_defaults.allowed_model_providers",
-            "must equal exactly {cursor, opencodex}",
+            f"must equal exactly {MODEL_PROVIDER_SET}",
         )
 
     if "api" in profiles_doc:
@@ -226,7 +231,7 @@ def validate_profiles(
                 add_error(
                     errors,
                     f"profiles.{profile_id}.allowed_model_providers",
-                    "must equal exactly {cursor, opencodex}",
+                    f"must equal exactly {MODEL_PROVIDER_SET}",
                 )
         for field in ("allowed_capabilities", "allowed_initiators", "allowed_targets"):
             values = _validate_string_list(profile.get(field), f"profiles.{profile_id}.{field}", errors)
@@ -587,7 +592,7 @@ def validate_models(
         add_error(
             errors,
             "config/models.yml.providers",
-            "must define exactly {cursor, opencodex}",
+            f"must define exactly {MODEL_PROVIDER_SET}",
         )
 
     cursor_value = providers.get("cursor", {})
@@ -631,6 +636,52 @@ def validate_models(
                 f"config/models.yml.providers.opencodex.{field}",
                 f"must equal {expected!r}",
             )
+
+    opencode_go_value = providers.get("opencode-go", {})
+    opencode_go = opencode_go_value if isinstance(opencode_go_value, dict) else {}
+    opencode_go_contract = {
+        "type": "hermes_builtin",
+        "enabled": True,
+        "base_url": "https://opencode.ai/zen/go/v1",
+        "api_mode": "chat_completions",
+        "api_key_env": "OPENCODE_GO_API_KEY",
+        "auth_type": "api_key",
+        "supports_vision": False,
+        "supports_native_tools": True,
+    }
+    for field, expected in opencode_go_contract.items():
+        if opencode_go.get(field) != expected:
+            add_error(
+                errors,
+                f"config/models.yml.providers.opencode-go.{field}",
+                f"must equal {expected!r}",
+            )
+
+    claude_value = providers.get(CLAUDE_DIRECTSDK_PROVIDER, {})
+    claude = claude_value if isinstance(claude_value, dict) else {}
+    claude_contract = {
+        "type": "hermes_model_provider_plugin",
+        "plugin_name": CLAUDE_DIRECTSDK_PROVIDER,
+        "enabled": True,
+        "api_mode": "chat_completions",
+        "base_url": f"process://{CLAUDE_DIRECTSDK_PROVIDER}",
+        "auth_type": "external_process",
+        "supports_vision": False,
+        "supports_native_tools": True,
+    }
+    for field, expected in claude_contract.items():
+        if claude.get(field) != expected:
+            add_error(
+                errors,
+                f"config/models.yml.providers.{CLAUDE_DIRECTSDK_PROVIDER}.{field}",
+                f"must equal {expected!r}",
+            )
+    if "api_key_env" in claude:
+        add_error(
+            errors,
+            f"config/models.yml.providers.{CLAUDE_DIRECTSDK_PROVIDER}.api_key_env",
+            "Claude Code subscription auth must not use an API key",
+        )
 
     composer_alias = "cursor-model-composer-2-5@1"
     composer = aliases.get(composer_alias, {})
@@ -934,6 +985,25 @@ def validate_toolsets(
         add_error(errors, "config/toolsets.yml.toolset_catalog.secretary_bridge", "must use secretary_bridge plugin")
     if not isinstance(bridge, dict) or bridge.get("tool_name") != "message_specialist":
         add_error(errors, "config/toolsets.yml.toolset_catalog.secretary_bridge", "must expose message_specialist")
+    general_artifacts = catalog_map.get("secretary_general_artifacts")
+    if not isinstance(general_artifacts, dict) or general_artifacts.get("only_profiles") != ["general"]:
+        add_error(
+            errors,
+            "config/toolsets.yml.toolset_catalog.secretary_general_artifacts.only_profiles",
+            "must equal [general]",
+        )
+    for toolset_id, entry in catalog_map.items():
+        if not isinstance(entry, dict) or "only_profiles" not in entry:
+            continue
+        only_profiles = entry["only_profiles"]
+        if not isinstance(only_profiles, list) or not all(
+            isinstance(profile, str) and profile in profile_ids for profile in only_profiles
+        ):
+            add_error(
+                errors,
+                f"config/toolsets.yml.toolset_catalog.{toolset_id}.only_profiles",
+                "must be a list of registered profile IDs",
+            )
     _reject_forbidden_fields(toolsets_doc, "config/toolsets.yml", errors)
     catalog = set(catalog_map)
     policies_value = toolsets_doc.get("profile_toolsets", {})
@@ -974,6 +1044,15 @@ def validate_toolsets(
         unknown = allowed - catalog
         if unknown:
             add_error(errors, f"profile_toolsets.{profile_id}.allow", f"unknown toolsets: {sorted(unknown)}")
+        for toolset_id in sorted(allowed & catalog):
+            entry = catalog_map[toolset_id]
+            only_profiles = entry.get("only_profiles") if isinstance(entry, dict) else None
+            if isinstance(only_profiles, list) and profile_id not in only_profiles:
+                add_error(
+                    errors,
+                    f"profile_toolsets.{profile_id}.allow",
+                    f"cannot include {toolset_id}: not permitted by only_profiles",
+                )
         overlap = allowed & disabled
         if overlap:
             add_error(errors, f"profile_toolsets.{profile_id}", f"allowed tools are also disabled: {sorted(overlap)}")

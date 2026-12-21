@@ -7,6 +7,7 @@ dependencies = [
     "basedpyright>=1.39.9",
     "typesafe-sdk>=0.1.0",
     "google-auth[requests]>=2.37",
+    "google-genai>=3.2",
     "jsonschema>=4.23.0",
     "ruff>=0.16.0",
     "tzdata>=2024.1",
@@ -16,7 +17,7 @@ dependencies = [
 dev = [
   "basedpyright>=1.39.9",
   "debugpy>=1.8.21",
-  # Same pin as Hermes 0.22.4; secretary_secrets builds its /secret modal with it.
+  # Same pin as Hermes 1.0.0; secretary_secrets builds its /secret modal with it.
   "discord.py==2.7.1",
   "pyright>=1.1.411",
   "pytest>=9.1,<10",

@@ -1,37 +1,31 @@
-"""Resolve the calling Hermes profile from tagged 0.22.4 dispatch context.
+"""Resolve the calling Hermes profile from tagged 1.0.0 dispatch context.
 
-Evidence: ``NousResearch/hermes-agent`` tag ``v0.22.4``
-(commit ``4d04303818b61bf3aa09278af48356315515965b``), fetched 2026-10-23.
+Evidence: ``NousResearch/hermes-agent`` tag ``v1.0.0``
+(commit ``2e0157dd930767521e3f9ed1a7f61a7b59a0576d``).
 
-Handler kwargs (only these two are profile-dispatch identity; ``execute_code``
-and other tools also receive non-identity ``enabled_tools`` / ``user_task``):
+Profile-dispatch identity uses ``task_id`` and ``session_id``:
 
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/model_tools.py#L827
-  ``dispatch_kwargs = {"task_id": ids.task_id, "session_id": ids.session_id}``
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/model_tools.py#L839
-  ``registry.dispatch(..., **dispatch_kwargs)``
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/tools/registry.py#L960-L962
+* https://github.com/NousResearch/hermes-agent/blob/v1.0.0/tools/calls.py#L309-L354
+  ``_execute_tool`` passes dispatch kwargs to ``registry.dispatch``
+* https://github.com/NousResearch/hermes-agent/blob/v1.0.0/tools/registry.py#L1028-L1035
   ``entry.handler(args, **kwargs)``
 
 ContextVar home override (no ``os.environ``):
 
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/hermes_constants.py#L18
-  ``_HERMES_HOME_OVERRIDE`` ContextVar
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/hermes_constants.py#L26-L32
+* https://github.com/NousResearch/hermes-agent/blob/v1.0.0/hermes_constants.py#L31-L37
   ``set_hermes_home_override`` "Deliberately does not mutate os.environ"
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/hermes_constants.py#L40-L42
-  ``get_hermes_home_override`` reads that ContextVar only
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/hermes_constants.py#L355-L378
+* https://github.com/NousResearch/hermes-agent/blob/v1.0.0/hermes_constants.py#L56
+  ``get_hermes_home_override`` reads the context-local runtime scope
+* https://github.com/NousResearch/hermes-agent/blob/v1.0.0/hermes_constants.py#L376
   ``profile_name_for_home`` maps the path to a profile id (the root home maps to ``default``)
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/tools/registry.py#L298
-  ``check_fn_cache_scope`` keys multiplex identity on ``get_hermes_home_override`` (0.22.4 no
-  longer calls ``profile_name_for_home`` there)
+* https://github.com/NousResearch/hermes-agent/blob/v1.0.0/tools/registry.py#L279-L291
+  ``check_fn_cache_scope`` keys multiplex identity on ``get_hermes_home_override``
 
 Rejected as authorization (os.environ fallback):
 
-* https://github.com/NousResearch/hermes-agent/blob/v0.22.4/gateway/session_context.py#L191-L197
+* https://github.com/NousResearch/hermes-agent/blob/v1.0.0/gateway/session_context.py#L252-L257
   ``get_session_env``: ContextVar if set, else ``os.getenv``
-* ``HERMES_SESSION_PROFILE`` is in that module's var map (line 45) but is not used here.
+* The General root-gateway check uses only ``bound_session_env``, which has no env fallback.
 
 ``HERMES_PROFILE`` / ``HERMES_BOT_NAME`` are never authorization sources.
 Missing dispatch ids, missing home override, or profile id ``default`` is deny.
@@ -108,3 +102,26 @@ def resolve_caller_profile(
             "caller profile could not be resolved from Hermes session context"
         )
     return caller
+
+
+def is_root_general_turn(session_id: str) -> bool:
+    """Identify an authenticated turn in this deployment's General root gateway."""
+    if not session_id:
+        return False
+    try:
+        from gateway.session_context import (
+            bound_session_env,  # pyright: ignore[reportMissingImports]
+        )
+        from hermes_constants import (  # pyright: ignore[reportMissingImports]
+            get_hermes_home,
+            profile_name_for_home,
+        )
+    except ImportError:
+        return False
+    return (
+        profile_name_for_home(get_hermes_home()) == "default"
+        and bound_session_env("HERMES_SESSION_PROFILE") in ("", "default", "general")
+        and bool(bound_session_env("HERMES_SESSION_PLATFORM"))
+        and bound_session_env("HERMES_SESSION_ID") == session_id
+        and bool(bound_session_env("HERMES_SESSION_ACTOR_ID"))
+    )

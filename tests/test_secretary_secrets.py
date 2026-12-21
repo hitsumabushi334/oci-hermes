@@ -409,7 +409,7 @@ class _Harness:
 
         self.plugin.register(
             SimpleNamespace(
-                register_hook=lambda name, cb: hooks.setdefault(name, []).append(cb),
+                register_hook=lambda name, cb, **options: hooks.setdefault(name, []).append(cb),
                 register_tool=register_tool,
                 register_platform_handler=lambda platform, factory: self.platform_handlers.setdefault(
                     platform, []
@@ -497,7 +497,7 @@ class _Channel:
 
 
 class _DiscordAdapter:
-    """Shape of the Hermes 0.22.4 Discord adapter the default outbox relies on."""
+    """Shape of the Hermes 1.0.0 Discord adapter the default outbox relies on."""
 
     def __init__(self, starter_author) -> None:
         self.me = SimpleNamespace(id=42)

@@ -2,7 +2,7 @@
 
 ## 文書境界
 
-本設計は Hermes 0.22.4（release `2026.9.24`、commit `4d04303818b61bf3aa09278af48356315515965b`）を実行正本とする。oci-hermes は Policy / Governance / Approval / Domain tools / Cross-Bot Resource Identity / Audit / Security の層であり、Hermes の Agent Loop、session、memory、Bot Chat、delegation、Kanban、Cron、Gateway、peer を再実装しない。
+本設計は Hermes 1.0.0（release `2026.9.24`、commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`）を実行正本とする。oci-hermes は Policy / Governance / Approval / Domain tools / Cross-Bot Resource Identity / Audit / Security の層であり、Hermes の Agent Loop、session、memory、Bot Chat、delegation、Kanban、Cron、Gateway、peer を再実装しない。
 
 ## 実行トポロジ
 
@@ -42,7 +42,7 @@ Discord specialist bridge は補助経路であり、新しい agent runtime で
 
 ## Hermes と oci-hermes の境界
 
-| 領域 | Hermes 0.22.4 | oci-hermes |
+| 領域 | Hermes 1.0.0 | oci-hermes |
 |---|---|---|
 | Agent execution | Agent Loop、Bot Mode、Bot Chat | 実行を作らず policy を検証 |
 | Profile | Profile = Bot、SOUL、session、memory、`.env` | role、capability ceiling、caller/target policy |
@@ -76,9 +76,9 @@ Route は Hermes Multiplex Gateway の標準 specificity（thread、channel、gu
 
 ## Router 層（Jev）
 
-Hermes 0.22.4 の `post_gateway_admission` は `{"action": "handled"}` で投稿を消費するか、何も返さず General の通常処理に任せるかのどちらかだけができる。Profile はフックより前に静的 route で決まるため、Hermes の機構では別 Profile へ振り替えられない（Hermes issue #72942 の route action が入れば置き換える）。Router 層はこの制約の中で、判定、呼び出し、投稿の3つだけを行う。session と memory は Hermes が持つ。
+Hermes 1.0.0 の `post_gateway_admission` は `{"action": "handled"}` で投稿を消費するか、何も返さず General の通常処理に任せるかのどちらかだけができる。Profile はフックより前に静的 route で決まるため、Hermes の機構では別 Profile へ振り替えられない（Hermes issue #72942 の route action が入れば置き換える）。Router 層はこの制約の中で、判定、呼び出し、投稿の3つだけを行う。session と memory は Hermes が持つ。
 
-1. Hermes 0.22.4 は `post_gateway_admission` を、認可、Bot の受け入れ、pause、clarify の割り込み、実行中 session の lane、slash command の処理がすべて済んだあと、承認済みの投稿ごとに一度だけ呼ぶ。再起動後の replay では再発火しない。そのため `secretary_router` に独自の認可、Bot、pause、slash command の判定はなく、`source.profile` が `general` で本文が空でない投稿だけを扱う。
+1. Hermes 1.0.0 は `post_gateway_admission` を、認可、Bot の受け入れ、pause、clarify の割り込み、実行中 session の lane、slash command の処理がすべて済んだあと、承認済みの投稿ごとに一度だけ呼ぶ。再起動後の replay では再発火しない。そのため `secretary_router` に独自の認可、Bot、pause、slash command の判定はなく、`source.profile` が `general` で本文が空でない投稿だけを扱う。
 2. `router_layer` が TypeSafe AI の Jev（`jev-latest`）で `config/router.yml` の候補から担当を選ぶ。同じスレッドの会話スナップショット（次節の transcript から決定的に作る、ユーザーと Assistant の直近ターン）を `Recent conversation:` として、現在の投稿を `Current user request:` として分けて判定に渡す。現在の投稿はスナップショットに入れない。`history_messages` は使われなくなった旧設定で、読み込みだけ残す。Jev の choice の確率は候補全体で合計がほぼ 1 になる一つの分布として扱う。有限で 0〜1、既知の候補だけ、合計が 1 から 0.02 以内でなければ不正な応答とする。
 3. 担当は Hermes の session（platform, chat_id, session_key）ごとに固定する（sticky routing、次節）。General チャンネルから作られたスレッドは、Hermes の Profile route が `parent_chat_id` で親チャンネルの route に一致するため（`gateway/profile_routing.py`）、スレッド内でも General として Router を通る。参加者ごとの分離は Hermes の `session_key` がそのまま決める。General も担当の一つとして扱う。General が担当なら dispatch せず、Hermes の通常処理に任せる。
 4. 担当が専門 Profile なら、`router` が対象へ CONFIDENTIAL で送れることを policy で確かめてから handled を返す。送れない対象では handled を返さない。固定中の担当が policy で拒否されたら、スレッドの担当を未決定に戻して General が処理する。`ops` と `bot_admin` は上限が INTERNAL のため候補に含めず、General 経由で扱う。
@@ -154,7 +154,7 @@ System Prompt、Tool の一覧と順序、MCP、Skill、Profile の Toolset、mo
 | Handoff | 切り替え時だけ送る上限付きの受け渡し文脈 |
 | Shared Reference Registry | Cross-Bot Resource Identity 専用。会話履歴は保存しない |
 
-Routing State と transcript（Jev の判定と handoff に使う直近ターン）は、Router プロセスのメモリに置く（最大 512 スレッド、古いものから忘れる）。Hermes 0.22.4 には、このフックから安全に書ける session metadata の公開 API がない。`hermes send` は投稿を General の session へ mirror しない。`gateway.mirror.mirror_to_session` は state.db の SQLite へ直接書く内部関数である。このため Hermes の state.db には書かない。代わりに Routing State（担当メタデータだけ。本文は含めない）を Router 専用の SQLite `$HERMES_HOME/secretary_router/state.db`（`SECRETARY_ROUTER_STATE_DB` で変更可、gateway ユーザー所有）へ書き込み、再起動後も `state_ttl_seconds`（既定 7 日、最大 4096 スレッド）の間は担当の固定を復元する。読めない・スキーマが違うファイルは `state.db.corrupt-<ts>` へ退避して作り直す。ファイルを消すと全スレッドの担当がリセットされる。handoff 用の直近ターンは再起動で消える。`HERMES_HOME` が無い・DB が使えない場合はプロセス内だけで保持する。
+Routing State と transcript（Jev の判定と handoff に使う直近ターン）は、Router プロセスのメモリに置く（最大 512 スレッド、古いものから忘れる）。Hermes 1.0.0 には、このフックから安全に書ける session metadata の公開 API がない。`hermes send` は投稿を General の session へ mirror しない。`gateway.mirror.mirror_to_session` は state.db の SQLite へ直接書く内部関数である。このため Hermes の state.db には書かない。代わりに Routing State（担当メタデータだけ。本文は含めない）を Router 専用の SQLite `$HERMES_HOME/secretary_router/state.db`（`SECRETARY_ROUTER_STATE_DB` で変更可、gateway ユーザー所有）へ書き込み、再起動後も `state_ttl_seconds`（既定 7 日、最大 4096 スレッド）の間は担当の固定を復元する。読めない・スキーマが違うファイルは `state.db.corrupt-<ts>` へ退避して作り直す。ファイルを消すと全スレッドの担当がリセットされる。handoff 用の直近ターンは再起動で消える。`HERMES_HOME` が無い・DB が使えない場合はプロセス内だけで保持する。
 
 ## Persona
 
@@ -226,14 +226,15 @@ flowchart LR
 - 紐付け解除は既定でチャンネルを消さず、`archive-` を付けて改名し、`@everyone` の送信を禁止する。
 - applier が書いたファイルは `/opt/hermes-secretary/.registry-managed` に記録する。`install.sh` はこれらを上書きしない（`REGISTRY_RESET=1` のときだけ上書きする）。
 - Discord のルートは `gateway.env` の `DISCORD_*_CHANNEL_ID` を既定とし、`config/discord-routes.yml` の同名の項目が上書きする。
-- Hermes 0.22.4 の `discord_admin` にはチャンネルの作成・削除がないため、チャンネル操作は oci-hermes の型付きラッパーから Discord REST API を直接呼ぶ。Bot には「チャンネルの管理」権限が必要になる。
+- Hermes 1.0.0 の `discord_admin` にはチャンネルの作成・削除がないため、チャンネル操作は oci-hermes の型付きラッパーから Discord REST API を直接呼ぶ。Bot には「チャンネルの管理」権限が必要になる。
 
 ## 正本と保存境界
 
 | 情報 | 正本 | oci-hermes が保存する最小情報 |
 |---|---|---|
 | Conversation / Session / Bot Chat | Hermes session/state.db | audit correlation と snapshot hash のみ |
-| Long-term Memory | Profile 別 Hermes memory | なし |
+| Profile 運用メモ | Profile 別 Hermes `MEMORY.md` | なし |
+| 共有ユーザー長期記憶 | 独立 LLM Wiki（現在の記憶・出典・忘却の正本） | Wiki 有効 Profile の `shared-wiki` Provider と共通 Skill |
 | Profile / Toolset / MCP / Skill | Hermes profile config + policy expectations | policy version、approval、inventory |
 | Calendar Event | Google Calendar | resource ID、classification、最小表示 snapshot |
 | Gmail Draft / Thread | Gmail | ID、件名等の最小 identity |
@@ -272,7 +273,7 @@ flowchart LR
 
 ## バージョン境界
 
-Hermes と oci-hermes plugin/policy は version set として昇格する。Version set は Hermes `0.22.4` / release `2026.9.24` / commit `4d04303818b61bf3aa09278af48356315515965b`、OCI policy hash、plugin bundle hash、model aliases、runtime capability inventory を含む。
+Hermes と oci-hermes plugin/policy は version set として昇格する。Version set は Hermes `1.0.0` / release `2026.9.24` / commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`、OCI policy hash、plugin bundle hash、model aliases、runtime capability inventory を含む。
 
 昇格前に次を staging で確認する。
 

@@ -1,4 +1,4 @@
-"""Discord `/secret` slash command and its modals (discord.py 2.7.1, the Hermes 0.22.4 pin).
+"""Discord `/secret` slash command and its modals (discord.py 2.7.1, the Hermes 1.0.0 pin).
 
 A modal submit is an interaction, not a message: it is never stored in a session,
 backfilled, edited, or passed to message hooks, and its reply is ephemeral.

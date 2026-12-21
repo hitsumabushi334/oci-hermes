@@ -1,4 +1,4 @@
-"""Discord secret injection (Hermes 0.22.4).
+"""Discord secret injection (Hermes 1.0.0).
 
 Values are typed into the `/secret` modal: an interaction, never a message, so they
 never reach sessions, history or the LLM. Typed text that looks like a secret command

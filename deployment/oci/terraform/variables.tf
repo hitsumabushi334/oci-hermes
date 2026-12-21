@@ -64,13 +64,19 @@ variable "subnet_cidr" {
 variable "ocpus" {
   type        = number
   description = "A1 Flex OCPUs."
-  default     = 2
+  default     = 1
 }
 
 variable "memory_in_gbs" {
   type        = number
   description = "A1 Flex memory in GB."
-  default     = 12
+  default     = 6
+}
+
+variable "wiki_subnet_cidr" {
+  type        = string
+  description = "Private Wiki subnet CIDR (inside vcn_cidr, disjoint from subnet_cidr)."
+  default     = "10.42.20.0/24"
 }
 
 variable "boot_volume_size_in_gbs" {

@@ -1,13 +1,15 @@
 registry_version: 3
 schema_version: 3.0.0
 hermes:
-  version: 0.22.4
+  version: 1.0.0
   release: 2026.9.24
-  commit: 4d04303818b61bf3aa09278af48356315515965b
+  commit: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
 profile_defaults:
   allowed_model_providers:
   - opencodex
+  - opencode-go
   - cursor
+  - claude-subscription-directsdk-experimental
 profiles:
   general:
     display_name: General Agent
@@ -23,7 +25,10 @@ profiles:
     - shared_reference.resolve
     - web.search
     - code.execute
-    allowed_initiators: []
+    - artifact.create_text
+    - artifact.export_sandbox
+    - artifact.deliver
+    allowed_initiators: [router]
     allowed_targets:
     - worker
     - calendar

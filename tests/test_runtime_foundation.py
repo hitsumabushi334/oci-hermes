@@ -10,11 +10,13 @@ import yaml
 
 from runtime.config import (
     RuntimeSettings,
+    list_profile_ids,
     load_toolsets_doc,
     normalize_model_provider,
     parse_custom_providers,
     render_gateway_config,
     render_profile_configs,
+    resolve_model_block,
     write_configs,
 )
 from runtime.preflight import PreflightError, validate_environment
@@ -182,10 +184,10 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "pi",
     } <= set(profiles)
     assert gateway["model"] == {
-        "default": "gpt-5.6-sol",
-        "provider": "opencodex",
-        "base_url": "http://127.0.0.1:10100/v1",
-        "api_mode": "codex_responses",
+        "default": "claude-opus-5-5",
+        "provider": "claude-subscription-directsdk-experimental",
+        "base_url": "process://claude-subscription-directsdk-experimental",
+        "api_mode": "chat_completions",
     }
     assert profiles["general"]["toolsets"] == [
         "hermes-cli",
@@ -198,15 +200,18 @@ def test_runtime_config_contains_registry_profiles_and_minimal_routes() -> None:
         "secretary_reference_read",
         "web",
         "code_execution",
+        "secretary_general_artifacts",
     ]
     assert profiles["calendar"]["toolsets"] == [
         "hermes-cli",
+        "secretary_escalation",
         "clarify",
         "secretary_time",
         "secretary_calendar",
     ]
     assert profiles["researcher"]["toolsets"] == [
         "hermes-cli",
+        "secretary_escalation",
         "secretary_time",
         "web",
         "secretary_research_browser",
@@ -317,6 +322,8 @@ def test_free_response_channels_default_from_channel_ids() -> None:
     )
     gateway = render_gateway_config(settings)
     assert gateway["discord"]["free_response_channels"] == ["general-1", "calendar-1"]
+    assert gateway["discord"]["auto_thread"] is True
+    assert gateway["discord"]["free_response_auto_thread"] is True
 
 
 def test_free_response_channels_env_override(monkeypatch) -> None:
@@ -421,9 +428,9 @@ def test_registry_model_provider_defaults_to_general_policy() -> None:
     gateway = render_gateway_config(settings)
     profiles = render_profile_configs(settings)
 
-    assert gateway["model"]["provider"] == "opencodex"
-    assert gateway["model"]["default"] == "gpt-5.6-sol"
-    assert profiles["general"]["model"]["provider"] == "opencodex"
+    assert gateway["model"]["provider"] == "claude-subscription-directsdk-experimental"
+    assert gateway["model"]["default"] == "claude-opus-5-5"
+    assert profiles["general"]["model"]["provider"] == "claude-subscription-directsdk-experimental"
     assert profiles["calendar"]["model"]["provider"] == "opencodex"
 
 
@@ -454,9 +461,179 @@ def test_write_configs_profile_configs_use_registry_models(tmp_path: Path) -> No
         parsed = yaml.safe_load(
             (tmp_path / "profiles" / profile_id / "config.yaml").read_text(encoding="utf-8")
         )
-        assert parsed["model"]["provider"] == "opencodex"
-        assert parsed["model"]["base_url"] == "http://127.0.0.1:10100/v1"
-        assert parsed["model"]["api_mode"] == "codex_responses"
+        assert parsed["model"] == resolve_model_block(profile_id)
+
+
+def test_write_configs_exposes_deployed_router_to_the_routed_general_home(tmp_path: Path) -> None:
+    source = tmp_path / "plugins" / "secretary_router"
+    source.mkdir(parents=True)
+    manifest = source / "plugin.yaml"
+    manifest.write_text("name: secretary_router\n", encoding="utf-8")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    profile_plugins = tmp_path / "profiles" / "general" / "plugins"
+    assert (profile_plugins / source.name / manifest.name).resolve() == manifest
+    assert not (tmp_path / "profiles" / "calendar" / "plugins" / source.name).exists()
+
+
+def test_write_configs_reconciles_enabled_bundled_plugins(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    names = ("secretary_calendar", "secretary_time", "secretary_governance", "weixin", "unconfigured")
+    for name in names:
+        source = plugins_dir / name
+        source.mkdir(parents=True)
+        (source / "plugin.yaml").write_text(f"name: {name}\n", encoding="utf-8")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+    calendar = tmp_path / "profiles" / "calendar" / "plugins"
+    moa = tmp_path / "profiles" / "discussion_moa" / "plugins"
+    local = calendar / "unconfigured"
+    local.mkdir(parents=True)
+    (local / "notes.txt").touch()
+
+    write_configs(tmp_path, settings)
+
+    for name in names[:3]:
+        assert (calendar / name / "plugin.yaml").resolve() == plugins_dir / name / "plugin.yaml"
+    assert (moa / "secretary_governance" / "plugin.yaml").resolve() == (
+        plugins_dir / "secretary_governance" / "plugin.yaml"
+    )
+    for name in ("secretary_calendar", "secretary_time", "weixin", "unconfigured"):
+        assert not (moa / name).exists()
+    assert not (calendar / "weixin").exists()
+    assert (local / "notes.txt").is_file()
+
+    # Move Calendar's link into a profile where it is not enabled and leave a stale link in its place.
+    (calendar / "secretary_calendar").rename(moa / "secretary_calendar")
+    (calendar / "secretary_time").rename(calendar / "secretary_calendar")
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    for name in names[:3]:
+        assert (calendar / name / "plugin.yaml").resolve() == plugins_dir / name / "plugin.yaml"
+    assert not (moa / "secretary_calendar").exists()
+    assert (local / "notes.txt").is_file()
+
+    removed_source = plugins_dir / "secretary_calendar"
+    (removed_source / "plugin.yaml").unlink()
+    removed_source.rmdir()
+    write_configs(tmp_path, settings)
+    assert not (calendar / "secretary_calendar").is_symlink()
+    assert not (calendar / "secretary_calendar").is_junction()
+
+
+def test_write_configs_removes_disabled_links_to_an_old_home(tmp_path: Path) -> None:
+    root = tmp_path / "current"
+    profile_plugins = root / "profiles" / "discussion_moa" / "plugins"
+    profile_plugins.mkdir(parents=True)
+    old_plugins = tmp_path / "old" / "plugins"
+    external = tmp_path / "local-plugin"
+    for name, destination in {
+        "secretary_calendar": old_plugins / "secretary_calendar",
+        "secretary_time": old_plugins / "secretary_time",
+        "local-plugin": external,
+    }.items():
+        destination.mkdir(parents=True)
+        link = profile_plugins / name
+        try:
+            link.symlink_to(destination, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            from _winapi import CreateJunction
+
+            CreateJunction(str(destination), str(link))
+    (old_plugins / "secretary_time").rmdir()
+    (root / "plugins" / "secretary_calendar").mkdir(parents=True)
+
+    write_configs(root, RuntimeSettings("guild-1", "general-1", "calendar-1"))
+
+    assert sorted(p.name for p in profile_plugins.iterdir()) == ["local-plugin"]
+    assert (profile_plugins / "local-plugin").resolve() == external.resolve()
+    assert (old_plugins / "secretary_calendar").is_dir()
+
+
+def test_write_configs_links_escalation_only_in_specialists(tmp_path: Path) -> None:
+    source = tmp_path / "plugins" / "secretary_escalation"
+    source.mkdir(parents=True)
+    manifest = source / "plugin.yaml"
+    manifest.write_text("name: secretary_escalation\n", encoding="utf-8")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+
+    write_configs(tmp_path, settings)
+
+    configs = render_profile_configs(settings)
+    for profile in ("calendar", "researcher"):
+        assert source.name in configs[profile]["plugins"]["enabled"]
+        assert (tmp_path / "profiles" / profile / "plugins" / source.name / manifest.name).resolve() == manifest
+    assert source.name not in configs["general"]["plugins"]["enabled"]
+    assert not (tmp_path / "profiles" / "general" / "plugins" / source.name).exists()
+
+
+@pytest.mark.parametrize("file_only", [False, True])
+def test_write_configs_provisions_opencodex_in_routed_profile_homes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_only: bool,
+) -> None:
+    plugin_path = Path("plugins", "model-providers", "opencodex")
+    source = tmp_path / plugin_path
+    source.mkdir(parents=True)
+    (source / "plugin.yaml").write_text("name: opencodex\n", encoding="utf-8")
+    monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
+    monkeypatch.delenv("HERMES_OPENCODEX_KEY_FILE", raising=False)
+    if file_only:
+        key_file = tmp_path / "placeholder.key"
+        key_file.write_text("local-placeholder\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_OPENCODEX_KEY_FILE", str(key_file))
+    else:
+        monkeypatch.setenv("HERMES_OPENCODEX_KEY", "local-placeholder")
+    settings = RuntimeSettings("guild-1", "general-1", "calendar-1")
+
+    write_configs(tmp_path, settings)
+    write_configs(tmp_path, settings)
+
+    for profile_id in ("researcher", "calendar"):
+        home = tmp_path / "profiles" / profile_id
+        assert (home / plugin_path / "plugin.yaml").resolve() == source / "plugin.yaml"
+        assert (home / ".env").read_text(encoding="utf-8") == "HERMES_OPENCODEX_KEY=local-placeholder\n"
+    general = tmp_path / "profiles" / "general"
+    assert not (general / plugin_path).exists()
+    assert not (general / ".env").exists()
+
+
+def test_write_configs_composes_shared_persona_for_every_installed_soul(tmp_path: Path) -> None:
+    sources = Path(__file__).resolve().parents[1] / "profiles"
+    persona = (sources / "persona.md").read_text(encoding="utf-8").strip()
+    settings = RuntimeSettings(discord_guild_id="guild", general_channel_id="general", calendar_channel_id="calendar")
+
+    write_configs(tmp_path, settings)
+
+    homes = [(tmp_path, "general"), *((tmp_path / "profiles" / name, name) for name in list_profile_ids())]
+    for home, name in homes:
+        deployed = (home / "SOUL.md").read_text(encoding="utf-8")
+        assert deployed.count(persona) == 1
+        assert deployed.endswith((sources / name / "SOUL.md").read_text(encoding="utf-8"))
+
+
+def test_write_configs_refreshes_managed_persona_and_preserves_existing_prompt(tmp_path: Path) -> None:
+    sources = Path(__file__).resolve().parents[1] / "profiles"
+    persona = (sources / "persona.md").read_text(encoding="utf-8").strip()
+    target = tmp_path / "profiles" / "calendar" / "SOUL.md"
+    target.parent.mkdir(parents=True)
+    body = "# Calendar with local instructions\n\nPreserve this operator-edited profile prompt.\n"
+    target.write_text(body, encoding="utf-8")
+    settings = RuntimeSettings(discord_guild_id="guild", general_channel_id="general", calendar_channel_id="calendar")
+
+    write_configs(tmp_path, settings)
+    deployed = target.read_text(encoding="utf-8")
+    assert deployed.endswith(body)
+    target.write_text(deployed.replace(persona, "Prior shared persona"), encoding="utf-8")
+
+    write_configs(tmp_path, settings)
+    assert target.read_text(encoding="utf-8") == deployed
+    write_configs(tmp_path, settings)
+    assert target.read_text(encoding="utf-8") == deployed
 
 
 def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
@@ -474,6 +651,7 @@ def test_write_configs_emits_researcher_profile(tmp_path: Path) -> None:
     assert parsed["model"]["provider"] == "opencodex"
     assert parsed["toolsets"] == [
         "hermes-cli",
+        "secretary_escalation",
         "secretary_time",
         "web",
         "secretary_research_browser",
@@ -530,7 +708,7 @@ def test_preflight_accepts_service_account_deployment_environment(
     assert result["calendar_credentials"] == "inline_json"
     assert result["cursor_direct"] == "not_required"
     assert result["custom_providers_count"] == 0
-    assert result["model_provider"] == "opencodex"
+    assert result["model_provider"] == "claude-subscription-directsdk-experimental"
 
 
 def _block_authorized_session_import(
@@ -608,7 +786,7 @@ def test_preflight_google_provider_requires_authorized_session_import(
         )
 
 
-def test_preflight_opencodex_only_does_not_require_cursor(
+def test_preflight_without_cursor_does_not_require_cursor_credentials(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -625,6 +803,34 @@ def test_preflight_opencodex_only_does_not_require_cursor(
     result = validate_environment(env)
     assert result["cursor_direct"] == "not_required"
     assert "opencodex" in str(result["used_model_providers"])
+    assert "opencode-go" not in str(result["used_model_providers"]).split(",")
+    assert "claude-subscription-directsdk-experimental" in str(result["used_model_providers"])
+
+
+@pytest.mark.parametrize("key", ["", "  ", "<opencode-go-key>"])
+def test_preflight_requires_opencode_go_subscription_key_when_used(tmp_path: Path, key: str) -> None:
+    env = {
+        **_base_preflight_env(tmp_path),
+        "CALENDAR_PROVIDER": "fake",
+        "HERMES_MODEL_PROVIDER": "opencode-go",
+        "OPENCODE_GO_API_KEY": key,
+    }
+    with pytest.raises(PreflightError, match="OPENCODE_GO_API_KEY"):
+        validate_environment(env)
+
+
+def test_preflight_only_requires_the_overridden_model_provider(tmp_path: Path) -> None:
+    env = {
+        **_base_preflight_env(tmp_path),
+        "CALENDAR_PROVIDER": "fake",
+        "HERMES_MODEL_PROVIDER": "opencodex",
+    }
+    result = validate_environment(env)
+
+    assert result["used_model_providers"] == "opencodex"
+    del env["HERMES_OPENCODEX_KEY"]
+    with pytest.raises(PreflightError, match="HERMES_OPENCODEX_KEY"):
+        validate_environment(env)
 
 
 def test_preflight_missing_opencodex_key_fails_when_opencodex_used(
@@ -669,7 +875,7 @@ def test_opencodex_plugin_synthesizes_key_from_key_file(
 
     key_file = tmp_path / "opencodex.key"
     key_file.write_text("synthesized-key\n", encoding="utf-8")
-    monkeypatch.delenv("HERMES_OPENCODEX_KEY", raising=False)
+    monkeypatch.setenv("HERMES_OPENCODEX_KEY", "")
     monkeypatch.setenv("HERMES_OPENCODEX_KEY_FILE", str(key_file))
 
     providers_mod = types.ModuleType("providers")

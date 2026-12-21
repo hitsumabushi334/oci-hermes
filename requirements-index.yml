@@ -5,9 +5,9 @@ superseded_sources:
   - 要件定義書/hermes_secretary_requirements_v2_3.md
   - 要件定義書/hermes_secretary_requirements_v2_1.md
 baseline:
-  hermes_version: "0.22.4"
+  hermes_version: "1.0.0"
   hermes_release: "2026.9.24"
-  hermes_commit: "4d04303818b61bf3aa09278af48356315515965b"
+  hermes_commit: "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"
   current_spec: v3.0
   architecture: Hermes Native Multi-Agent + oci-hermes Policy/Governance/Domain
 
@@ -23,7 +23,7 @@ source_documents:
 
 requirements:
   - id: FR-001
-    title: Hermes 0.22.4 version pin
+    title: Hermes 1.0.0 version pin
     design_refs: [README.md, docs/hermes-0.22.4-capability-audit.md, architecture/architecture.md]
     verification_refs: [testing/acceptance.md#version-set]
     status: designed

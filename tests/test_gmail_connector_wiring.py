@@ -259,7 +259,7 @@ def test_default_transport_uses_hermes_0_22_4_bridge_and_dispatch(monkeypatch) -
 
     def connector_describe(names):
         described_names.append(list(names))
-        # Hermes 0.22.4 tools/connectors/gateway/bridge.py returns a ConnectorLeg.
+        # Hermes 1.0.0 tools/connectors/gateway/bridge.py returns a ConnectorLeg.
         return types.SimpleNamespace(payload={"tools": _schemas()}, failure=None)
 
     def dispatch_connector_call(name, arguments, tool_call_id):

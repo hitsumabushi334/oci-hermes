@@ -8,19 +8,28 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
+from runtime.escalation import TOOLSET as ESCALATION_TOOLSET
 from runtime.profile_env import set_profile_env
+from runtime.wiki_owner import owner_identities
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 DISCORD_ROUTES_PATH = CONFIG_DIR / "discord-routes.yml"
-ALLOWED_PROVIDERS = frozenset({"opencodex", "cursor"})
+OPENCODE_GO_PROVIDER = "opencode-go"
+OPENCODE_GO_KEY_ENV = "OPENCODE_GO_API_KEY"
+ALLOWED_PROVIDERS = frozenset(
+    {"opencodex", "cursor", "claude-subscription-directsdk-experimental", OPENCODE_GO_PROVIDER}
+)
 LEGACY_PROVIDER_MAP = {
     "openai-api": "opencodex",
     "openai-codex": "opencodex",
     "custom": "opencodex",
 }
+_PERSONA_START = "<!-- shared persona: start -->\n"
+_PERSONA_END = "\n<!-- shared persona: end -->\n\n"
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +187,11 @@ def _free_response_channels(settings: RuntimeSettings) -> list[str]:
     ]
 
 
+_DEMO_EXTERNAL_TOOLS = [
+    "web", "browser", "secretary_bridge", "secretary_research_browser", "secretary_social_search",
+]
+
+
 def _config_path(filename: str, config_dir: str | Path | None = None) -> Path:
     directory = Path(config_dir) if config_dir is not None else CONFIG_DIR
     return directory / filename
@@ -219,7 +233,7 @@ def load_approvals_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
 
 
 def load_memory_doc(config_dir: str | Path | None = None) -> dict[str, Any]:
-    """Load the shared-memory (Supermemory) policy (config/memory.yml)."""
+    """Load the external memory policy (config/memory.yml)."""
     return _load_yaml_document("memory.yml", config_dir)
 
 
@@ -235,6 +249,7 @@ GOVERNANCE_PLUGIN = "secretary_governance"
 # Discord /secret modal plus a pre_gateway_dispatch guard. Each profile bot runs
 # its own home's plugins, so every home enables it.
 SECRETS_PLUGIN = "secretary_secrets"
+RESEARCH_WEB_SEARCH_PLUGIN = "secretary_web_search"
 _APPROVAL_MODE_STRICTNESS = {"off": 0, "smart": 1, "manual": 2}
 _CLASSIFICATION_RANK = {"PUBLIC": 0, "INTERNAL": 1, "CONFIDENTIAL": 2, "RESTRICTED": 3}
 
@@ -252,7 +267,9 @@ def _enabled_plugin_names(
         if not isinstance(entry, Mapping):
             continue
         only_profiles = entry.get("only_profiles")
-        if only_profiles is not None and profile_id not in only_profiles:
+        if only_profiles is not None and (
+            not isinstance(only_profiles, list) or profile_id not in only_profiles
+        ):
             continue
         if entry.get("kind") != "hermes_plugin":
             continue
@@ -512,14 +529,21 @@ def _governance_sections(
         # Permanent "always" approvals are never pre-seeded.
         "command_allowlist": [],
         "auxiliary": {"approval": _approval_reviewer_block(approvals_doc, models_doc)},
-        # Always enabled, even with no domains: Hermes 0.22.4 website_policy returns early on any
-        # cached disabled policy without checking which home it came from.
-        "security": {"redact_secrets": True, "website_blocklist": {"enabled": True, "domains": []}},
-        # Tool Search is discovery only: it defers schemas of tools the profile
-        # already has. Authorization stays with toolsets / disabled_toolsets
-        # rendered from config/toolsets.yml.
-        "tools": {"tool_search": {"enabled": "auto"}},
+        "security": {"redact_secrets": True},
+        # Keep authorized tool schemas eager so Discord progress shows the
+        # actual tool calls instead of Tool Search schema lookups.
+        "tools": {"tool_search": {"enabled": "off"}},
     }
+
+
+def _discord_display_sections() -> dict[str, Any]:
+    return {
+        "streaming": {"enabled": True, "transport": "edit"},
+        "display": {"platforms": {"discord": {"tool_progress": "all"}}},
+    }
+
+
+_DISABLED_PLUGINS = ("weixin", "hermes-mobile-app-connector")
 
 
 def _supermemory_install_opted_in() -> bool:
@@ -558,6 +582,26 @@ def supermemory_profile_settings(
     return settings
 
 
+def _profile_memory(profile_id, memory_doc, profiles_doc):
+    if profile_id in set(memory_doc.get("excluded_profiles") or []):
+        return None
+    url = os.environ.get("SHARED_WIKI_URL", "").strip()
+    if not url:
+        return supermemory_profile_settings(profile_id, memory_doc, profiles_doc)
+    if _supermemory_install_opted_in():
+        raise ValueError("SHARED_WIKI_URL and SECRETARY_INSTALL_SUPERMEMORY=1 are mutually exclusive")
+    wiki = _mapping(memory_doc.get("shared_wiki"), "memory.yml shared_wiki")
+    if profile_id not in (wiki.get("profiles") or []):
+        return None
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise ValueError("SHARED_WIKI_URL must be an HTTPS origin")
+    if not os.environ.get("SHARED_WIKI_TOKEN", "").strip():
+        raise ValueError("shared Wiki requires SHARED_WIKI_TOKEN")
+    return {"url": url, "owner_identities": owner_identities(wiki.get("owner_identities"))}
+
+
 def _memory_plugin_name(memory_doc: Mapping[str, Any]) -> str:
     plugin = memory_doc.get("plugin")
     name = plugin.get("name") if isinstance(plugin, Mapping) else None
@@ -569,7 +613,7 @@ def _with_extra_plugins(
 ) -> list[str]:
     plugins = list(base)
     extras = [GOVERNANCE_PLUGIN, SECRETS_PLUGIN]
-    if memory_settings is not None:
+    if memory_settings is not None and "owner_identities" not in memory_settings:
         extras.append(_memory_plugin_name(memory_doc))
     for name in extras:
         if name and name not in plugins:
@@ -583,7 +627,11 @@ def _apply_memory(
     memory_doc: Mapping[str, Any],
 ) -> None:
     if memory_settings is not None:
-        config["memory"] = {"provider": str(memory_doc["provider"]).strip()}
+        config["memory"] = (
+            {"provider": "shared-wiki", "user_profile_enabled": False}
+            if "owner_identities" in memory_settings
+            else {"provider": str(memory_doc["provider"]).strip()}
+        )
 
 
 def validate_bot_desktop_profiles(
@@ -598,18 +646,33 @@ def validate_bot_desktop_profiles(
         raise ValueError(f"bot_desktop.yml enabled_profiles has unknown profiles: {unknown}")
 
 
+def _media_delivery_gateway_settings() -> dict[str, Any]:
+    artifact_root = os.getenv("ARTIFACT_ROOT", "").strip() or "/var/lib/hermes-secretary/artifacts"
+    return {
+        "strict": True,
+        "media_delivery_allow_dirs": [artifact_root],
+    }
+
+
 def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
     """Render non-secret Hermes settings for one default multiplex gateway."""
-    enabled_plugins = _enabled_plugin_names()
+    toolsets_doc = load_toolsets_doc()
+    enabled_plugins = _enabled_plugin_names(toolsets_doc, profile_id="general")
+    general_toolsets, _ = _profile_toolsets("general", toolsets_doc)
+    gateway_toolsets = ["hermes-cli", *enabled_plugins]
+    if "secretary_general_artifacts" in general_toolsets:
+        gateway_toolsets.append("secretary_general_artifacts")
     profile_routes = _discord_profile_routes(settings)
     memory_doc = load_memory_doc()
     # The root home serves the general gateway, so it follows the general policy.
-    root_memory = supermemory_profile_settings("general", memory_doc, load_profiles_doc())
+    profiles_doc = load_profiles_doc()
+    root_memory = _profile_memory("general", memory_doc, profiles_doc)
     config: dict[str, Any] = {
         "model": _model_block(settings, "general"),
-        "toolsets": ["hermes-cli", *enabled_plugins],
+        "toolsets": gateway_toolsets,
         "plugins": {
             "enabled": _with_extra_plugins(enabled_plugins, root_memory, memory_doc),
+            "disabled": list(_DISABLED_PLUGINS),
         },
         "platforms": {
             "api_server": {
@@ -621,6 +684,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         "gateway": {
             "multiplex_profiles": True,
             "profile_routes": list(profile_routes),
+            **_media_delivery_gateway_settings(),
         },
         "profile_routes": list(profile_routes),
         "discord": {
@@ -628,6 +692,7 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
             "allowed_channels": [route["chat_id"] for route in profile_routes],
             "free_response_channels": _free_response_channels(settings),
             "auto_thread": True,
+            "free_response_auto_thread": True,
             "history_backfill": True,
         },
         "agent": {
@@ -657,7 +722,15 @@ def render_gateway_config(settings: RuntimeSettings) -> dict[str, Any]:
         },
         "timezone": settings.timezone,
     }
+    if home_channel := _configured_channel_id(settings.general_channel_id):
+        config["platforms"]["discord"] = {
+            "home_channel": {"platform": "discord", "chat_id": home_channel, "name": "General"},
+        }
+    config.update(_discord_display_sections())
     config.update(_governance_sections(None, load_approvals_doc(), load_models_doc()))
+    if os.getenv("HERMES_INTERVIEW_DEMO") == "1":
+        disabled = config["agent"]["disabled_toolsets"]
+        disabled.extend(tool for tool in _DEMO_EXTERNAL_TOOLS if tool not in disabled)
     _apply_memory(config, root_memory, memory_doc)
     # Custom providers are intentionally legacy-only and are never emitted by
     # the normal registry path.  A model/base-url/provider override explicitly
@@ -706,15 +779,32 @@ def _profile_toolsets(
         raise ValueError(
             f"toolsets.yml profile_toolsets.{profile_id}.disabled_tools must be a list"
         )
-
+    demo = os.getenv("HERMES_INTERVIEW_DEMO") == "1"
     rendered = ["hermes-cli"]
     for value in allow:
         toolset_id = str(value).strip()
         if not toolset_id:
             raise ValueError(f"toolsets.yml profile_toolsets.{profile_id}.allow has an empty id")
+        entry = catalog.get(toolset_id)
+        only_profiles = entry.get("only_profiles") if isinstance(entry, Mapping) else None
+        if only_profiles is not None and (
+            not isinstance(only_profiles, list) or profile_id not in only_profiles
+        ):
+            raise ValueError(
+                f"toolsets.yml profile_toolsets.{profile_id}.allow cannot include {toolset_id}: "
+                "not permitted by only_profiles"
+            )
         toolset_name = _render_toolset_name(toolset_id, catalog)
         if toolset_name and toolset_name not in rendered:
             rendered.append(toolset_name)
+    if profile_id == "researcher" and demo:
+        return [name for name in rendered if name in {"hermes-cli", "web", ESCALATION_TOOLSET}], [
+            *disabled, "browser", "secretary_research_browser",
+            "secretary_social_search", "secretary_attachment_read", "secretary_reference_read",
+        ]
+    if profile_id == "general" and demo:
+        rendered = [name for name in rendered if name not in _DEMO_EXTERNAL_TOOLS]
+        disabled = [*disabled, *(name for name in _DEMO_EXTERNAL_TOOLS if name not in disabled)]
     return rendered, [str(value) for value in disabled]
 
 
@@ -743,7 +833,9 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
     rendered: dict[str, dict[str, Any]] = {}
     for profile_id in list_profile_ids(profiles_doc):
         toolsets, disabled = _profile_toolsets(profile_id, toolsets_doc)
-        memory_settings = supermemory_profile_settings(profile_id, memory_doc, profiles_doc)
+        memory_settings = _profile_memory(profile_id, memory_doc, profiles_doc)
+        if memory_settings and "owner_identities" in memory_settings and ("memory" not in toolsets or "memory" in disabled):
+            raise ValueError(f"shared Wiki requires existing memory toolset permission for {profile_id}")
         policy = policies.get(profile_id) if isinstance(policies, Mapping) else None
         declared_plugins = policy.get("plugins") if isinstance(policy, Mapping) else None
         base_plugins = (
@@ -759,16 +851,27 @@ def render_profile_configs(settings: RuntimeSettings) -> dict[str, dict[str, Any
             "toolsets": toolsets,
             "plugins": {
                 "enabled": _with_extra_plugins(base_plugins, memory_settings, memory_doc),
+                "disabled": list(_DISABLED_PLUGINS),
             },
+            "gateway": _media_delivery_gateway_settings(),
             "agent": {"disabled_toolsets": disabled},
         }
+        profile_config.update(_discord_display_sections())
         profile_config.update(_governance_sections(profile_id, approvals_doc, models_doc))
-        profile_config["security"]["website_blocklist"]["domains"] = _blocked_domains(toolsets, toolsets_doc)
+        blocked_domains = _blocked_domains(toolsets, toolsets_doc)
+        if blocked_domains:
+            profile_config["security"]["website_blocklist"] = {"enabled": True, "domains": blocked_domains}
         _apply_memory(profile_config, memory_settings, memory_doc)
         if profile_id in bot_desktop_profiles:
             profile_config["bot_desktop"] = copy.deepcopy(
                 dict(_mapping(bot_desktop_doc.get("settings") or {}, "bot_desktop.yml settings"))
             )
+        if profile_id == "researcher" and "web" in toolsets and "web" not in disabled:
+            profile_config["plugins"]["enabled"].append(RESEARCH_WEB_SEARCH_PLUGIN)
+            profile_config["web"] = {
+                "search_backend": "secretary-web-search",
+                "keyless_rescue": False,
+            }
         if profile_id == "general":
             profile_config["terminal"] = {
                 "backend": "docker",
@@ -818,8 +921,37 @@ def _preserve_profile_config_updates(config: dict[str, Any], path: Path) -> dict
     return config
 
 
+def _write_profile_soul(home: Path, source: Path, persona: str) -> None:
+    target = home / "SOUL.md"
+    existing = target.read_text(encoding="utf-8") if target.is_file() else None
+    if not existing:
+        body = source.read_text(encoding="utf-8") if source.is_file() else ""
+    elif existing.startswith(_PERSONA_START):
+        _, boundary, body = existing.partition(_PERSONA_END)
+        if not boundary:
+            raise ValueError(f"{target}: missing shared persona end marker")
+    else:
+        body = existing
+    rendered = f"{_PERSONA_START}{persona}{_PERSONA_END}{body}"
+    if rendered != existing:
+        if existing is None:
+            target.touch(mode=0o640, exist_ok=False)
+        target.write_text(rendered, encoding="utf-8")
+
+
+def _write_opencode_go_credentials(home: Path, config: Mapping[str, Any]) -> None:
+    if config["model"]["provider"] == OPENCODE_GO_PROVIDER:
+        key = os.environ.get(OPENCODE_GO_KEY_ENV, "").strip()
+        if key:
+            set_profile_env(home, OPENCODE_GO_KEY_ENV, key, preserve_existing=True)
+
+
 def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
     root = Path(output_root)
+    souls = CONFIG_DIR.parent / "profiles"
+    persona = (souls / "persona.md").read_text(encoding="utf-8").strip()
+    if not persona:
+        raise ValueError("profiles/persona.md must not be empty")
     profiles_doc = load_profiles_doc()
     validate_bot_desktop_profiles(list_profile_ids(profiles_doc), load_bot_desktop_doc())
     memory_doc = load_memory_doc()
@@ -836,25 +968,112 @@ def write_configs(output_root: str | Path, settings: RuntimeSettings) -> None:
         yaml.safe_dump(gateway_config, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
-    _write_supermemory_json(
-        root, supermemory_profile_settings("general", memory_doc, profiles_doc)
+    _write_profile_soul(root, souls / "general" / "SOUL.md", persona)
+    _write_memory_assets(root, _profile_memory("general", memory_doc, profiles_doc), root=True)
+    _write_opencode_go_credentials(root, gateway_config)
+    plugins_dir = root / "plugins"
+    bundled_plugins = (
+        {path.name for path in plugins_dir.iterdir() if path.is_dir() and path.name != "model-providers"}
+        if plugins_dir.is_dir() else set()
     )
     for profile_id, config in render_profile_configs(settings).items():
         profile_dir = root / "profiles" / profile_id
-        profile_dir.mkdir(parents=True, exist_ok=True)
+        profile_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
         config = _preserve_allowlisted_plugins(config, profile_dir / "config.yaml", allowlist)
         config = _preserve_profile_config_updates(config, profile_dir / "config.yaml")
         (profile_dir / "config.yaml").write_text(
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
             encoding="utf-8",
         )
-        memory_settings = supermemory_profile_settings(profile_id, memory_doc, profiles_doc)
-        _write_supermemory_json(profile_dir, memory_settings)
-        set_profile_env(
-            profile_dir,
-            "SUPERMEMORY_API_KEY",
-            os.environ.get("SUPERMEMORY_API_KEY", "").strip() if memory_settings else None,
+        _write_profile_soul(profile_dir, souls / profile_id / "SOUL.md", persona)
+        memory_settings = _profile_memory(profile_id, memory_doc, profiles_doc)
+        _write_memory_assets(profile_dir, memory_settings)
+        enabled = set(config["plugins"]["enabled"])
+        if profile_id != "general":
+            enabled.discard("secretary_router")
+        if memory_settings and "owner_identities" in memory_settings:
+            enabled.add("shared-wiki")
+        enabled.difference_update(config["plugins"]["disabled"])
+        profile_plugins = profile_dir / "plugins"
+        existing_links = (
+            {path.name for path in profile_plugins.iterdir()
+             if path.name != "model-providers" and (path.is_symlink() or path.is_junction())}
+            if profile_plugins.is_dir() else set()
         )
+        for name in sorted(bundled_plugins | existing_links):
+            _link_profile_plugin(root, profile_dir, Path("plugins", name), enabled=name in enabled)
+        _write_opencode_go_credentials(profile_dir, config)
+        provider = config["model"]["provider"]
+        for name in ("cursor", "opencodex"):
+            _link_profile_plugin(
+                root, profile_dir, Path("plugins", "model-providers", name),
+                enabled=provider == name and name not in config["plugins"]["disabled"],
+            )
+        if provider == "opencodex":
+            _write_profile_opencodex_key(profile_dir)
+
+
+def _link_profile_plugin(root: Path, profile_dir: Path, plugin_path: Path, *, enabled: bool) -> None:
+    source = root / plugin_path
+    target = profile_dir / plugin_path
+    should_link = enabled and source.is_dir()
+    junction = target.is_junction()
+    if target.is_symlink() or junction:
+        destination = (
+            target.resolve() if junction
+            else Path(os.path.abspath(target.parent / target.readlink()))
+        )
+        points_to_source = destination == (source.resolve() if junction else Path(os.path.abspath(source)))
+        managed_link = points_to_source or Path(*destination.parts[-len(plugin_path.parts):]) == plugin_path
+        if (should_link and points_to_source) or (not should_link and not managed_link):
+            return
+        if junction:
+            target.rmdir()
+        else:
+            target.unlink()
+    if not should_link or target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.symlink_to(os.path.relpath(source, target.parent), target_is_directory=True)
+    except OSError as exc:
+        if os.name != "nt" or getattr(exc, "winerror", None) != 1314:
+            raise
+        from _winapi import CreateJunction
+
+        CreateJunction(str(source.absolute()), str(target.absolute()))
+
+
+def _write_profile_opencodex_key(home: Path) -> None:
+    key = os.environ.get("HERMES_OPENCODEX_KEY", "").strip()
+    key_file = os.environ.get("HERMES_OPENCODEX_KEY_FILE", "").strip()
+    if not key and key_file:
+        key = Path(key_file).read_text(encoding="utf-8").strip()
+    if key:
+        set_profile_env(home, "HERMES_OPENCODEX_KEY", key, preserve_existing=True)
+
+
+def _write_memory_assets(home, settings, *, root=False):
+    wiki = settings if settings and "owner_identities" in settings else None
+    legacy = settings if not wiki else None
+    _write_supermemory_json(home, legacy)
+    if not root:
+        set_profile_env(
+            home,
+            "SUPERMEMORY_API_KEY",
+            os.environ.get("SUPERMEMORY_API_KEY", "").strip() if legacy else None,
+        )
+    skill = home / "skills" / "shared-wiki-memory" / "SKILL.md"
+    metadata = home / "shared-wiki.json"
+    if wiki:
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        source = CONFIG_DIR.parent / "services" / "skills" / "shared-wiki-memory" / "SKILL.md"
+        skill.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+        metadata.write_text(json.dumps(wiki) + "\n", encoding="utf-8")
+    else:
+        metadata.unlink(missing_ok=True)
+        skill.unlink(missing_ok=True)
+    set_profile_env(home, "SHARED_WIKI_TOKEN", os.environ.get("SHARED_WIKI_TOKEN", "").strip() if wiki else None)
 
 
 def _write_supermemory_json(home: Path, settings: Mapping[str, Any] | None) -> None:

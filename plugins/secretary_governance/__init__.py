@@ -1,4 +1,4 @@
-"""Hermes Secretary governance hooks (Hermes 0.22.4).
+"""Hermes Secretary governance hooks (Hermes 1.0.0).
 
 * ``post_approval_response`` (observer, return ignored upstream): append one
   audit event per approval decision to ``$SECRETARY_AUDIT_DIR/approvals.jsonl``
@@ -9,7 +9,7 @@
   directive. Every other tool returns ``None`` immediately (no I/O), because a
   slow ``pre_tool_call`` hook fails closed for all tools upstream.
 
-Upstream references (tag v0.22.4, 4d043038): hermes_cli/plugins.py VALID_HOOKS
+Upstream references (tag v1.0.0): hermes_cli/plugins.py VALID_HOOKS
 and ``_get_pre_tool_call_directive_details``; tools/approval.py,
 tools/approval_prompt.py, tools/approval_gateway_wait.py and
 tools/approval_smart.py call ``approval_context._fire_approval_hook(

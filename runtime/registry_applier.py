@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -25,7 +26,9 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-from runtime.registry import RegistryPlan, file_hash, validate_root
+import yaml
+
+from runtime.registry import POLICY_PROFILES, PROFILES, RegistryPlan, file_hash, validate_root
 
 logger = logging.getLogger("oci_hermes.registry")
 
@@ -92,7 +95,7 @@ class DiscordChannels(Protocol):
 
 
 class DiscordChannelClient:
-    """Minimal Discord REST client for channel lifecycle (Hermes 0.22.4 has none)."""
+    """Minimal Discord REST client for channel lifecycle (Hermes 1.0.0 has none)."""
 
     def __init__(
         self,
@@ -422,11 +425,57 @@ def _record_managed(root: Path, relatives: list[str]) -> None:
     _atomic_write(manifest, "".join(f"{line}\n" for line in lines))
 
 
-def _atomic_write(path: Path, content: str) -> None:
+def _atomic_write(path: Path, content: str, *, preserve_metadata: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    metadata = path.stat() if preserve_metadata else None
     temporary = path.with_name(f".{path.name}.registry-tmp")
     temporary.write_text(content, encoding="utf-8")
+    if metadata is not None:
+        owner = (metadata.st_uid, metadata.st_gid)
+        temporary_metadata = temporary.stat()
+        if (temporary_metadata.st_uid, temporary_metadata.st_gid) != owner:
+            os.chown(temporary, *owner)
+        temporary.chmod(stat.S_IMODE(metadata.st_mode))
     os.replace(temporary, path)
+
+
+def refresh_managed_profile_metadata(root: Path, release_profiles: Path) -> None:
+    manifest = root / MANAGED_MANIFEST
+    if not manifest.is_file():
+        return
+    managed_profiles = {PROFILES, POLICY_PROFILES}.intersection(
+        manifest.read_text(encoding="utf-8").split()
+    )
+    if not managed_profiles:
+        return
+    lock = yaml.safe_load((root / "versions.lock.yml").read_text(encoding="utf-8"))
+    pin = {key: lock["hermes"][key] for key in ("version", "release", "commit")}
+    for relative in sorted(managed_profiles):
+        path = root / relative
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        updated_pin = {**document["hermes"], **pin}
+        changed = document["hermes"] != updated_pin
+        document["hermes"] = updated_pin
+        if relative == PROFILES:
+            release = yaml.safe_load(release_profiles.read_text(encoding="utf-8"))
+            allowed = release["profile_defaults"]["allowed_model_providers"]
+            defaults = document["profile_defaults"]
+            if defaults.get("allowed_model_providers") != allowed:
+                defaults["allowed_model_providers"] = allowed
+                changed = True
+            for profile in document["profiles"].values():
+                if "allowed_model_providers" in profile and profile["allowed_model_providers"] != allowed:
+                    profile["allowed_model_providers"] = allowed
+                    changed = True
+        if changed:
+            _atomic_write(
+                path,
+                yaml.safe_dump(document, sort_keys=False, allow_unicode=True),
+                preserve_metadata=True,
+            )
+        # The gateway must be able to read registries left root-only by an earlier refresh.
+        if stat.S_IMODE(path.stat().st_mode) == 0o600:
+            path.chmod(0o644)
 
 
 def apply_request(

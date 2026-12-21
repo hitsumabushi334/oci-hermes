@@ -30,6 +30,15 @@ profile_permissions:
       approval_required: false
     code.execute:
       approval_required: false
+    artifact.create_text:
+      approval_required: false
+      workspace_guard: general_artifact_workspace
+    artifact.export_sandbox:
+      approval_required: false
+      workspace_guard: general_artifact_workspace
+    artifact.deliver:
+      approval_required: false
+      destination_source: requester_context
   bot_admin:
     conversation:
       approval_required: false
@@ -217,8 +226,15 @@ tool_install_policy:
   arbitrary_shell: deny
   grant_host_root: deny
 
-# TypeSafe Jev router egress (added for secretary_router).
+# Router provider egress.
 providers:
+  gemini:
+    allowed_profiles: "*"
+    egress_allowlist:
+      - generativelanguage.googleapis.com
+    secrets:
+      - GEMINI_API_KEY
+      - GOOGLE_API_KEY
   typesafe:
     allowed_profiles: "*"
     egress_allowlist:
@@ -227,14 +243,21 @@ providers:
       - TYPESAFE_API_KEY
 
 egress_allowlist:
+  - generativelanguage.googleapis.com
   - api.typesafe.ai
 
 network_policies:
+  gemini_api:
+    host_patterns:
+      - generativelanguage.googleapis.com
   typesafe_api:
     host_patterns:
       - api.typesafe.ai
 
 secrets:
+  GEMINI_API_KEY_env:
+    description: "Gemini Decisions API key (GOOGLE_API_KEY is also supported)"
+    required_by: [gemini, router]
   TYPESAFE_API_KEY_env:
     description: "TypeSafe System One / Jev API key"
     required_by: [typesafe, router]

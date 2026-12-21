@@ -1,7 +1,7 @@
 # Hermes Secretary v3 deployment runbook
 
-This runbook deploys the Hermes 0.22.4 (`2026.9.24`, commit
-`4d04303818b61bf3aa09278af48356315515965b`) gateway with the oci-hermes policy
+This runbook deploys the Hermes 1.0.0 (`2026.9.24`, commit
+`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`) gateway with the oci-hermes policy
 layer. Hermes owns Bot profiles, Bot Chat sessions, `state.db`, memory, tools,
 delegation, Kanban, cron, and gateway multiplexing. oci-hermes owns policy,
 governance, approvals, domain boundaries, cross-Bot identity, and audit data.
@@ -62,7 +62,7 @@ Docker socket to General.
 ## Host prerequisites
 
 1. OCI Ubuntu ARM64 instance, preferably Ampere A1 Flex, with a fixed public IP.
-2. Hermes 0.22.4 installed at `/opt/hermes/venv` (the installer does not
+2. Hermes 1.0.0 installed at `/opt/hermes/venv` (the installer does not
    install the Hermes distribution).
 3. Python 3 for the oci-hermes preflight and calendar tools.
 4. Node.js 20.11 or later only when profiles resolve to Cursor. The
@@ -137,7 +137,7 @@ When profiles resolve to `opencodex`, install the pinned package from
 `versions.lock.yml` and authenticate it as its service user:
 
 ```bash
-sudo npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.9.1
+sudo npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.100.29
 sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx init
 sudo -u opencodex env OPENCODEX_HOME=/var/lib/opencodex /opt/opencodex/bin/ocx login
 sudo systemctl daemon-reload
@@ -149,7 +149,10 @@ curl --fail http://127.0.0.1:10100/v1/responses
 `HERMES_OPENCODEX_KEY` is a Hermes-local placeholder for the provider
 runtime. It is not an upstream vendor credential. A healthy process without a
 successful authenticated canary is not deploy-ready. OpenCodex health is
-independent of Cursor Direct health.
+independent of Cursor Direct health. Researcher and Calendar use the
+`opencode-go/deepseek-v4.1-flash` route; follow the
+[OpenCode Go setup](oci/README.md#opencode-goresearcher--calendar) to
+register and authenticate that upstream in OpenCodex.
 
 ### Cursor Direct (conditional)
 
@@ -173,6 +176,45 @@ Hermes policy/tool executor runs it -> bridge returns ExecClientMessage.
 
 The bridge does not import a filesystem or subprocess executor. Diagnostics are
 content-free and must not contain prompts, tool results, or credential values.
+
+## Shared LLM Wiki (P0)
+
+Terraform creates a 1 OCPU / 6 GB Hermes host and a same-size private Wiki
+host. Install the server from `hitsumabushi334/hermes-wiki` using the
+`wiki_ssh_command` output. Provision an HTTPS certificate trusted by Hermes;
+the Wiki has no public IP. Its NAT route permits HTTPS egress for OpenRouter
+and package downloads. No tokens or TLS keys belong in Terraform.
+
+In the root-owned gateway environment file, configure `SHARED_WIKI_URL`
+(the HTTPS origin) and `SHARED_WIKI_TOKEN`. This token authenticates Hermes
+to Wiki, not the person talking to Hermes. In the deployment checkout's
+`config/memory.yml`, replace `shared_wiki.owner_identities: {}` with an ingress
+mapping, e.g. `owner_identities: {discord: ["123456789012345678"]}`. Use your
+own numeric Discord account ID as a quoted string. If upgrading, move the
+old `SHARED_WIKI_OWNER_USER_ID` value there and remove that variable and
+`SHARED_WIKI_PRIVATE_CHANNEL_IDS`. An empty/invalid mapping fails configuration.
+
+P0 enables General and Worker by default; adjust `shared_wiki.profiles` as
+needed, without enabling Supermemory or widening existing tool permissions.
+**Only use Wiki-enabled profiles in owner-only Discord channels or threads,
+or in DMs with the owner.** This is a deployment requirement, not a Wiki
+visibility check. A shared channel shows the owner's reply to other readers,
+and a shared session can replay earlier recall or tool results to later turns
+even when those turns cannot contact Wiki. Shared channels would need a
+private reply path and isolated history. Wiki no longer changes auto-thread
+or mention settings; existing gateway routing and channel restrictions still
+apply. Run install again.
+
+Check the generated Profile has `memory.provider: shared-wiki` and the
+`shared-wiki-memory` skill. From an owner-only conversation, save a test
+preference, wait for `committed`, and ask about it in a new session. Verify
+that a transient chat did not create a write. To disable, remove Wiki
+configuration from the gateway environment file and rerun install.
+
+For another ingress, add its platform and owner ID only after verifying
+that its adapter binds the ID to authenticated per-turn sender metadata.
+A future Hermes iOS integration is not enabled by default; a shared token
+with a client-supplied sender ID is not an authenticated sender binding.
 
 ## Calendar and shared reference
 
@@ -292,9 +334,8 @@ Live E2E: run `tests/test_live_e2e_gate.py` on the OCI host as described in
 
 ## Upgrade and rollback
 
-Hermes migrates `state.db` forward on start (`schema_version` table, no
-downgrade path found in the 0.22.4 source). Re-pinning an older Hermes against a
-migrated `state.db` is therefore not a rollback; restore the backup instead.
+Hermes can migrate its persisted state on start. Re-pinning an older Hermes
+against migrated state is not a rollback; restore the backup instead.
 
 1. Before upgrading, stop the gateway and take a backup as the `hermes` user:
 

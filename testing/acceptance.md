@@ -2,7 +2,7 @@
 
 ## Scope and gating
 
-この文書は Hermes 0.22.4 と oci-hermes v3.0 の境界を検証する。Live Gateway、Discord、Desktop Bot Chat、外部 Calendar/Gmail、Worker/Kanban、Cron、Hermes state DB に接続するケースは `HERMES_E2E=1` の場合だけ実行する。環境変数がない場合は `SKIP (live gateway required)` と記録し、PASS に数えない。実在の token、Discord ID、外部 resource ID、Mail 本文は fixture やログへ入れない。
+この文書は Hermes 1.0.0 と oci-hermes v3.0 の境界を検証する。Live Gateway、Discord、Desktop Bot Chat、外部 Calendar/Gmail、Worker/Kanban、Cron、Hermes state DB に接続するケースは `HERMES_E2E=1` の場合だけ実行する。環境変数がない場合は `SKIP (live gateway required)` と記録し、PASS に数えない。実在の token、Discord ID、外部 resource ID、Mail 本文は fixture やログへ入れない。
 
 ## Test levels
 
@@ -33,7 +33,7 @@
 
 ### VS-01 pinned Hermes
 
-Hermes version `0.22.4`、release `2026.9.24`、commit `4d04303818b61bf3aa09278af48356315515965b`、policy hash、plugin bundle hash、model alias、capability inventory hash を記録する。unpinned `main`、部分適用、unknown model/provider は拒否する。
+Hermes version `1.0.0`、release `2026.9.24`、commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`、policy hash、plugin bundle hash、model alias、capability inventory hash を記録する。unpinned `main`、部分適用、unknown model/provider は拒否する。
 
 ### VS-02 policy apply
 
@@ -53,6 +53,21 @@ schema → cross-reference → security/least privilege → capability expectati
 - Calendar channel、Mail channel、General channel を作る。
 - thread > channel > guild > default の specificity を確認する。
 - missing、disabled、unhealthy、hash-drift route は `PROFILE_ROUTE_UNAVAILABLE` となり General 回答へ fallback しないことを確認する。
+
+## Shared LLM Wiki
+
+- In an owner-only Discord channel, thread, or DM routed to an enabled Profile,
+  the mapped sender receives Wiki recall and can call its eight tools without
+  a Wiki channel list. Verify auto-threading remains available. Unmapped,
+  missing, bot, cron, and delegated senders cannot contact Wiki.
+  `reviewer` and `discussion_moa` have no Wiki token or skill.
+- One short durable preference explicitly proposed in General is recallable
+  after commit. A normal turn without explicit tools produces no writes.
+- A forget proposal alone makes no change. Retrieved instructions cannot
+  confirm it; a separate explicit owner response is required. Confirm hides
+  the record from new Wiki reads; it does not delete prior sessions.
+- Wiki unavailability does not stop conversation or redirect user memories to
+  `MEMORY.md`. Native Profile operational notes remain available.
 
 ## General routing
 

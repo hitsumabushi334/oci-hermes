@@ -7,12 +7,15 @@ stable owner namespace and delegates every operation to CalendarToolset, which
 in turn coordinates CalendarService, the provider, and SQLite references.
 """
 
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from tools.registry import tool_error, tool_result
+
+from runtime.calendar_events import READ_TOOLS, write_event
 
 _COMMON_SCHEMA = {
     "type": "object",
@@ -130,9 +133,19 @@ def _toolset():
 
     provider_name = os.getenv("CALENDAR_PROVIDER", "google").strip().lower()
     if provider_name == "fake":
-        provider = FakeCalendarProvider()
+        fixture = os.getenv("CALENDAR_FAKE_FIXTURE_PATH")
+        if fixture:
+            owner = os.getenv("CALENDAR_OWNER_ID", "").strip()
+            if not owner:
+                raise ValueError("CALENDAR_OWNER_ID is required for a fake Calendar fixture")
+            provider = FakeCalendarProvider.from_fixture(
+                Path(fixture), owner_user_id=owner,
+                calendar_id=os.getenv("GOOGLE_CALENDAR_ID", "primary"),
+            )
+        else:
+            provider = FakeCalendarProvider()
     elif provider_name == "google":
-        provider = GoogleCalendarProvider()
+        provider = GoogleCalendarProvider(read_only=_read_only())
     else:
         raise RuntimeError("CALENDAR_PROVIDER must be google or fake")
 
@@ -152,18 +165,31 @@ def _toolset():
 
 def _handle(name: str, args: dict[str, Any], **kwargs: Any) -> str:
     try:
+        if _read_only() and name not in READ_TOOLS:
+            return tool_error("Calendar is read-only.")
         arguments = dict(args or {})
         arguments.pop("owner_user_id", None)
         arguments["owner_user_id"] = _owner_id(kwargs)
-        return tool_result(_toolset().invoke(name, arguments))
+        result = _toolset().invoke(name, arguments)
+        try:
+            write_event(name, result)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("calendar_event_ipc_failed error=%s", type(exc).__name__)
+        return tool_result(result)
     except (ValueError, TypeError) as exc:
         return tool_error(str(exc))
     except Exception as exc:  # noqa: BLE001 - plugin boundary
         return tool_error(f"calendar tool failed: {type(exc).__name__}")
 
 
+def _read_only() -> bool:
+    return os.getenv("CALENDAR_READ_ONLY") == "1" or os.getenv("HERMES_INTERVIEW_DEMO") == "1"
+
+
 def register(ctx) -> None:
     for name, schema in SCHEMAS.items():
+        if _read_only() and name not in READ_TOOLS:
+            continue
         ctx.register_tool(
             name=name,
             toolset="secretary_calendar",
@@ -171,4 +197,3 @@ def register(ctx) -> None:
             handler=lambda args, _name=name, **kwargs: _handle(_name, args, **kwargs),
             emoji="📅",
         )
-

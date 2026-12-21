@@ -8,7 +8,7 @@ can import it without pulling heavier runtime modules.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 _KEYWORDS = (
@@ -29,6 +29,7 @@ _AUTHORIZATION = re.compile(
 _COOKIE_HEADER = re.compile(
     r'''(?i)(\b(?:set-)?cookie["']?\s*:\s*)("[^"\r\n]*=[^"\r\n]*"|'[^'\r\n]*=[^'\r\n]*'|[^\r\n"'=]+=[^\r\n]+)'''
 )
+_JWT_TOKEN = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
 _TOKEN_PATTERNS = (
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
@@ -38,23 +39,86 @@ _TOKEN_PATTERNS = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
     # JWT-like: three base64url segments separated by dots.
-    re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"),
+    _JWT_TOKEN,
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 # https://user:pass@host/... or https://token@host/...
 _URL_USERINFO = re.compile(r"(?i)(https?://)([^/@\s]+@)")
 
+_CREDENTIAL_KEY = re.compile(_KEYWORDS, re.IGNORECASE)
+_KEY_RUN = re.compile(r"[a-z0-9_-]+", re.IGNORECASE)
+_ASSIGNMENT_CANDIDATE = re.compile(
+    r"""(?i)(?<![a-z0-9_-])([a-z0-9_-]++)["']?\s*+[:=]\s*+["']?"""
+)
+_ASSIGNMENT_VALUE = re.compile(r"""(?![a-zA-Z][a-zA-Z0-9_-]*+\s++\[REDACTED\])[^\s"',;]{6}""")
+_AUTHORIZATION_VALUE = re.compile(
+    r"""(?i)\bauthorization["']?\s*+[:=]\s*+["']?[a-z][a-z0-9_-]*+\s++(?!\[REDACTED\])[^\s"',;{}]"""
+)
+_COOKIE_START = re.compile(r"""(?i)\b(?:set-)?cookie["']?\s*+:\s*+""")
+_COOKIE_END = {
+    '"': re.compile(r'["=\r\n]'),
+    "'": re.compile(r"['=\r\n]"),
+    "": re.compile(r"""["'=\r\n]"""),
+}
+_URL_CREDENTIAL = re.compile(r"(?i)https?://[^/@\s]++@")
+_BASE64URL_RUN = re.compile(r"[A-Za-z0-9_-]+")
+_JWT_START = re.compile(r"\beyJ[A-Za-z0-9_-]")
+
+
+def iter_credential_assignments(text: str) -> Iterator[tuple[str, int]]:
+    for match in _ASSIGNMENT_CANDIDATE.finditer(text):
+        key = match.group(1)
+        if _CREDENTIAL_KEY.search(key):
+            yield key, match.end()
+
+
+def is_credential_key(key: str) -> bool:
+    return _KEY_RUN.fullmatch(key) is not None and _CREDENTIAL_KEY.search(key) is not None
+
+
+def _contains_cookie_value(text: str) -> bool:
+    ends: dict[str, re.Match[str] | None] = {}
+    for match in _COOKIE_START.finditer(text):
+        start = match.end()
+        if start == len(text):
+            return False
+        quote = text[start] if text[start] in ('"', "'") else ""
+        start += bool(quote)
+        previous = ends.get(quote)
+        if quote not in ends or (previous is not None and previous.start() < start):
+            ends[quote] = _COOKIE_END[quote].search(text, start)
+        end = ends[quote]
+        if end is not None and end[0] == "=" and (
+            quote or (end.start() > start and text[end.end():end.end() + 1] not in ("", "\r", "\n"))
+        ):
+            return True
+    return False
+
+
+def _contains_jwt(text: str) -> bool:
+    previous = None
+    first = second = False
+    for segment in _BASE64URL_RUN.finditer(text):
+        joined = previous is not None and text[previous.end():segment.start()] == "."
+        if joined and second and segment[0].strip("-"):
+            return True
+        second = joined and first
+        first = _JWT_START.search(text, segment.start(), segment.end()) is not None
+        previous = segment
+    return False
+
 
 def contains_secret_text(text: str) -> bool:
-    """Detect credentials with the same patterns used by the shared redactor."""
+    """Detect credential shapes without retrying at each character of a key."""
     if not text:
         return False
     return bool(
-        _AUTHORIZATION.search(text)
-        or _COOKIE_HEADER.search(text)
-        or _URL_USERINFO.search(text)
-        or _ASSIGNMENT.search(text)
-        or any(pattern.search(text) for pattern in _TOKEN_PATTERNS)
+        _AUTHORIZATION_VALUE.search(text)
+        or _contains_cookie_value(text)
+        or _URL_CREDENTIAL.search(text)
+        or any(_ASSIGNMENT_VALUE.match(text, start) for _, start in iter_credential_assignments(text))
+        or _contains_jwt(text)
+        or any(pattern.search(text) for pattern in _TOKEN_PATTERNS if pattern is not _JWT_TOKEN)
     )
 
 

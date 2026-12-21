@@ -273,6 +273,10 @@ cp -a "${REPO_ROOT}/plugins/." "${HERMES_HOME}/plugins/"
 # rendered into config. runtime.config copies it into each memory-enabled
 # profile's .env, the only secret source routed profiles read when multiplexed.
 if [[ "${SECRETARY_INSTALL_SUPERMEMORY:-0}" == "1" ]]; then
+  if [[ -n "${SHARED_WIKI_URL:-}" ]]; then
+    echo "Supermemory and shared Wiki are mutually exclusive" >&2
+    exit 1
+  fi
   if [[ -z "${SUPERMEMORY_API_KEY:-}" ]]; then
     echo "SECRETARY_INSTALL_SUPERMEMORY=1 requires a non-empty SUPERMEMORY_API_KEY in ${ENV_FILE}" >&2
     exit 1
@@ -403,19 +407,6 @@ fi
 install -d -o root -g root -m 0755 /etc/systemd/system
 install -o root -g root -m 0644   "${REPO_ROOT}/deployment/systemd/opencodex.service"   /etc/systemd/system/opencodex.service
 
-# Hermes reads only <profile home>/SOUL.md. Copy the source file when the
-# profile has none; an existing (possibly operator-edited) SOUL.md is kept.
-install_profile_assets() {
-  local profile_name="$1"
-  local profile_dir="${HERMES_HOME}/profiles/${profile_name}"
-  local source_soul="${REPO_ROOT}/profiles/${profile_name}/SOUL.md"
-
-  install -d -o hermes -g hermes -m 0750 "${profile_dir}"
-  if [[ ! -f "${profile_dir}/SOUL.md" && -f "${source_soul}" ]]; then
-    install -o hermes -g hermes -m 0640 "${source_soul}" "${profile_dir}/SOUL.md"
-  fi
-}
-
 # The env file is shell-compatible and is only sourced in this process for
 # preflight/config generation; it is never copied into the repository or logs.
 set -a
@@ -428,8 +419,7 @@ cd "${PREFIX}"
 OPENCODEX_PREFIX="${OPENCODEX_PREFIX:-/opt/opencodex}"
 OPENCODEX_HOME="${OPENCODEX_HOME:-/var/lib/opencodex}"
 OPENCODEX_BIN="${OPENCODEX_BIN:-${OPENCODEX_PREFIX}/bin/ocx}"
-# Resolve the same registry-backed provider set used by preflight.  Explicit
-# legacy provider overrides participate in conditional readiness gates too.
+# Resolve effective providers for the same conditional gates as preflight.
 USED_PROVIDER_LIST="$("${PYTHON_BIN}" - <<'PY'
 import os
 
@@ -440,14 +430,15 @@ from runtime.config import (
     resolve_model_block,
 )
 
-models_doc = load_models_doc()
-used = {
-    str(resolve_model_block(profile_id, models_doc)["provider"]).strip().lower()
-    for profile_id in list_profile_ids()
-}
 legacy_provider = str(os.environ.get("HERMES_MODEL_PROVIDER", "")).strip()
 if legacy_provider:
-    used.add(normalize_model_provider(legacy_provider, allow_legacy=True))
+    used = {normalize_model_provider(legacy_provider, allow_legacy=True)}
+else:
+    models_doc = load_models_doc()
+    used = {
+        str(resolve_model_block(profile_id, models_doc)["provider"]).strip().lower()
+        for profile_id in list_profile_ids()
+    }
 for provider_id in sorted(used):
     print(provider_id)
 PY
@@ -462,6 +453,12 @@ while IFS= read -r provider_id; do
     opencodex)
       OPENCODEX_USED=1
       ;;
+    opencode-go)
+      echo "OpenCode Go is built into Hermes and requires OPENCODE_GO_API_KEY in ${ENV_FILE}."
+      ;;
+    claude-subscription-directsdk-experimental)
+      echo "Claude Code CLI login and the Claude DirectSDK plugin must be provisioned as described in deployment/oci/README.md."
+      ;;
     "")
       ;;
     *)
@@ -472,6 +469,8 @@ while IFS= read -r provider_id; do
 done <<< "${USED_PROVIDER_LIST}"
 
 if [[ "${OPENCODEX_USED}" == "1" ]]; then
+  OPENCODEX_VERSION="$(read_lock_value opencodex version)"
+  OPENCODEX_PACKAGE="$(read_lock_value opencodex package)"
   if ! getent group opencodex >/dev/null 2>&1; then
     groupadd --system opencodex
   fi
@@ -490,22 +489,22 @@ if [[ "${OPENCODEX_USED}" == "1" ]]; then
   if [[ -x "${OPENCODEX_BIN}" ]]; then
     opencodex_version="$("${OPENCODEX_BIN}" --version 2>&1 || true)"
   fi
-  if [[ "${opencodex_version}" != *"2.9.1"* ]]; then
+  if [[ "${opencodex_version}" != "opencodex ${OPENCODEX_VERSION}" ]]; then
     if ! command -v npm >/dev/null 2>&1; then
-      echo "npm is required to install OpenCodex 2.9.1." >&2
+      echo "npm is required to install OpenCodex ${OPENCODEX_VERSION}." >&2
       exit 1
     fi
-    npm install -g --prefix /opt/opencodex @bitkyc08/opencodex@2.9.1
+    npm install -g --prefix "${OPENCODEX_PREFIX}" "${OPENCODEX_PACKAGE}@${OPENCODEX_VERSION}"
   else
-    echo "OpenCodex 2.9.1 is already installed; skipping npm install."
+    echo "OpenCodex ${OPENCODEX_VERSION} is already installed; skipping npm install."
   fi
   if [[ ! -x "${OPENCODEX_BIN}" ]]; then
     echo "OpenCodex binary not found at ${OPENCODEX_BIN} after installation." >&2
     exit 1
   fi
   opencodex_version="$("${OPENCODEX_BIN}" --version 2>&1 || true)"
-  if [[ "${opencodex_version}" != *"2.9.1"* ]]; then
-    echo "OpenCodex version check failed; expected 2.9.1, got: ${opencodex_version}" >&2
+  if [[ "${opencodex_version}" != "opencodex ${OPENCODEX_VERSION}" ]]; then
+    echo "OpenCodex version check failed; expected ${OPENCODEX_VERSION}, got: ${opencodex_version}" >&2
     exit 1
   fi
   echo "OpenCodex version: ${opencodex_version}"
@@ -568,17 +567,27 @@ check_opencodex_readiness() {
 }
 
 
-# Install assets for every profile declared in config/profiles.yml.
-mapfile -t PROFILE_NAMES < <(
-  "${PYTHON_BIN}" - <<'PY'
-from runtime.config import list_profile_ids
-for profile_id in list_profile_ids():
-    print(profile_id)
+if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE}" ]]; then
+  # The gateway runs as hermes; keep the credential root-owned but readable by that group.
+  chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"
+  chmod 0640 "${GOOGLE_SERVICE_ACCOUNT_FILE}"
+fi
+if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
+  "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
+    -r "${REPO_ROOT}/runtime/requirements.txt"
+fi
+"${PYTHON_BIN}" - "${REPO_ROOT}/config/profiles.yml" <<'PY'
+import sys
+from pathlib import Path
+
+from runtime.registry_applier import refresh_managed_profile_metadata
+
+refresh_managed_profile_metadata(Path.cwd(), Path(sys.argv[1]))
 PY
-)
-for profile_name in "${PROFILE_NAMES[@]}"; do
-  install_profile_assets "${profile_name}"
-done
+"${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
+chown -R hermes:hermes "${HERMES_HOME}"
+# Renders each SOUL with the shared persona and installs Wiki assets in enabled homes.
+runuser -u hermes -- "${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 # Hermes runs cron pre-run scripts only from the profile's scripts/ dir. The
 # github-pr-review job uses this shim for deterministic head-SHA dedupe.
 if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
@@ -591,17 +600,6 @@ if [[ -d "${HERMES_HOME}/profiles/reviewer" ]]; then
     "${REPO_ROOT}/services/scripts/github_review_pending.py" \
     "${HERMES_HOME}/profiles/reviewer/scripts/github_review_pending.py"
 fi
-if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE}" ]]; then
-  # The gateway runs as hermes; keep the credential root-owned but readable by that group.
-  chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"
-  chmod 0640 "${GOOGLE_SERVICE_ACCOUNT_FILE}"
-fi
-if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
-  "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
-    -r "${REPO_ROOT}/runtime/requirements.txt"
-fi
-"${PYTHON_BIN}" -m runtime.preflight --require-api-server-key
-"${PYTHON_BIN}" -m runtime.config --output "${HERMES_HOME}"
 verify_generated_model_providers() {
   # Generated configs come from config/models.yml/profile inheritance.  A
   # provider env value is only an explicit legacy override and is normalized
@@ -663,7 +661,6 @@ PY
 }
 verify_generated_model_providers
 
-chown -R hermes:hermes "${HERMES_HOME}"
 chmod 0600 "${ENV_FILE}"
 
 install -o root -g root -m 0644 \

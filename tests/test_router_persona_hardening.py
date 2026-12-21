@@ -46,12 +46,12 @@ class _Context:
     def register_tool(self, **kwargs) -> None:
         self.tools[kwargs["name"]] = kwargs
 
-    def register_hook(self, hook_name, callback) -> None:
+    def register_hook(self, hook_name, callback, **options) -> None:
         self.hooks.setdefault(hook_name, []).append(callback)
 
 
 def _event(text: str, *, chat_id: str = "general-1", thread_id: str | None = "thread-9"):
-    """The kwargs Hermes 0.22.4 passes to ``post_gateway_admission``."""
+    """The kwargs Hermes 1.0.0 passes to ``post_gateway_admission``."""
     source = {"platform": "discord", "chat_id": chat_id, "chat_type": "thread", "profile": "general"}
     if thread_id:
         source["thread_id"] = thread_id
@@ -184,11 +184,6 @@ class _Poster:
         self.posts.append(text)
 
 
-class _Renderer:
-    def render(self, text: str) -> str:
-        return text
-
-
 def _job(plugin, target: str = "calendar"):
     return plugin.RouteJob(
         target=target,
@@ -208,7 +203,7 @@ def test_run_job_reports_messenger_exception_to_the_user() -> None:
             raise RuntimeError("cli missing")
 
     poster = _Poster()
-    plugin.run_job(_job(plugin), messenger=_Broken(), renderer=_Renderer(), poster=poster)
+    plugin.run_job(_job(plugin), messenger=_Broken(), poster=poster)
 
     [text] = poster.posts
     assert "calendar" in text
@@ -221,7 +216,7 @@ def test_run_job_retries_a_failed_post_once() -> None:
     )
     poster = _Poster(failures=1)
 
-    plugin.run_job(_job(plugin), messenger=messenger, renderer=_Renderer(), poster=poster)
+    plugin.run_job(_job(plugin), messenger=messenger, poster=poster)
 
     assert poster.posts == ["10:00 会議"]
 
@@ -233,7 +228,7 @@ def test_run_job_logs_reason_codes_without_message_bodies(caplog) -> None:
     )
     caplog.set_level(logging.INFO)
 
-    plugin.run_job(_job(plugin), messenger=messenger, renderer=_Renderer(), poster=_Poster(failures=5))
+    plugin.run_job(_job(plugin), messenger=messenger, poster=_Poster(failures=5))
 
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "timed_out" in logged

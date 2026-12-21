@@ -39,8 +39,8 @@ def test_router_is_a_registered_non_hermes_caller() -> None:
     assert router["kind"] == "routing_layer"
     assert router["classification_ceiling"] == "CONFIDENTIAL"
     targets = set(router["allowed_targets"])
-    assert {"calendar", "mail", "worker"} <= targets
-    assert not targets & {"router", "persona", "general", "discussion_moa", "pi", "ops", "bot_admin"}
+    assert {"general", "calendar", "mail", "worker"} <= targets
+    assert not targets & {"router", "persona", "discussion_moa", "pi", "ops", "bot_admin"}
 
 
 def test_router_targets_list_router_as_initiator_in_both_registries() -> None:
@@ -73,6 +73,45 @@ def test_unregistered_caller_is_still_denied() -> None:
         SpecialistMessenger(caller_profile_id="persona").check("calendar", classification="CONFIDENTIAL")
 
 
+def test_specialist_messenger_attaches_one_existing_local_image(tmp_path) -> None:
+    from subprocess import CompletedProcess
+
+    from runtime.router import IMAGE_ONLY_MESSAGE, SpecialistMessenger
+
+    image = tmp_path / "calendar photo.png"
+    image.touch()
+    directory = tmp_path / "directory.jpg"
+    directory.mkdir()
+    calls = []
+
+    def run(argv, *, timeout):
+        calls.append(argv)
+        assert Path(argv[argv.index("--query-file") + 1]).read_text(encoding="utf-8") == IMAGE_ONLY_MESSAGE
+        return CompletedProcess(argv, 0, stdout="予定", stderr="")
+
+    messenger = SpecialistMessenger(caller_profile_id="router", runner=run)
+    result = messenger.send(target="calendar", message="", image_paths=[tmp_path / "missing.png", image, directory])
+
+    assert result["success"]
+    [argv] = calls
+    assert argv[1:4] == ["-p", "calendar", "chat"]
+    assert argv[argv.index("--image"):] == ["--image", str(image.resolve())]
+
+
+def test_specialist_messenger_rejects_empty_or_multiple_attachments(tmp_path) -> None:
+    from runtime.router import RouterError, SpecialistMessenger
+
+    image, other = tmp_path / "first.png", tmp_path / "second.png"
+    image.touch()
+    other.touch()
+    messenger = SpecialistMessenger(caller_profile_id="router", runner=lambda *args, **kwargs: pytest.fail("unexpected CLI call"))
+
+    with pytest.raises(RouterError, match="non-empty"):
+        messenger.send(target="calendar", message="", image_paths=[tmp_path / "missing.png"])
+    with pytest.raises(RouterError, match="only one image"):
+        messenger.send(target="calendar", message="確認して", image_paths=[image, other])
+
+
 def test_persona_uses_gemini_flash_through_opencodex_for_confidential_text() -> None:
     models = _load("config/models.yml")
     alias = models["model_aliases"]["opencodex-gemini-flash@1"]
@@ -97,17 +136,18 @@ def test_persona_service_model_resolves_through_the_provider_registry() -> None:
     }
 
 
-def test_briefing_can_call_persona_render_before_scheduled_delivery() -> None:
+def test_briefing_does_not_render_replies_through_persona() -> None:
     toolsets = _load("config/toolsets.yml")
 
-    assert toolsets["toolset_catalog"]["secretary_persona"]["plugin"] == "secretary_persona"
-    assert "secretary_persona" in toolsets["profile_toolsets"]["briefing"]["allow"]
+    assert "secretary_persona" not in toolsets["toolset_catalog"]
+    assert "secretary_persona" not in toolsets["profile_toolsets"]["briefing"]["allow"]
 
 
-def test_router_and_persona_plugins_are_enabled_in_gateway_config() -> None:
+def test_router_but_not_persona_is_enabled_in_gateway_config() -> None:
     from runtime.config import RuntimeSettings, render_gateway_config
 
     gateway = render_gateway_config(RuntimeSettings(discord_guild_id="g", general_channel_id="c", calendar_channel_id="k"))
 
     assert "secretary_router" in gateway["plugins"]["enabled"]
-    assert "secretary_persona" in gateway["plugins"]["enabled"]
+    assert "secretary_persona" not in gateway["plugins"]["enabled"]
+    assert _load("config/models.yml")["service_models"]["approval_reviewer"]["default_alias"] == "opencodex-gemini-flash@1"
