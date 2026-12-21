@@ -1,5 +1,9 @@
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).parents[1]
@@ -22,6 +26,77 @@ def test_oci_installer_renders_service_user_writable_home_without_root() -> None
     assert install.index('chown -R hermes:hermes "${HERMES_HOME}"') < install.index(renders[0])
     smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
     assert [line.strip() for line in smoke.splitlines() if "-m runtime.config --output" in line] == renders
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not expose POSIX executable bits")
+def test_oci_installer_is_executable() -> None:
+    assert (ROOT / "deployment" / "oci" / "install.sh").stat().st_mode & 0o111
+
+
+def test_oci_installer_installs_requirements_before_yaml_import() -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    assert install.index('-r "${REPO_ROOT}/runtime/requirements.txt"') < install.index("import yaml")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="OCI installer requires POSIX Bash")
+def test_oci_installer_defers_all_unit_activation_when_requested() -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    activation = install[install.index("systemctl daemon-reload") : install.index('echo "Installed Hermes')]
+    result = subprocess.run(
+        ["bash", "-ec", 'systemctl() { echo "$*"; }; START_SERVICE=0; OPENCODEX_USED=1;\n' + activation],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.splitlines() == ["daemon-reload"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="OCI installer requires POSIX Bash and file modes")
+def test_oci_installer_persists_the_gateway_python_environment(tmp_path: Path) -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    setup = install[install.index('\nHERMES_HOME=') : install.index('\nHERMES_BIN=')]
+    persist = install[install.index('\npersist_env_value()') : install.index('\nif ! command -v gh')]
+    env_file = tmp_path / "gateway.env"
+    env_file.write_text("# operator settings\nDISCORD_BOT_TOKEN=test-fixture\n", encoding="utf-8")
+    shell = f"""
+chown() {{ :; }}
+unset HERMES_INSTALL_STATE_DIR
+PYTHON_BIN={shlex.quote(sys.executable)}
+ENV_FILE={shlex.quote(str(env_file))}
+HERMES_HOME=/var/lib/custom-hermes
+PI_REPO_ROOT=/pi
+PI_WORKTREE_ROOT=/worktrees
+ARTIFACT_ROOT=/artifacts
+OBSIDIAN_VAULT=/vault
+{setup}
+{persist}
+export -p | grep 'HERMES_INSTALL_STATE_DIR='
+"""
+    result = subprocess.run(["bash", "-ec", shell], check=True, capture_output=True, text=True)
+    assert "HERMES_INSTALL_STATE_DIR=" in result.stdout
+    expected = "HERMES_INSTALL_STATE_DIR=/var/lib/custom-hermes/oci-install-state"
+    assert expected in env_file.read_text(encoding="utf-8").splitlines()
+    subprocess.run(["bash", "-ec", shell], check=True, capture_output=True, text=True)
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    assert lines.count(expected) == 1
+    assert lines[:2] == ["# operator settings", "DISCORD_BOT_TOKEN=test-fixture"]
+    assert env_file.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="OCI installer requires POSIX Bash and paths")
+def test_oci_installer_removes_only_its_drop_ins_when_encryption_is_disabled(tmp_path: Path) -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    cleanup = install[install.index("\nfor entry in hermes-secretary-minimal.service:gateway") :
+                      install.index("\nsystemctl daemon-reload")]
+    cleanup = cleanup.replace("/etc/systemd/system", str(tmp_path))
+    units = ("hermes-secretary-minimal.service", "opencodex.service", "hermes-secretary-registry-applier.service")
+    for unit in units:
+        drop_ins = tmp_path / f"{unit}.d"
+        drop_ins.mkdir()
+        (drop_ins / "20-credentials.conf").touch()
+        (drop_ins / "40-operator.conf").touch()
+    subprocess.run(["bash", "-ec", "OCI_ENCRYPTED_CREDENTIALS=0\n" + cleanup], check=True)
+    assert sorted(path.name for path in tmp_path.glob("*/*")) == ["40-operator.conf"] * len(units)
 
 
 def test_all_primary_units_apply_baseline_hardening() -> None:

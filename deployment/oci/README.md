@@ -112,6 +112,48 @@ sudo deployment/oci/install.sh
 sudo deployment/oci/smoke-test.sh
 ```
 
+`sudo env START_SERVICE=0 deployment/oci/install.sh` はユニットを配置するだけで、
+サービスやタイマーを起動・有効化しません。
+
+`install.sh` は `HERMES_INSTALL_STATE_DIR`（既定値は
+`<HERMES_HOME>/oci-install-state`）を `gateway.env` に書き込みます。Gateway は
+この設定で Hermes の自動生成環境ではなく、インストーラーが準備した Python 環境を
+使います。
+
+### systemd の暗号化 credential
+
+新規 OCI 配置では `gateway.env` に `OCI_ENCRYPTED_CREDENTIALS=1` と
+非秘密設定のみを置けます。秘密管理ツールから次のキーを持つ JSON object を
+stdin で渡してください（シェル引数や一時ファイルには置きません）。
+
+```text
+DISCORD_BOT_TOKEN GEMINI_API_KEY GOOGLE_CALENDAR_ID GOOGLE_SERVICE_ACCOUNT_JSON
+OPENCODE_API_KEY
+```
+
+Researcher 用に `TAVILY_API_KEY` または `PARALLEL_API_KEY` を少なくとも
+一つ指定してください。両方を指定すると Tavily を優先し、Parallel にフォールバックします。
+
+```bash
+sudo systemd-creds setup
+# Pipe the JSON from your secret manager to this command:
+sudo /usr/bin/python3 deployment/oci/oci_credentials.py encrypt
+sudo env START_SERVICE=0 deployment/oci/install.sh
+```
+
+暗号化 bundle は `/etc/credstore.encrypted/hermes-secretary`（root、0700、
+ファイルは 0600）に保存されます。ローカル API キーも生成されます。
+Gateway、Registry applier、OpenCodex の drop-in は
+`LoadCredentialEncrypted=` を使います。Gateway と OpenCodex は起動時に
+`$CREDENTIALS_DIRECTORY` から tmpfs の `RuntimeDirectory` に必要なファイルを
+展開します（ディレクトリ 0700、ファイル 0600）。Gateway の各 Profile の
+`.env` はそのランタイムファイルへのリンクです。永続ディスクに平文は
+保存しません。OpenCodex の `opencodex.env` はこのモードでは読み込まれません。
+既存の空でない Profile `.env` はインストーラーが置き換えません。
+この構成では Discord の `/secret` ではなく bundle の再生成と対象サービスの
+再起動で更新してください。サービス外で実行する CLI には credential が
+自動で渡されないため、Gateway 起動後の実サービスで動作を確認してください。
+
 最低限、`HERMES_HOME`、`HERMES_BIN`、Discord の channel IDs、
 `HERMES_TIMEZONE` を設定します。解決された provider に応じて
 OpenCodex / Cursor の設定、Calendar provider の値を追加します。推論の

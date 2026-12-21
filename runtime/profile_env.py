@@ -88,6 +88,8 @@ def set_profile_env(home: Path, name: str, value: str | None, *, preserve_existi
     """Set (or drop, when ``value`` is falsy) ``name`` in ``<home>/.env``; keep every other line."""
     if value is not None and ("\n" in value or "\r" in value):
         raise ValueError(f"invalid newline in {name}")
+    if value and os.getenv("OCI_ENCRYPTED_CREDENTIALS") == "1":
+        raise PermissionError("profile credentials are managed by systemd")
     with profile_env_lock(home):
         _replace_profile_env(home, name, value, preserve_existing=preserve_existing)
 
@@ -112,6 +114,8 @@ def _replace_profile_env(
         kept.append(f"{name}={value}\n")
     if kept == lines:
         return
+    if path.is_symlink():
+        raise PermissionError("cannot replace a linked profile environment")
     fd, tmp_name = tempfile.mkstemp(dir=home, prefix=".env.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
