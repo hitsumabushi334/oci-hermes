@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -22,6 +23,25 @@ def test_oci_installer_renders_service_user_writable_home_without_root() -> None
     assert install.index('chown -R hermes:hermes "${HERMES_HOME}"') < install.index(renders[0])
     smoke = (ROOT / "deployment" / "oci" / "smoke-test.sh").read_text(encoding="utf-8")
     assert [line.strip() for line in smoke.splitlines() if "-m runtime.config --output" in line] == renders
+
+
+def test_oci_installer_is_executable_and_installs_requirements_before_yaml_import() -> None:
+    path = ROOT / "deployment" / "oci" / "install.sh"
+    assert path.stat().st_mode & 0o111
+    install = path.read_text(encoding="utf-8")
+    assert install.index('-r "${REPO_ROOT}/runtime/requirements.txt"') < install.index("import yaml")
+
+
+def test_oci_installer_defers_all_unit_activation_when_requested() -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    activation = install[install.index("systemctl daemon-reload") : install.index('echo "Installed Hermes')]
+    result = subprocess.run(
+        ["bash", "-ec", 'systemctl() { echo "$*"; }; START_SERVICE=0; OPENCODEX_USED=1;\n' + activation],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.splitlines() == ["daemon-reload"]
 
 
 def test_all_primary_units_apply_baseline_hardening() -> None:

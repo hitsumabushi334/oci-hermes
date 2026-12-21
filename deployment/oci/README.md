@@ -112,6 +112,9 @@ sudo deployment/oci/install.sh
 sudo deployment/oci/smoke-test.sh
 ```
 
+`sudo env START_SERVICE=0 deployment/oci/install.sh` はユニットを配置するだけで、
+サービスやタイマーを起動・有効化しません。
+
 最低限、`HERMES_HOME`、`HERMES_BIN`、Discord の channel IDs、
 `HERMES_TIMEZONE` を設定します。解決された provider に応じて
 OpenCodex / Cursor の設定、Calendar provider の値を追加します。推論の

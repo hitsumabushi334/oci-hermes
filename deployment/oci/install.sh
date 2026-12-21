@@ -180,6 +180,11 @@ if [[ "${HERMES_ACTUAL_COMMIT}" != "${LOCK_HERMES_COMMIT}" ]]; then
   exit 1
 fi
 
+if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
+  "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
+    -r "${REPO_ROOT}/runtime/requirements.txt"
+fi
+
 if ! id hermes >/dev/null 2>&1; then
   useradd --system --home-dir "${HERMES_HOME}" --create-home --shell /usr/sbin/nologin hermes
 fi
@@ -572,10 +577,6 @@ if [[ -n "${GOOGLE_SERVICE_ACCOUNT_FILE:-}" && -f "${GOOGLE_SERVICE_ACCOUNT_FILE
   chown root:hermes "${GOOGLE_SERVICE_ACCOUNT_FILE}"
   chmod 0640 "${GOOGLE_SERVICE_ACCOUNT_FILE}"
 fi
-if [[ -f "${REPO_ROOT}/runtime/requirements.txt" ]]; then
-  "${PYTHON_BIN}" -m pip install --disable-pip-version-check --no-input \
-    -r "${REPO_ROOT}/runtime/requirements.txt"
-fi
 "${PYTHON_BIN}" - "${REPO_ROOT}/config/profiles.yml" <<'PY'
 import sys
 from pathlib import Path
@@ -676,13 +677,13 @@ for registry_unit in hermes-secretary-registry-applier.service hermes-secretary-
   install -o root -g root -m 0644 "${SCRIPT_DIR}/${registry_unit}" "/etc/systemd/system/${registry_unit}"
 done
 systemctl daemon-reload
-systemctl enable --now hermes-secretary-registry-applier.path
-if [[ "${OPENCODEX_USED}" == "1" ]]; then
-  systemctl enable opencodex.service
-fi
-systemctl enable hermes-secretary-minimal.service
-systemctl enable hermes-secretary-calendar-retention.timer
 if [[ "${START_SERVICE:-1}" == "1" ]]; then
+  systemctl enable --now hermes-secretary-registry-applier.path
+  if [[ "${OPENCODEX_USED}" == "1" ]]; then
+    systemctl enable opencodex.service
+  fi
+  systemctl enable hermes-secretary-minimal.service
+  systemctl enable hermes-secretary-calendar-retention.timer
   if [[ "${OPENCODEX_USED}" == "1" ]]; then
     systemctl restart opencodex.service
     check_opencodex_readiness
