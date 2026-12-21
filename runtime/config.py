@@ -1019,11 +1019,13 @@ def _link_profile_plugin(root: Path, profile_dir: Path, plugin_path: Path, *, en
     should_link = enabled and source.is_dir()
     junction = target.is_junction()
     if target.is_symlink() or junction:
-        points_to_source = (
-            target.resolve() == source.resolve() if junction
-            else Path(os.path.abspath(target.parent / target.readlink())) == source.absolute()
+        destination = (
+            target.resolve() if junction
+            else Path(os.path.abspath(target.parent / target.readlink()))
         )
-        if points_to_source == should_link:
+        points_to_source = destination == (source.resolve() if junction else Path(os.path.abspath(source)))
+        managed_link = points_to_source or Path(*destination.parts[-len(plugin_path.parts):]) == plugin_path
+        if (should_link and points_to_source) or (not should_link and not managed_link):
             return
         if junction:
             target.rmdir()

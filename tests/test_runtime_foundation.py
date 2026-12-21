@@ -524,6 +524,37 @@ def test_write_configs_reconciles_enabled_bundled_plugins(tmp_path: Path) -> Non
     assert not (calendar / "secretary_calendar").is_junction()
 
 
+def test_write_configs_removes_disabled_links_to_an_old_home(tmp_path: Path) -> None:
+    root = tmp_path / "current"
+    profile_plugins = root / "profiles" / "discussion_moa" / "plugins"
+    profile_plugins.mkdir(parents=True)
+    old_plugins = tmp_path / "old" / "plugins"
+    external = tmp_path / "local-plugin"
+    for name, destination in {
+        "secretary_calendar": old_plugins / "secretary_calendar",
+        "secretary_time": old_plugins / "secretary_time",
+        "local-plugin": external,
+    }.items():
+        destination.mkdir(parents=True)
+        link = profile_plugins / name
+        try:
+            link.symlink_to(destination, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            from _winapi import CreateJunction
+
+            CreateJunction(str(destination), str(link))
+    (old_plugins / "secretary_time").rmdir()
+    (root / "plugins" / "secretary_calendar").mkdir(parents=True)
+
+    write_configs(root, RuntimeSettings("guild-1", "general-1", "calendar-1"))
+
+    assert sorted(p.name for p in profile_plugins.iterdir()) == ["local-plugin"]
+    assert (profile_plugins / "local-plugin").resolve() == external.resolve()
+    assert (old_plugins / "secretary_calendar").is_dir()
+
+
 def test_write_configs_links_escalation_only_in_specialists(tmp_path: Path) -> None:
     source = tmp_path / "plugins" / "secretary_escalation"
     source.mkdir(parents=True)
