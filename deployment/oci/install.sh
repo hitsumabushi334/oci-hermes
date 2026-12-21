@@ -704,13 +704,15 @@ install -o root -g root -m 0644 \
 for registry_unit in hermes-secretary-registry-applier.service hermes-secretary-registry-applier.path; do
   install -o root -g root -m 0644 "${SCRIPT_DIR}/${registry_unit}" "/etc/systemd/system/${registry_unit}"
 done
-if [[ "${OCI_ENCRYPTED_CREDENTIALS:-0}" == "1" ]]; then
-  for entry in hermes-secretary-minimal.service:gateway opencodex.service:opencodex hermes-secretary-registry-applier.service:registry; do
-    unit_dir="/etc/systemd/system/${entry%:*}.d"
+for entry in hermes-secretary-minimal.service:gateway opencodex.service:opencodex hermes-secretary-registry-applier.service:registry; do
+  unit_dir="/etc/systemd/system/${entry%:*}.d"
+  if [[ "${OCI_ENCRYPTED_CREDENTIALS:-0}" == "1" ]]; then
     install -d -o root -g root -m 0755 "${unit_dir}"
     install -o root -g root -m 0644 "${SCRIPT_DIR}/credentials.d/${entry#*:}.conf" "${unit_dir}/20-credentials.conf"
-  done
-fi
+  else
+    rm -f -- "${unit_dir}/20-credentials.conf"
+  fi
+done
 systemctl daemon-reload
 if [[ "${START_SERVICE:-1}" == "1" ]]; then
   systemctl enable --now hermes-secretary-registry-applier.path

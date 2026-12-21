@@ -77,6 +77,21 @@ export -p | grep 'HERMES_INSTALL_STATE_DIR='
     assert env_file.stat().st_mode & 0o777 == 0o600
 
 
+def test_oci_installer_removes_only_its_drop_ins_when_encryption_is_disabled(tmp_path: Path) -> None:
+    install = (ROOT / "deployment" / "oci" / "install.sh").read_text(encoding="utf-8")
+    cleanup = install[install.index("\nfor entry in hermes-secretary-minimal.service:gateway") :
+                      install.index("\nsystemctl daemon-reload")]
+    cleanup = cleanup.replace("/etc/systemd/system", str(tmp_path))
+    units = ("hermes-secretary-minimal.service", "opencodex.service", "hermes-secretary-registry-applier.service")
+    for unit in units:
+        drop_ins = tmp_path / f"{unit}.d"
+        drop_ins.mkdir()
+        (drop_ins / "20-credentials.conf").touch()
+        (drop_ins / "40-operator.conf").touch()
+    subprocess.run(["bash", "-ec", "OCI_ENCRYPTED_CREDENTIALS=0\n" + cleanup], check=True)
+    assert sorted(path.name for path in tmp_path.glob("*/*")) == ["40-operator.conf"] * len(units)
+
+
 def test_all_primary_units_apply_baseline_hardening() -> None:
     assert {unit.name for unit in SYSTEMD.glob("*.service")} == {"opencodex.service"}
     units = sorted(SYSTEMD.glob("*.service")) + [OCI_UNIT]
