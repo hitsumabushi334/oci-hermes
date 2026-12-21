@@ -4,6 +4,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
+from calendar_adapter.protocol import CalendarAttendee
+
 
 def _require_aware(value: datetime | None, field_name: str) -> None:
     if value is not None and (value.tzinfo is None or value.utcoffset() is None):
@@ -63,6 +65,9 @@ class CalendarCandidate:
     recurring_parent_id: str | None = None
     has_future_occurrences: bool = False
     is_all_day: bool = False
+    location: str | None = None
+    attendees: tuple[CalendarAttendee, ...] = ()
+    description: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +104,9 @@ class ToolResult:
                     recurring_parent_id=item.get("recurring_parent_id"),
                     has_future_occurrences=item.get("has_future_occurrences", False),
                     is_all_day=item.get("is_all_day", False),
+                    location=item.get("location"),
+                    attendees=tuple(CalendarAttendee(**attendee) for attendee in item.get("attendees", ())),
+                    description=item.get("description"),
                 )
                 for item in data.get("items", [])
             ),

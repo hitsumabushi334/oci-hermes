@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from calendar_tool.models import EventDraft, EventPatch
 
-from .protocol import ExternalCalendarEvent, ProviderOutcomeUnknown
+from .protocol import CalendarAttendee, ExternalCalendarEvent, ProviderOutcomeUnknown
 
 
 class GoogleCalendarError(RuntimeError):
@@ -95,6 +95,13 @@ def parse_google_event(
         recurring_parent_id=str(recurring_parent_id) if recurring_parent_id else None,
         has_future_occurrences=bool(recurring_parent_id or recurring_rules),
         is_all_day=start_all_day,
+        location=payload.get("location") or None,
+        attendees=tuple(
+            CalendarAttendee(email=item.get("email"), display_name=item.get("displayName"))
+            for item in payload.get("attendees") or ()
+            if item.get("email") or item.get("displayName")
+        ),
+        description=payload.get("description") or None,
     )
 
 

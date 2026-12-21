@@ -9,6 +9,12 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
+class CalendarAttendee:
+    email: str | None = None
+    display_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ExternalCalendarEvent:
     event_id: str
     owner_user_id: str
@@ -20,6 +26,9 @@ class ExternalCalendarEvent:
     recurring_parent_id: str | None = None
     has_future_occurrences: bool = False
     is_all_day: bool = False
+    location: str | None = None
+    attendees: tuple[CalendarAttendee, ...] = ()
+    description: str | None = None
 
 
 class ProviderOutcomeUnknown(RuntimeError):
