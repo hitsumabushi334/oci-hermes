@@ -30,6 +30,7 @@ Hermes が Profile/Bot、session、memory、Bot Chat、`delegate_task`、Worker/
 | 独自拡張 | [extensions/extensions.md](extensions/extensions.md) |
 | Cursor/OpenCodex | [cursor/README.md](cursor/README.md) |
 | OCI運用 | [deployment/runbook.md](deployment/runbook.md) |
+| 既知の問題 | [docs/known-issues.md](docs/known-issues.md) |
 | 受入試験 | [testing/acceptance.md](testing/acceptance.md) |
 | 要件対応 | [traceability.md](traceability.md) |
 
