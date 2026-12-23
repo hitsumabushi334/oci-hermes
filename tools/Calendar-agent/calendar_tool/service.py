@@ -58,9 +58,7 @@ class CalendarService:
                 event_id=reference.external_event_id,
             )
             if latest is not None:
-                candidates_by_event_id[latest.event_id] = self._candidate(
-                    latest, reference_id=reference.reference_id
-                )
+                candidates_by_event_id[latest.event_id] = self._candidate(latest)
             else:
                 candidates_by_event_id[reference.external_event_id] = (
                     self._candidate_from_reference(reference)
@@ -74,12 +72,7 @@ class CalendarService:
                 reference, current
             ):
                 continue
-            candidates_by_event_id.setdefault(
-                event.event_id,
-                self._candidate(
-                    event, reference_id=reference.reference_id if reference else None
-                ),
-            )
+            candidates_by_event_id.setdefault(event.event_id, self._candidate(event))
         candidates = tuple(
             sorted(
                 candidates_by_event_id.values(),
@@ -104,14 +97,12 @@ class CalendarService:
         target_id = reference_id or external_event_id
         if not target_id:
             return ToolResult(status="error", summary_ja="予定を特定できません。")
-        reference, event = self._find_event(owner_user_id, target_id)
+        _reference, event = self._find_event(owner_user_id, target_id)
         if event is None:
             return ToolResult(
                 status="error", summary_ja="外部カレンダー上の予定が見つかりません。"
             )
-        candidate = self._candidate(
-            event, reference_id=reference.reference_id if reference else None
-        )
+        candidate = self._candidate(event)
         return ToolResult(
             status="completed",
             summary_ja="最新の予定を取得しました。",
@@ -123,10 +114,8 @@ class CalendarService:
     def _find_event(
         self, owner_user_id: str, target_id: str
     ) -> tuple[EventReference | None, ExternalCalendarEvent | None]:
-        """Look up an event whether or not this caller has a stored reference to it."""
-        reference = self.references.get_event_reference(
-            target_id, owner_user_id=owner_user_id
-        )
+        """Look up an event by stored reference, or by event ID in the configured calendar."""
+        reference = self.references.get_event_reference(target_id)
         event = self.provider.get_event(
             owner_user_id=owner_user_id,
             calendar_id=reference.external_calendar_id if reference else None,
@@ -152,9 +141,7 @@ class CalendarService:
         limit = max(1, min(int(page_size), 5))
 
         if reference_id:
-            reference = self.references.get_event_reference(
-                reference_id, owner_user_id=owner_user_id
-            )
+            reference = self.references.get_event_reference(reference_id)
             if reference is None:
                 return self.get_event(
                     owner_user_id=owner_user_id, reference_id=reference_id
@@ -184,9 +171,7 @@ class CalendarService:
                 candidate_id = result.get("reference_id")
             if not isinstance(candidate_id, str) or candidate_id in seen_reference_ids:
                 continue
-            reference = self.references.get_event_reference(
-                candidate_id, owner_user_id=owner_user_id
-            )
+            reference = self.references.get_event_reference(candidate_id)
             if reference is None:
                 continue
             seen_reference_ids.add(candidate_id)
@@ -243,11 +228,7 @@ class CalendarService:
             reference = self.references.get_by_external_event_id(event.event_id)
             if reference is not None and reference.owner_user_id != owner_user_id:
                 continue
-            provider_candidates.append(
-                self._candidate(
-                    event, reference_id=reference.reference_id if reference else None
-                )
-            )
+            provider_candidates.append(self._candidate(event))
         if len(provider_candidates) == 1:
             candidate = provider_candidates[0]
             return ToolResult(
@@ -272,7 +253,10 @@ class CalendarService:
                 self.references.decode_operation_result(previous) or {}
             )
         self.references.save_operation(
-            operation_id=operation_id, operation_type="create", status="started"
+            operation_id=operation_id,
+            operation_type="create",
+            status="started",
+            owner_user_id=draft.owner_user_id,
         )
         try:
             external = self.provider.create_event(draft)
@@ -335,6 +319,7 @@ class CalendarService:
             operation_id=operation_id,
             operation_type="update",
             status="started",
+            owner_user_id=owner_user_id,
             reference_id=reference_id,
             external_event_id=latest.event_id,
         )
@@ -358,7 +343,7 @@ class CalendarService:
             return result
         new_reference = self._reference_from_external(
             EventDraft(
-                owner_user_id=owner_user_id,
+                owner_user_id=reference.owner_user_id if reference else owner_user_id,
                 source_profile_id="calendar",
                 calendar_id=updated.calendar_id,
                 summary=updated.summary,
@@ -411,6 +396,7 @@ class CalendarService:
             operation_id=operation_id,
             operation_type="delete",
             status="started",
+            owner_user_id=owner_user_id,
             reference_id=reference_id,
             external_event_id=latest.event_id,
         )
@@ -480,12 +466,22 @@ class CalendarService:
             external_event_id=result.external_event_id,
         )
 
-    @staticmethod
-    def _candidate(
-        event: ExternalCalendarEvent, *, reference_id: str | None
-    ) -> CalendarCandidate:
+    def _reference_id_for(self, event: ExternalCalendarEvent) -> str | None:
+        """Return an ID that leads back to this event, or None if it would find another one.
+
+        Copies of one invitation share an event ID across calendars.
+        """
+        reference = self.references.get_by_external_event_id(event.event_id)
+        if reference is not None:
+            same_calendar = reference.external_calendar_id == event.calendar_id
+            return reference.reference_id if same_calendar else None
+        if self.provider.default_calendar_id in (None, event.calendar_id):
+            return f"{REFERENCE_PREFIX}{event.event_id}"
+        return None
+
+    def _candidate(self, event: ExternalCalendarEvent) -> CalendarCandidate:
         return CalendarCandidate(
-            reference_id=reference_id or f"{REFERENCE_PREFIX}{event.event_id}",
+            reference_id=self._reference_id_for(event),
             external_event_id=event.event_id,
             calendar_id=event.calendar_id,
             summary=event.summary,

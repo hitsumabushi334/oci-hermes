@@ -36,6 +36,8 @@ class ProviderOutcomeUnknown(RuntimeError):
 
 
 class CalendarProvider(Protocol):
+    default_calendar_id: str | None
+
     def list_events(
         self,
         *,

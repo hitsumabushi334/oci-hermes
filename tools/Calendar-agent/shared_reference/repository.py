@@ -88,6 +88,7 @@ class ReferenceRepository:
                 "reference_id": "TEXT",
                 "external_event_id": "TEXT",
                 "created_at": "TEXT",
+                "owner_user_id": "TEXT",
             },
         )
         self._connection.executescript(
@@ -367,6 +368,7 @@ class ReferenceRepository:
         error_code: str | None = None,
         reference_id: str | None = None,
         external_event_id: str | None = None,
+        owner_user_id: str | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
     ) -> None:
@@ -383,9 +385,10 @@ class ReferenceRepository:
             """
             INSERT INTO operations(
                 operation_id, operation_type, status, reference_id,
-                external_event_id, result_json, error_code, created_at, updated_at
+                external_event_id, result_json, error_code, created_at, updated_at,
+                owner_user_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(operation_id) DO UPDATE SET
                 operation_type=operations.operation_type,
                 status=excluded.status,
@@ -395,7 +398,8 @@ class ReferenceRepository:
                 ),
                 result_json=COALESCE(excluded.result_json, operations.result_json),
                 error_code=excluded.error_code,
-                updated_at=excluded.updated_at
+                updated_at=excluded.updated_at,
+                owner_user_id=COALESCE(operations.owner_user_id, excluded.owner_user_id)
             """,
             (
                 operation_id,
@@ -409,6 +413,7 @@ class ReferenceRepository:
                 error_code,
                 _iso(created),
                 _iso(now),
+                owner_user_id,
             ),
         )
         self._connection.commit()
@@ -435,7 +440,8 @@ class ReferenceRepository:
             clauses.append("o.reference_id = ?")
             params.append(reference_id)
         if owner_user_id is not None:
-            clauses.append("r.owner_user_id = ?")
+            # Rows written before operations stored their owner fall back to the reference's owner.
+            clauses.append("COALESCE(o.owner_user_id, r.owner_user_id) = ?")
             params.append(owner_user_id)
         if source_profile_id is not None:
             clauses.append("r.source_profile_id = ?")

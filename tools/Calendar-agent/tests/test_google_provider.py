@@ -165,6 +165,93 @@ def test_reference_from_one_conversation_works_in_another() -> None:
     assert google.event == {}
 
 
+def test_each_conversation_keeps_its_own_recent_operations() -> None:
+    tools, _google = _tools_on_one_shared_calendar()
+    created = tools.invoke(
+        "calendar_create_event",
+        {
+            "owner_user_id": "hermes-session:a",
+            "calendar_id": "primary",
+            "summary": "診察",
+            "start_at": "2026-12-24T10:00:00+09:00",
+            "end_at": "2026-12-24T10:30:00+09:00",
+            "timezone": "Asia/Tokyo",
+        },
+    )
+    tools.invoke(
+        "calendar_update_event",
+        {
+            "owner_user_id": "hermes-session:b",
+            "reference_id": created["reference_id"],
+            "patch": {"summary": "再診"},
+        },
+    )
+
+    def recent(owner: str, operation_type: str) -> list[str]:
+        operations = tools.service.references.list_operations(owner_user_id=owner, operation_type=operation_type)
+        return [operation.reference_id for operation in operations]
+
+    assert recent("hermes-session:a", "create") == [created["reference_id"]]
+    assert recent("hermes-session:a", "update") == []
+    assert recent("hermes-session:b", "create") == []
+    assert recent("hermes-session:b", "update") == [created["reference_id"]]
+    for owner, operation_type in [("hermes-session:a", "create"), ("hermes-session:b", "update")]:
+        resolved = tools.invoke(
+            "calendar_resolve_reference", {"owner_user_id": owner, "operation_type": operation_type}
+        )
+        assert resolved["reference_id"] == created["reference_id"]
+
+
+def test_event_from_another_calendar_gets_no_reference_that_points_at_the_configured_one() -> None:
+    copy = {
+        "id": "invite",
+        "summary": "会議",
+        "start": {"dateTime": "2026-12-24T10:00:00+09:00"},
+        "end": {"dateTime": "2026-12-24T10:30:00+09:00"},
+    }
+    provider = GoogleCalendarProvider(default_calendar_id="user@example.com")
+    provider._request = Mock(return_value={"items": [copy]})
+    tools = CalendarToolset(CalendarService(provider=provider, references=ReferenceRepository(":memory:")))
+
+    def listed(calendar_id: str) -> object:
+        arguments = {"owner_user_id": "hermes-session:a", "calendar_id": calendar_id}
+        return tools.invoke("calendar_list_events", arguments)["items"][0]["reference_id"]
+
+    assert listed("team@example.com") is None
+    assert listed("user@example.com") == "calendar-ref-invite"
+
+
+def test_reference_keeps_the_calendar_it_was_created_in_for_every_conversation() -> None:
+    provider = GoogleCalendarProvider(default_calendar_id="user@example.com")
+    event = {
+        "id": "invite",
+        "summary": "会議",
+        "start": {"dateTime": "2026-12-24T10:00:00+09:00"},
+        "end": {"dateTime": "2026-12-24T10:30:00+09:00"},
+    }
+    provider._request = Mock(return_value=event)
+    tools = CalendarToolset(CalendarService(provider=provider, references=ReferenceRepository(":memory:")))
+    created = tools.invoke(
+        "calendar_create_event",
+        {
+            "owner_user_id": "hermes-session:a",
+            "calendar_id": "team@example.com",
+            "summary": "会議",
+            "start_at": "2026-12-24T10:00:00+09:00",
+            "end_at": "2026-12-24T10:30:00+09:00",
+            "timezone": "Asia/Tokyo",
+        },
+    )
+
+    tools.invoke(
+        "calendar_delete_event",
+        {"owner_user_id": "hermes-session:b", "reference_id": created["reference_id"]},
+    )
+
+    [delete] = [call for call in provider._request.call_args_list if call.args[0] == "DELETE"]
+    assert delete.args[1] == "/calendars/team%40example.com/events/invite"
+
+
 def test_deleting_an_unknown_reference_is_not_reported_as_done() -> None:
     tools, google = _tools_on_one_shared_calendar()
 
