@@ -236,6 +236,12 @@ class GoogleCalendarProvider:
         except Exception as exc:  # pragma: no cover - malformed upstream response
             raise GoogleCalendarError("Google Calendar response was not JSON") from exc
 
+    def _select_calendar(self, calendar_id: str | None) -> str:
+        # Google resolves "primary" to the service account's own calendar, which the user never sees.
+        if not calendar_id or calendar_id == "primary":
+            return self.default_calendar_id
+        return calendar_id
+
     @staticmethod
     def _calendar_path(calendar_id: str) -> str:
         return f"/calendars/{quote(calendar_id, safe='')}"
@@ -247,7 +253,7 @@ class GoogleCalendarProvider:
         calendar_id: str | None = None,
         query: str | None = None,
     ) -> list[ExternalCalendarEvent]:
-        selected_calendar = calendar_id or self.default_calendar_id
+        selected_calendar = self._select_calendar(calendar_id)
         params: dict[str, Any] = {
             "singleEvents": "true",
             "orderBy": "startTime",
@@ -275,7 +281,7 @@ class GoogleCalendarProvider:
     def get_event(
         self, *, owner_user_id: str, calendar_id: str | None, event_id: str
     ) -> ExternalCalendarEvent | None:
-        calendar_id = calendar_id or self.default_calendar_id
+        calendar_id = self._select_calendar(calendar_id)
         try:
             payload = self._request(
                 "GET",
@@ -296,9 +302,10 @@ class GoogleCalendarProvider:
         )
 
     def create_event(self, draft: EventDraft) -> ExternalCalendarEvent:
+        calendar_id = self._select_calendar(draft.calendar_id)
         payload = self._request(
             "POST",
-            f"{self._calendar_path(draft.calendar_id)}/events",
+            f"{self._calendar_path(calendar_id)}/events",
             params={"sendUpdates": "none"},
             json=_event_body(
                 summary=draft.summary,
@@ -314,7 +321,7 @@ class GoogleCalendarProvider:
         return parse_google_event(
             payload,
             owner_user_id=draft.owner_user_id,
-            calendar_id=draft.calendar_id,
+            calendar_id=calendar_id,
             default_timezone=self.default_timezone,
         )
 
