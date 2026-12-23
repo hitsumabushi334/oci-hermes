@@ -102,13 +102,13 @@ class FakeCalendarProvider(CalendarProvider):
         return sorted(events, key=lambda event: (event.start_at, event.event_id))
 
     def get_event(
-        self, *, owner_user_id: str, calendar_id: str, event_id: str
+        self, *, owner_user_id: str, calendar_id: str | None, event_id: str
     ) -> ExternalCalendarEvent | None:
         event = self._events.get(event_id)
         if (
             event is None
             or event.owner_user_id != owner_user_id
-            or event.calendar_id != calendar_id
+            or (calendar_id is not None and event.calendar_id != calendar_id)
         ):
             return None
         return event

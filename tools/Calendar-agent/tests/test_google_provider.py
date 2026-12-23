@@ -55,12 +55,14 @@ class _GoogleWithOneSharedCalendar:
     """Answers like Google does for a service account: only the shared calendar holds the event."""
 
     calendar = "/calendars/user%40example.com/events"
-    event = {
-        "id": "eagjbnap",
-        "summary": "診察",
-        "start": {"dateTime": "2026-12-24T10:00:00+09:00"},
-        "end": {"dateTime": "2026-12-24T10:30:00+09:00"},
-    }
+
+    def __init__(self) -> None:
+        self.event = {
+            "id": "eagjbnap",
+            "summary": "診察",
+            "start": {"dateTime": "2026-12-24T10:00:00+09:00"},
+            "end": {"dateTime": "2026-12-24T10:30:00+09:00"},
+        }
 
     def request(self, method: str, url: str, **_kwargs: object) -> Mock:
         if method == "GET" and url.endswith(self.calendar):

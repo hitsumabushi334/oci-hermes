@@ -194,7 +194,7 @@ def main() -> int:
     serve(model)
     run = subprocess.run(
         ["hermes", "-p", "calendar", "chat", "-Q", "-q", "新年会の予定を登録して"],
-        cwd=HERMES_HOME, env=env, capture_output=True, text=True, timeout=300,
+        cwd=HERMES_HOME, env=env, capture_output=True, text=True, timeout=300, check=False,
     )
     failed = len(model.calls) != len(model._script())
     for call in model.calls:
