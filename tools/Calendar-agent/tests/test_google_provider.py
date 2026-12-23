@@ -51,6 +51,41 @@ def test_parse_google_event_handles_all_day_event() -> None:
     assert event.end_at.isoformat() == "2026-08-02T00:00:00+09:00"
 
 
+class _GoogleWithOneSharedCalendar:
+    """Answers like Google does for a service account: only the shared calendar holds the event."""
+
+    calendar = "/calendars/user%40example.com/events"
+    event = {
+        "id": "eagjbnap",
+        "summary": "診察",
+        "start": {"dateTime": "2026-12-24T10:00:00+09:00"},
+        "end": {"dateTime": "2026-12-24T10:30:00+09:00"},
+    }
+
+    def request(self, method: str, url: str, **_kwargs: object) -> Mock:
+        if method == "GET" and url.endswith(self.calendar):
+            return Mock(status_code=200, json=lambda: {"items": [self.event]})
+        if method == "GET" and url.endswith(f"{self.calendar}/eagjbnap"):
+            return Mock(status_code=200, json=lambda: self.event)
+        return Mock(status_code=404, json=lambda: {"error": "notFound"})
+
+
+def test_event_id_from_list_can_be_fetched_from_the_configured_calendar() -> None:
+    provider = GoogleCalendarProvider(
+        default_calendar_id="user@example.com", session=_GoogleWithOneSharedCalendar()
+    )
+    tools = CalendarToolset(CalendarService(provider=provider, references=ReferenceRepository(":memory:")))
+
+    [listed] = tools.invoke("calendar_list_events", {"owner_user_id": "discord:123"})["items"]
+    fetched = tools.invoke(
+        "calendar_get_event",
+        {"owner_user_id": "discord:123", "external_event_id": listed["external_event_id"]},
+    )
+
+    assert fetched["status"] == "completed"
+    assert fetched["items"] == [listed]
+
+
 def test_google_event_details_reach_calendar_read_tools() -> None:
     payload = {
         "id": "interview",
