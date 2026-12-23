@@ -118,7 +118,7 @@ class CalendarService:
         reference = self.references.get_event_reference(target_id)
         event = self.provider.get_event(
             owner_user_id=owner_user_id,
-            calendar_id=reference.external_calendar_id if reference else None,
+            calendar_id=self.references.calendar_for(target_id),
             event_id=reference.external_event_id
             if reference
             else target_id.removeprefix(REFERENCE_PREFIX),
@@ -472,12 +472,13 @@ class CalendarService:
         Copies of one invitation share an event ID across calendars.
         """
         reference = self.references.get_by_external_event_id(event.event_id)
-        if reference is not None:
-            same_calendar = reference.external_calendar_id == event.calendar_id
-            return reference.reference_id if same_calendar else None
-        if self.provider.default_calendar_id in (None, event.calendar_id):
-            return f"{REFERENCE_PREFIX}{event.event_id}"
-        return None
+        reference_id = (
+            reference.reference_id if reference else f"{REFERENCE_PREFIX}{event.event_id}"
+        )
+        calendar_id = (
+            self.references.calendar_for(reference_id) or self.provider.default_calendar_id
+        )
+        return reference_id if calendar_id in (None, event.calendar_id) else None
 
     def _candidate(self, event: ExternalCalendarEvent) -> CalendarCandidate:
         return CalendarCandidate(

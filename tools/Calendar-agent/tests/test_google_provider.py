@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import sys
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-from calendar_adapter.google import GoogleCalendarProvider, parse_google_event
+from calendar_adapter.google import (
+    GoogleCalendarError,
+    GoogleCalendarProvider,
+    parse_google_event,
+)
 from calendar_tool.service import CalendarService
 from calendar_tool.toolset import CalendarToolset
 from shared_reference.repository import ReferenceRepository
@@ -250,6 +256,53 @@ def test_reference_keeps_the_calendar_it_was_created_in_for_every_conversation()
 
     [delete] = [call for call in provider._request.call_args_list if call.args[0] == "DELETE"]
     assert delete.args[1] == "/calendars/team%40example.com/events/invite"
+
+
+@pytest.mark.parametrize("removed_by", ["delete", "retention"])
+def test_used_up_reference_never_reaches_the_copy_in_the_configured_calendar(removed_by: str) -> None:
+    event = {
+        "id": "invite",
+        "summary": "会議",
+        "start": {"dateTime": "2026-12-24T10:00:00+09:00"},
+        "end": {"dateTime": "2026-12-24T10:30:00+09:00"},
+    }
+    calendars = {"team%40example.com": event, "user%40example.com": event}
+
+    def request(method: str, path: str, **_kwargs: object) -> dict | None:
+        calendar = path.split("/")[2]
+        if method == "GET" and path.endswith("/events"):
+            return {"items": [calendars[calendar]]}
+        if method != "POST" and calendar not in calendars:
+            raise GoogleCalendarError("Google Calendar API returned 404: notFound")
+        return calendars.pop(calendar) if method == "DELETE" else event
+
+    provider = GoogleCalendarProvider(default_calendar_id="user@example.com")
+    provider._request = request
+    tools = CalendarToolset(CalendarService(provider=provider, references=ReferenceRepository(":memory:")))
+    owner = {"owner_user_id": "hermes-session:a"}
+    created = tools.invoke(
+        "calendar_create_event",
+        {
+            **owner,
+            "calendar_id": "team@example.com",
+            "summary": "会議",
+            "start_at": "2026-12-24T10:00:00+09:00",
+            "end_at": "2026-12-24T10:30:00+09:00",
+            "timezone": "Asia/Tokyo",
+        },
+    )
+    target = {**owner, "reference_id": created["reference_id"]}
+    if removed_by == "delete":
+        assert tools.invoke("calendar_delete_event", target)["status"] == "completed"
+    else:
+        tools.service.references.purge_expired(now=datetime(2027, 1, 1, tzinfo=UTC))
+        del calendars["team%40example.com"]
+
+    repeated = tools.invoke("calendar_delete_event", target)
+
+    assert repeated["status"] == "error"
+    assert list(calendars) == ["user%40example.com"]
+    assert tools.invoke("calendar_list_events", owner)["items"][0]["reference_id"] is None
 
 
 def test_deleting_an_unknown_reference_is_not_reported_as_done() -> None:
