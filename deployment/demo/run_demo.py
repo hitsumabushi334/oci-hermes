@@ -22,7 +22,6 @@ from pathlib import Path
 REPO = Path("/repo")
 PREFIX = Path("/opt/hermes-secretary")
 HERMES_HOME = Path("/var/lib/hermes")
-CALENDAR_ID = os.environ["GOOGLE_CALENDAR_ID"]
 START = (datetime.now(timezone(timedelta(hours=9))) + timedelta(days=14)).replace(
     hour=14, minute=0, second=0, microsecond=0
 )
@@ -48,7 +47,7 @@ class ScriptedModel:
         return [
             ("calendar_list_events", {}),
             ("calendar_create_event", {
-                "calendar_id": CALENDAR_ID,
+                "calendar_id": "primary",
                 "summary": "【デモ】新年会",
                 "start_at": START.isoformat(),
                 "end_at": (START + timedelta(hours=1)).isoformat(),
@@ -57,6 +56,7 @@ class ScriptedModel:
             ("calendar_get_event", {
                 "external_event_id": self.listed_id or self.created.get("external_event_id"),
             }),
+            ("calendar_get_event", {"external_event_id": self.created.get("external_event_id")}),
             ("calendar_get_event", {"reference_id": reference}),
             ("calendar_update_event", {
                 "reference_id": reference, "patch": {"summary": "【デモ】新年会（変更後）"},

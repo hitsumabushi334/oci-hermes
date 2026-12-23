@@ -67,6 +67,8 @@ class _GoogleWithOneSharedCalendar:
     def request(self, method: str, url: str, **_kwargs: object) -> Mock:
         if method == "GET" and url.endswith(self.calendar):
             return Mock(status_code=200, json=lambda: {"items": [self.event]})
+        if method == "POST" and url.endswith(self.calendar):
+            return Mock(status_code=200, json=lambda: self.event)
         if method == "GET" and url.endswith(f"{self.calendar}/eagjbnap"):
             return Mock(status_code=200, json=lambda: self.event)
         return Mock(status_code=404, json=lambda: {"error": "notFound"})
@@ -86,6 +88,31 @@ def test_event_id_from_list_can_be_fetched_from_the_configured_calendar() -> Non
 
     assert fetched["status"] == "completed"
     assert fetched["items"] == [listed]
+
+
+def test_primary_means_the_configured_calendar_not_the_service_accounts_own() -> None:
+    session = Mock(wraps=_GoogleWithOneSharedCalendar())
+    provider = GoogleCalendarProvider(default_calendar_id="user@example.com", session=session)
+    tools = CalendarToolset(CalendarService(provider=provider, references=ReferenceRepository(":memory:")))
+
+    listed = tools.invoke("calendar_list_events", {"owner_user_id": "discord:123", "calendar_id": "primary"})
+    created = tools.invoke(
+        "calendar_create_event",
+        {
+            "owner_user_id": "discord:123",
+            "source_profile_id": "calendar",
+            "calendar_id": "primary",
+            "summary": "診察",
+            "start_at": "2026-12-24T10:00:00+09:00",
+            "end_at": "2026-12-24T10:30:00+09:00",
+            "timezone": "Asia/Tokyo",
+        },
+    )
+
+    assert [item["external_event_id"] for item in listed["items"]] == ["eagjbnap"]
+    assert created["status"] == "completed"
+    [post] = [call for call in session.request.call_args_list if call.args[0] == "POST"]
+    assert post.args[1].endswith("/calendars/user%40example.com/events")
 
 
 def test_google_event_details_reach_calendar_read_tools() -> None:
