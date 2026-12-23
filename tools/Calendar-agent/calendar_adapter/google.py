@@ -273,8 +273,9 @@ class GoogleCalendarProvider:
         ]
 
     def get_event(
-        self, *, owner_user_id: str, calendar_id: str, event_id: str
+        self, *, owner_user_id: str, calendar_id: str | None, event_id: str
     ) -> ExternalCalendarEvent | None:
+        calendar_id = calendar_id or self.default_calendar_id
         try:
             payload = self._request(
                 "GET",

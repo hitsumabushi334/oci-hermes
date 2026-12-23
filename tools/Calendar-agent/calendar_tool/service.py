@@ -109,7 +109,7 @@ class CalendarService:
         event_id = external_event_id or (
             reference.external_event_id if reference else None
         )
-        calendar_id = reference.external_calendar_id if reference else "primary"
+        calendar_id = reference.external_calendar_id if reference else None
         if not event_id:
             return ToolResult(status="error", summary_ja="予定を特定できません。")
         event = self.provider.get_event(
