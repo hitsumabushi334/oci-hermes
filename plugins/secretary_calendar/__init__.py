@@ -193,7 +193,10 @@ def register(ctx) -> None:
         ctx.register_tool(
             name=name,
             toolset="secretary_calendar",
-            schema=schema,
+            schema={
+                "description": schema["description"],
+                "parameters": {key: value for key, value in schema.items() if key != "description"},
+            },
             handler=lambda args, _name=name, **kwargs: _handle(_name, args, **kwargs),
             emoji="📅",
         )
