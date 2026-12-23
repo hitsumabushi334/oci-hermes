@@ -69,7 +69,12 @@ class _GoogleWithOneSharedCalendar:
             return Mock(status_code=200, json=lambda: {"items": [self.event]})
         if method == "POST" and url.endswith(self.calendar):
             return Mock(status_code=200, json=lambda: self.event)
-        if method == "GET" and url.endswith(f"{self.calendar}/eagjbnap"):
+        if self.event and url.endswith(f"{self.calendar}/eagjbnap"):
+            if method == "DELETE":
+                self.event = {}
+                return Mock(status_code=204)
+            if method == "PATCH":
+                self.event |= _kwargs["json"]
             return Mock(status_code=200, json=lambda: self.event)
         return Mock(status_code=404, json=lambda: {"error": "notFound"})
 
@@ -113,6 +118,62 @@ def test_primary_means_the_configured_calendar_not_the_service_accounts_own() ->
     assert created["status"] == "completed"
     [post] = [call for call in session.request.call_args_list if call.args[0] == "POST"]
     assert post.args[1].endswith("/calendars/user%40example.com/events")
+
+
+def _tools_on_one_shared_calendar() -> tuple[CalendarToolset, _GoogleWithOneSharedCalendar]:
+    google = _GoogleWithOneSharedCalendar()
+    provider = GoogleCalendarProvider(default_calendar_id="user@example.com", session=google)
+    return CalendarToolset(CalendarService(provider=provider, references=ReferenceRepository(":memory:"))), google
+
+
+def test_event_the_bot_did_not_create_can_be_changed_and_deleted_from_the_list() -> None:
+    tools, google = _tools_on_one_shared_calendar()
+    owner = {"owner_user_id": "hermes-session:a"}
+
+    [listed] = tools.invoke("calendar_list_events", owner)["items"]
+    target = {**owner, "reference_id": listed["reference_id"]}
+    resolved = tools.invoke("calendar_resolve_reference", {**target, "operation_type": "update"})
+    updated = tools.invoke("calendar_update_event", {**target, "patch": {"summary": "再診"}})
+
+    assert resolved["items"] == [listed]
+    assert updated["status"] == "completed"
+    assert google.event["summary"] == "再診"
+    assert tools.invoke("calendar_delete_event", target)["status"] == "completed"
+    assert google.event == {}
+
+
+def test_reference_from_one_conversation_works_in_another() -> None:
+    tools, google = _tools_on_one_shared_calendar()
+    created = tools.invoke(
+        "calendar_create_event",
+        {
+            "owner_user_id": "hermes-session:a",
+            "calendar_id": "primary",
+            "summary": "診察",
+            "start_at": "2026-12-24T10:00:00+09:00",
+            "end_at": "2026-12-24T10:30:00+09:00",
+            "timezone": "Asia/Tokyo",
+        },
+    )
+    target = {"owner_user_id": "hermes-session:b", "reference_id": created["reference_id"]}
+
+    fetched = tools.invoke("calendar_get_event", target)
+    deleted = tools.invoke("calendar_delete_event", target)
+
+    assert fetched["reference_id"] == created["reference_id"]
+    assert deleted["status"] == "completed"
+    assert google.event == {}
+
+
+def test_deleting_an_unknown_reference_is_not_reported_as_done() -> None:
+    tools, google = _tools_on_one_shared_calendar()
+
+    result = tools.invoke(
+        "calendar_delete_event", {"owner_user_id": "hermes-session:a", "reference_id": "calendar-ref-unknown"}
+    )
+
+    assert result["status"] == "error"
+    assert google.event["id"] == "eagjbnap"
 
 
 def test_google_event_details_reach_calendar_read_tools() -> None:

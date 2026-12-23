@@ -99,7 +99,10 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "calendar_delete_event": {
         **_COMMON_SCHEMA,
-        "description": "Delete the latest event and remove its searchable reference.",
+        "description": (
+            "Delete the latest event and remove its searchable reference. This can delete events the user "
+            "entered by hand. Before calling, state the event's name, date and time and get the user's confirmation."
+        ),
         "required": ["reference_id"],
         "properties": {
             "reference_id": {"type": "string", "minLength": 1},

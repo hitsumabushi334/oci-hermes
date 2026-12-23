@@ -12,6 +12,8 @@ from shared_reference.repository import ReferenceRepository
 
 from .models import CalendarCandidate, EventDraft, EventPatch, ToolResult
 
+REFERENCE_PREFIX = "calendar-ref-"
+
 
 class CalendarService:
     """Composite Calendar tool service.
@@ -99,37 +101,41 @@ class CalendarService:
         reference_id: str | None = None,
         external_event_id: str | None = None,
     ) -> ToolResult:
-        reference = (
-            self.references.get_event_reference(
-                reference_id, owner_user_id=owner_user_id
-            )
-            if reference_id
-            else None
-        )
-        event_id = external_event_id or (
-            reference.external_event_id if reference else None
-        )
-        calendar_id = reference.external_calendar_id if reference else None
-        if not event_id:
+        target_id = reference_id or external_event_id
+        if not target_id:
             return ToolResult(status="error", summary_ja="予定を特定できません。")
-        event = self.provider.get_event(
-            owner_user_id=owner_user_id, calendar_id=calendar_id, event_id=event_id
-        )
+        reference, event = self._find_event(owner_user_id, target_id)
         if event is None:
             return ToolResult(
                 status="error", summary_ja="外部カレンダー上の予定が見つかりません。"
             )
+        candidate = self._candidate(
+            event, reference_id=reference.reference_id if reference else None
+        )
         return ToolResult(
             status="completed",
             summary_ja="最新の予定を取得しました。",
-            reference_id=reference.reference_id if reference else None,
+            reference_id=candidate.reference_id,
             external_event_id=event.event_id,
-            items=(
-                self._candidate(
-                    event, reference_id=reference.reference_id if reference else None
-                ),
-            ),
+            items=(candidate,),
         )
+
+    def _find_event(
+        self, owner_user_id: str, target_id: str
+    ) -> tuple[EventReference | None, ExternalCalendarEvent | None]:
+        """Look up an event whether or not this caller has a stored reference to it."""
+        reference = self.references.get_event_reference(
+            target_id, owner_user_id=owner_user_id
+        )
+        event = self.provider.get_event(
+            owner_user_id=owner_user_id,
+            calendar_id=reference.external_calendar_id if reference else None,
+            event_id=reference.external_event_id
+            if reference
+            else target_id.removeprefix(REFERENCE_PREFIX),
+        )
+        return reference, event
+
     def resolve_reference(
         self,
         *,
@@ -150,9 +156,8 @@ class CalendarService:
                 reference_id, owner_user_id=owner_user_id
             )
             if reference is None:
-                return ToolResult(
-                    status="error",
-                    summary_ja="指定された検索用参照が見つかりません。",
+                return self.get_event(
+                    owner_user_id=owner_user_id, reference_id=reference_id
                 )
             return ToolResult(
                 status="completed",
@@ -323,39 +328,16 @@ class CalendarService:
             return ToolResult.from_dict(
                 self.references.decode_operation_result(previous) or {}
             )
-        reference = self.references.get_event_reference(
-            reference_id, owner_user_id=owner_user_id
-        )
-        if reference is None:
-            return ToolResult(
-                status="error",
-                summary_ja="検索用参照が見つかりません。",
-                operation_id=operation_id,
-            )
+        reference, latest = self._find_event(owner_user_id, reference_id)
+        if latest is None:
+            return self._event_not_found(operation_id, "update", reference_id, reference)
         self.references.save_operation(
             operation_id=operation_id,
             operation_type="update",
             status="started",
-            reference_id=reference.reference_id,
-            external_event_id=reference.external_event_id,
+            reference_id=reference_id,
+            external_event_id=latest.event_id,
         )
-        latest = self.provider.get_event(
-            owner_user_id=owner_user_id,
-            calendar_id=reference.external_calendar_id,
-            event_id=reference.external_event_id,
-        )
-        if latest is None:
-            result = ToolResult(
-                status="error",
-                summary_ja="外部カレンダー上の最新予定が見つかりません。",
-                operation_id=operation_id,
-                reference_id=reference.reference_id,
-                external_event_id=reference.external_event_id,
-            )
-            self._save_result(
-                operation_id, "update", "error", result, "external_event_not_found"
-            )
-            return result
         try:
             updated = self.provider.update_event(latest, patch)
         except ProviderOutcomeUnknown:
@@ -363,8 +345,8 @@ class CalendarService:
                 status="reconciliation_required",
                 summary_ja="更新結果を確認できないため、完了とは報告しません。",
                 operation_id=operation_id,
-                reference_id=reference.reference_id,
-                external_event_id=reference.external_event_id,
+                reference_id=reference_id,
+                external_event_id=latest.event_id,
             )
             self._save_result(
                 operation_id,
@@ -376,9 +358,9 @@ class CalendarService:
             return result
         new_reference = self._reference_from_external(
             EventDraft(
-                owner_user_id=reference.owner_user_id,
-                source_profile_id=reference.source_profile_id,
-                calendar_id=reference.external_calendar_id,
+                owner_user_id=owner_user_id,
+                source_profile_id="calendar",
+                calendar_id=updated.calendar_id,
                 summary=updated.summary,
                 start_at=updated.start_at,
                 end_at=updated.end_at,
@@ -388,14 +370,14 @@ class CalendarService:
                 is_all_day=updated.is_all_day,
             ),
             updated,
-            reference_id=reference.reference_id,
+            reference_id=reference.reference_id if reference else None,
         )
         self.references.upsert_event_reference(new_reference)
         result = ToolResult(
             status="completed",
             summary_ja="予定を更新し、検索用参照を同期しました。",
             operation_id=operation_id,
-            reference_id=reference_id,
+            reference_id=new_reference.reference_id,
             external_event_id=updated.event_id,
         )
         self._save_result(operation_id, "update", "completed", result)
@@ -409,28 +391,10 @@ class CalendarService:
             return ToolResult.from_dict(
                 self.references.decode_operation_result(previous) or {}
             )
-        reference = self.references.get_event_reference(
-            reference_id, owner_user_id=owner_user_id
-        )
-        if reference is None:
-            return ToolResult(
-                status="error",
-                summary_ja="検索用参照が見つかりません。",
-                operation_id=operation_id,
-            )
-        self.references.save_operation(
-            operation_id=operation_id,
-            operation_type="delete",
-            status="started",
-            reference_id=reference.reference_id,
-            external_event_id=reference.external_event_id,
-        )
-        latest = self.provider.get_event(
-            owner_user_id=owner_user_id,
-            calendar_id=reference.external_calendar_id,
-            event_id=reference.external_event_id,
-        )
+        reference, latest = self._find_event(owner_user_id, reference_id)
         if latest is None:
+            if reference is None:
+                return self._event_not_found(operation_id, "delete", reference_id, None)
             self.references.delete_event_reference(
                 reference_id, reason="external_event_missing"
             )
@@ -443,6 +407,13 @@ class CalendarService:
             )
             self._save_result(operation_id, "delete", "completed", result)
             return result
+        self.references.save_operation(
+            operation_id=operation_id,
+            operation_type="delete",
+            status="started",
+            reference_id=reference_id,
+            external_event_id=latest.event_id,
+        )
         try:
             self.provider.delete_event(latest)
         except ProviderOutcomeUnknown:
@@ -450,8 +421,8 @@ class CalendarService:
                 status="reconciliation_required",
                 summary_ja="削除結果を確認できないため、完了とは報告しません。",
                 operation_id=operation_id,
-                reference_id=reference.reference_id,
-                external_event_id=reference.external_event_id,
+                reference_id=reference_id,
+                external_event_id=latest.event_id,
             )
             self._save_result(
                 operation_id,
@@ -467,9 +438,28 @@ class CalendarService:
             summary_ja="予定を削除し、検索用参照を整理しました。",
             operation_id=operation_id,
             reference_id=reference_id,
-            external_event_id=reference.external_event_id,
+            external_event_id=latest.event_id,
         )
         self._save_result(operation_id, "delete", "completed", result)
+        return result
+
+    def _event_not_found(
+        self,
+        operation_id: str,
+        operation_type: str,
+        reference_id: str,
+        reference: EventReference | None,
+    ) -> ToolResult:
+        result = ToolResult(
+            status="error",
+            summary_ja="外部カレンダー上の最新予定が見つかりません。",
+            operation_id=operation_id,
+            reference_id=reference_id,
+            external_event_id=reference.external_event_id if reference else None,
+        )
+        self._save_result(
+            operation_id, operation_type, "error", result, "external_event_not_found"
+        )
         return result
 
     def _save_result(
@@ -495,7 +485,7 @@ class CalendarService:
         event: ExternalCalendarEvent, *, reference_id: str | None
     ) -> CalendarCandidate:
         return CalendarCandidate(
-            reference_id=reference_id,
+            reference_id=reference_id or f"{REFERENCE_PREFIX}{event.event_id}",
             external_event_id=event.event_id,
             calendar_id=event.calendar_id,
             summary=event.summary,
@@ -533,7 +523,7 @@ class CalendarService:
         reference_id: str | None = None,
     ) -> EventReference:
         return EventReference(
-            reference_id=reference_id or f"calendar-ref-{event.event_id}",
+            reference_id=reference_id or f"{REFERENCE_PREFIX}{event.event_id}",
             owner_user_id=draft.owner_user_id,
             source_profile_id=draft.source_profile_id,
             external_calendar_id=event.calendar_id,
