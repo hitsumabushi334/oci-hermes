@@ -59,8 +59,14 @@ class ScriptedModel:
             ("calendar_get_event", {"external_event_id": self.created.get("external_event_id")}),
             ("calendar_get_event", {"reference_id": reference}),
             ("calendar_update_event", {
-                "reference_id": reference, "patch": {"summary": "【デモ】新年会（変更後）"},
+                "reference_id": reference,
+                "patch": {
+                    "summary": "【デモ】新年会（変更後）",
+                    "start_at": (START + timedelta(hours=1)).isoformat(),
+                    "end_at": (START + timedelta(hours=2)).isoformat(),
+                },
             }),
+            ("calendar_get_event", {"reference_id": reference}),
             ("calendar_delete_event", {"reference_id": reference}),
         ]
 
@@ -205,6 +211,8 @@ def main() -> int:
         print(f"     schema seen by model: {call['schema'] or 'EMPTY'}")
         print(f"     arguments: {json.dumps(call['arguments'], ensure_ascii=False)}")
         print(f"     result: {result.get('error') or result.get('summary_ja')}")
+        if call["name"] == "calendar_get_event" and result.get("items"):
+            print(f"     event: {result['items'][0]['start_at']} {result['items'][0]['summary']}")
     if run.returncode or not model.calls:
         failed = True
         print(f"hermes exited {run.returncode}\n{run.stdout[-3000:]}\n{run.stderr[-3000:]}")

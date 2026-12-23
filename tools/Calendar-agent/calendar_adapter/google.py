@@ -327,8 +327,6 @@ class GoogleCalendarProvider:
 
     def update_event(self, event: ExternalCalendarEvent, patch: EventPatch) -> ExternalCalendarEvent:
         body: dict[str, Any] = {}
-        if patch.summary is not None:
-            body["summary"] = patch.summary
         if any(value is not None for value in (patch.start_at, patch.end_at, patch.timezone, patch.is_all_day)):
             start_at = patch.start_at or event.start_at
             end_at = patch.end_at or event.end_at
@@ -342,6 +340,8 @@ class GoogleCalendarProvider:
                 )
             )
             body.pop("summary", None)
+        if patch.summary is not None:
+            body["summary"] = patch.summary
         if not body:
             return event
         payload = self._request(

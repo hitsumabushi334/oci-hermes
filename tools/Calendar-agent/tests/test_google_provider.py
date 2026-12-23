@@ -148,6 +148,23 @@ def test_event_the_bot_did_not_create_can_be_changed_and_deleted_from_the_list()
     assert google.event == {}
 
 
+def test_name_and_time_can_be_changed_together() -> None:
+    tools, google = _tools_on_one_shared_calendar()
+    patch = {
+        "summary": "再診",
+        "start_at": "2026-12-24T15:00:00+09:00",
+        "end_at": "2026-12-24T15:30:00+09:00",
+    }
+
+    tools.invoke(
+        "calendar_update_event",
+        {"owner_user_id": "hermes-session:a", "reference_id": "calendar-ref-eagjbnap", "patch": patch},
+    )
+
+    assert google.event["summary"] == "再診"
+    assert google.event["start"]["dateTime"] == patch["start_at"]
+
+
 def test_reference_from_one_conversation_works_in_another() -> None:
     tools, google = _tools_on_one_shared_calendar()
     created = tools.invoke(
