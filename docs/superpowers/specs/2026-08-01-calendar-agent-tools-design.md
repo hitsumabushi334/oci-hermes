@@ -129,9 +129,14 @@ because that permits partial completion and non-deterministic ordering.
   any model-supplied owner field is discarded. The Calendar source profile is
   fixed to `calendar` by the Toolset.
 - `calendar_get_event` may perform a read-only lookup by `reference_id` or by a
-  caller-supplied `external_event_id`. Update and delete continue to require a
-  stored `reference_id`; arbitrary provider URLs and arbitrary SQL are not
-  accepted.
+  caller-supplied `external_event_id`. Update and delete require a
+  `reference_id`, which is `calendar-ref-` plus the provider event ID. Without
+  a stored reference, the event ID is looked up in the configured calendar, so
+  events that the bot did not create can also be changed. An untracked event
+  from any other calendar has no `reference_id`, because copies of one
+  invitation share an event ID across calendars. Stored references work for
+  every caller. The owner scopes only recent-operation history. Arbitrary
+  provider URLs and arbitrary SQL are not accepted.
 - Create, update, and delete may receive an optional caller-supplied
   `operation_id`; omission generates a UUID at the Toolset boundary.
 - Calendar credentials stay in the adapter/service boundary and never enter the

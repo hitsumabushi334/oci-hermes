@@ -13,8 +13,10 @@ from .protocol import CalendarProvider, ExternalCalendarEvent, ProviderOutcomeUn
 class FakeCalendarProvider(CalendarProvider):
     """Deterministic provider used by contract tests and local development."""
 
+    default_calendar_id = None
+
     def __init__(self) -> None:
-        self._events: dict[str, ExternalCalendarEvent] = {}
+        self._events:dict[str, ExternalCalendarEvent] = {}
         self._next_id = 1
         self.create_calls = 0
         self.update_calls = 0
