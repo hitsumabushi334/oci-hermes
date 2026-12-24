@@ -499,7 +499,7 @@ def main() -> int:
             evidence_file=args.evidence_file.resolve(),
             timeout=args.timeout,
         )
-    except (AcceptanceFailure, OSError, ValueError, json.JSONDecodeError) as exc:
+    except (AcceptanceFailure, OSError, ValueError) as exc:
         print(json.dumps({"status": "failed", "error": str(exc)}, ensure_ascii=False))
         return 1
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
