@@ -8,7 +8,7 @@ import json
 import time
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8764"
@@ -43,7 +43,7 @@ def _json_request(
     except HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         raise CanaryFailure(f"{path} returned HTTP {exc.code}: {body[:300]}") from exc
-    except (OSError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError) as exc:
         raise CanaryFailure(f"{path} failed: {exc}") from exc
 
 
@@ -106,7 +106,7 @@ def _stream_chat(
     except HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         raise CanaryFailure(f"chat returned HTTP {exc.code}: {body[:300]}") from exc
-    except (OSError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError) as exc:
         raise CanaryFailure(f"stream failed: {exc}") from exc
 
     text = "".join(chunks)
