@@ -455,7 +455,7 @@ def resolve_authorized_artifact(
         raise ArtifactAuthorizationError("symlink_not_allowed")
     try:
         validate_artifact_filename(path.name)
-    except (ValueError, UnicodeError) as exc:
+    except ValueError as exc:
         raise ArtifactAuthorizationError("unsafe_artifact_filename") from exc
     if record.get("filename") not in (None, path.name):
         raise ArtifactAuthorizationError("artifact_integrity_mismatch")
