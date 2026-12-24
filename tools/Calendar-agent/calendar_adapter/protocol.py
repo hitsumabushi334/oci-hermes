@@ -9,6 +9,12 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
+class CalendarAttendee:
+    email: str | None = None
+    display_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ExternalCalendarEvent:
     event_id: str
     owner_user_id: str
@@ -20,6 +26,9 @@ class ExternalCalendarEvent:
     recurring_parent_id: str | None = None
     has_future_occurrences: bool = False
     is_all_day: bool = False
+    location: str | None = None
+    attendees: tuple[CalendarAttendee, ...] = ()
+    description: str | None = None
 
 
 class ProviderOutcomeUnknown(RuntimeError):
@@ -27,6 +36,8 @@ class ProviderOutcomeUnknown(RuntimeError):
 
 
 class CalendarProvider(Protocol):
+    default_calendar_id: str | None
+
     def list_events(
         self,
         *,
@@ -36,7 +47,7 @@ class CalendarProvider(Protocol):
     ) -> list[ExternalCalendarEvent]: ...
 
     def get_event(
-        self, *, owner_user_id: str, calendar_id: str, event_id: str
+        self, *, owner_user_id: str, calendar_id: str | None, event_id: str
     ) -> ExternalCalendarEvent | None: ...
 
     def create_event(self, draft: EventDraft) -> ExternalCalendarEvent: ...

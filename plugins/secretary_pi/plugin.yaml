@@ -1,0 +1,25 @@
+name: secretary_pi
+version: 1.0.0
+description: "Hermes Pi development tools bounded to isolated Git worktrees."
+author: Hermes Secretary
+kind: standalone
+provides_tools:
+  - pi_worktree_create
+  - pi_status
+compatibility:
+  hermes_version: "1.0.0"
+  hermes_release: "2026.9.24"
+  hermes_commit: "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"
+network: false
+filesystem:
+  roots:
+    - /var/lib/hermes-secretary/pi/repo
+    - /var/lib/hermes-secretary/pi/worktrees
+  mode: read-write
+subprocess:
+  enabled: true
+  allow:
+    - git
+caveats:
+  - "Pi only creates and inspects isolated worktrees; Bot Admin runs tests in sandboxed staging, never on the production gateway."
+secrets: []

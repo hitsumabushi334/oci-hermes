@@ -1,0 +1,12 @@
+name: secretary_secrets
+version: 2.0.0
+description: "Inject allowlisted secrets into a profile .env through the Discord /secret modal without the LLM seeing the value."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "1.0.0"
+  hermes_release: "2026.9.24"
+  hermes_commit: "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"
+provides_tools: []
+provides_hooks:
+  - pre_gateway_dispatch

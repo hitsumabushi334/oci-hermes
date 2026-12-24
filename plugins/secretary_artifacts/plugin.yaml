@@ -1,0 +1,14 @@
+name: secretary_artifacts
+version: 1.0.0
+description: "Artifact identity and General-owned creation bounded to the configured root."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "1.0.0"
+  hermes_release: "2026.9.24"
+  hermes_commit: "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"
+provides_tools:
+  - artifact_register
+  - artifact_resolve
+  - create_text_artifact
+  - run_general_python_sandbox

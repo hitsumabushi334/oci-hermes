@@ -82,12 +82,14 @@ class ReferenceRepository:
         self._ensure_columns(
             "event_references", {"last_accessed_at": "TEXT"}
         )
+        self._ensure_columns("reference_tombstones", {"external_calendar_id": "TEXT"})
         self._ensure_columns(
             "operations",
             {
                 "reference_id": "TEXT",
                 "external_event_id": "TEXT",
                 "created_at": "TEXT",
+                "owner_user_id": "TEXT",
             },
         )
         self._connection.executescript(
@@ -209,6 +211,17 @@ class ReferenceRepository:
         ).fetchone()
         return self._row_to_reference(row) if row else None
 
+    def calendar_for(self, reference_id: str) -> str | None:
+        """Return the calendar of a stored reference, including a deleted or expired one."""
+        for table in ("event_references", "reference_tombstones"):
+            row = self._connection.execute(
+                f"SELECT external_calendar_id FROM {table} WHERE reference_id = ?",
+                (reference_id,),
+            ).fetchone()
+            if row:
+                return row["external_calendar_id"]
+        return None
+
     def touch_reference(
         self, reference_id: str, *, at: datetime | None = None
     ) -> bool:
@@ -286,7 +299,8 @@ class ReferenceRepository:
         self, reference_id: str, *, reason: str = "provider_deleted"
     ) -> bool:
         row = self._connection.execute(
-            "SELECT reference_id, external_event_id FROM event_references WHERE reference_id = ?",
+            "SELECT external_event_id, external_calendar_id FROM event_references "
+            "WHERE reference_id = ?",
             (reference_id,),
         ).fetchone()
         if not row:
@@ -296,12 +310,14 @@ class ReferenceRepository:
         )
         self._connection.execute(
             "INSERT OR REPLACE INTO reference_tombstones "
-            "(reference_id, external_event_id, purged_at, reason) VALUES (?, ?, ?, ?)",
+            "(reference_id, external_event_id, purged_at, reason, external_calendar_id) "
+            "VALUES (?, ?, ?, ?, ?)",
             (
                 reference_id,
                 row["external_event_id"],
                 datetime.now(UTC).isoformat(),
                 reason,
+                row["external_calendar_id"],
             ),
         )
         self._connection.commit()
@@ -310,7 +326,7 @@ class ReferenceRepository:
     def purge_expired(self, *, now: datetime | None = None) -> int:
         current = now or datetime.now(UTC)
         rows = self._connection.execute(
-            "SELECT reference_id, external_event_id, has_future_occurrences "
+            "SELECT reference_id, external_event_id, external_calendar_id, has_future_occurrences "
             "FROM event_references WHERE purge_at <= ?",
             (_iso(current),),
         ).fetchall()
@@ -324,12 +340,14 @@ class ReferenceRepository:
             )
             self._connection.execute(
                 "INSERT OR REPLACE INTO reference_tombstones "
-                "(reference_id, external_event_id, purged_at, reason) VALUES (?, ?, ?, ?)",
+                "(reference_id, external_event_id, purged_at, reason, external_calendar_id) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (
                     row["reference_id"],
                     row["external_event_id"],
                     current.isoformat(),
                     "retention_expired",
+                    row["external_calendar_id"],
                 ),
             )
             removed += 1
@@ -367,6 +385,7 @@ class ReferenceRepository:
         error_code: str | None = None,
         reference_id: str | None = None,
         external_event_id: str | None = None,
+        owner_user_id: str | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
     ) -> None:
@@ -383,9 +402,10 @@ class ReferenceRepository:
             """
             INSERT INTO operations(
                 operation_id, operation_type, status, reference_id,
-                external_event_id, result_json, error_code, created_at, updated_at
+                external_event_id, result_json, error_code, created_at, updated_at,
+                owner_user_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(operation_id) DO UPDATE SET
                 operation_type=operations.operation_type,
                 status=excluded.status,
@@ -395,7 +415,8 @@ class ReferenceRepository:
                 ),
                 result_json=COALESCE(excluded.result_json, operations.result_json),
                 error_code=excluded.error_code,
-                updated_at=excluded.updated_at
+                updated_at=excluded.updated_at,
+                owner_user_id=COALESCE(operations.owner_user_id, excluded.owner_user_id)
             """,
             (
                 operation_id,
@@ -409,6 +430,7 @@ class ReferenceRepository:
                 error_code,
                 _iso(created),
                 _iso(now),
+                owner_user_id,
             ),
         )
         self._connection.commit()
@@ -435,7 +457,8 @@ class ReferenceRepository:
             clauses.append("o.reference_id = ?")
             params.append(reference_id)
         if owner_user_id is not None:
-            clauses.append("r.owner_user_id = ?")
+            # Rows written before operations stored their owner fall back to the reference's owner.
+            clauses.append("COALESCE(o.owner_user_id, r.owner_user_id) = ?")
             params.append(owner_user_id)
         if source_profile_id is not None:
             clauses.append("r.source_profile_id = ?")

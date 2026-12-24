@@ -1,0 +1,9 @@
+name: opencodex
+kind: model-provider
+version: 1.0.0
+description: OpenCodex models through the loopback Hermes provider gateway
+author: Hermes Secretary
+compatibility:
+  hermes_version: "1.0.0"
+  hermes_release: "2026.9.24"
+  hermes_commit: "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"

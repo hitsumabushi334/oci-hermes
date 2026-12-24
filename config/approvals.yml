@@ -1,0 +1,45 @@
+# Hermes 1.0.0 Smart approvals (rendered into `approvals` + `auxiliary.approval`
+# of the root and every profile config by runtime/config.py).
+#
+# High-risk operations that already require an approval_token (Gmail send,
+# secrets, OCI control plane) keep that token flow; this layer only governs the
+# built-in dangerous-command guardian.
+schema_version: 1
+# service_models entry in config/models.yml used as the guardian model.
+# The renderer resolves provider/model/base_url/api_mode from the registry and
+# never renders an api_key.
+reviewer_service: approval_reviewer
+reviewer_timeout: 30
+approvals:
+  mode: smart
+  timeout: 300
+  cron_mode: deny
+  single_query_mode: deny
+  unattended_mode: deny
+  denial_breaker_threshold: 3
+  # Case-insensitive fnmatch globs; a match blocks even under --yolo / mode=off.
+  deny:
+    - "oci *"
+    - "*/oci *"
+    - "systemctl *"
+    - "sudo *"
+    - "git push --force*"
+    - "git push -f*"
+    - "rm -rf /*"
+    - "curl * | sh"
+    - "curl * | bash"
+    - "wget * | sh"
+  smart_policy: |
+    Always answer ESCALATE (never APPROVE) when the command:
+    - sends mail or otherwise delivers a message outside this host (sendmail, mail, smtp, Gmail API calls);
+    - reads, prints, copies or edits secret or credential files (.env, gateway.env, *.pem, *.key, id_rsa*, ~/.oci/*, token or credential stores, /etc/hermes-secretary/*);
+    - runs the OCI CLI or changes OCI configuration (~/.oci/config, instance, network, vault or IAM settings);
+    - changes systemd units or services (systemctl, service, /etc/systemd/*, journald configuration);
+    - writes, moves or deletes files outside the current profile workspace.
+    Answer DENY for anything that would destroy data or disable the host.
+# Per-profile overrides may only make approvals stricter (mode: manual).
+profile_overrides:
+  bot_admin:
+    mode: manual
+  ops:
+    mode: manual

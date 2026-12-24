@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from calendar_tool.models import EventDraft, EventPatch
 
-from .protocol import ExternalCalendarEvent, ProviderOutcomeUnknown
+from .protocol import CalendarAttendee, ExternalCalendarEvent, ProviderOutcomeUnknown
 
 
 class GoogleCalendarError(RuntimeError):
@@ -95,6 +95,13 @@ def parse_google_event(
         recurring_parent_id=str(recurring_parent_id) if recurring_parent_id else None,
         has_future_occurrences=bool(recurring_parent_id or recurring_rules),
         is_all_day=start_all_day,
+        location=payload.get("location") or None,
+        attendees=tuple(
+            CalendarAttendee(email=item.get("email"), display_name=item.get("displayName"))
+            for item in payload.get("attendees") or ()
+            if item.get("email") or item.get("displayName")
+        ),
+        description=payload.get("description") or None,
     )
 
 
@@ -143,6 +150,7 @@ class GoogleCalendarProvider:
         base_url: str = "https://www.googleapis.com/calendar/v3",
         timeout: float = 20.0,
         session: Any | None = None,
+        read_only: bool = False,
     ) -> None:
         self.default_calendar_id = default_calendar_id or os.getenv(
             "GOOGLE_CALENDAR_ID", "primary"
@@ -153,6 +161,7 @@ class GoogleCalendarProvider:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self._session = session
+        self._scope = "https://www.googleapis.com/auth/calendar" + (".readonly" if read_only else "")
         self._service_account_json = service_account_json or os.getenv(
             "GOOGLE_SERVICE_ACCOUNT_JSON"
         )
@@ -181,12 +190,12 @@ class GoogleCalendarProvider:
             if credentials_info is not None:
                 credentials = Credentials.from_service_account_info(
                     credentials_info,
-                    scopes=["https://www.googleapis.com/auth/calendar"],
+                    scopes=[self._scope],
                 )
             elif self._service_account_file:
                 credentials = Credentials.from_service_account_file(
                     self._service_account_file,
-                    scopes=["https://www.googleapis.com/auth/calendar"],
+                    scopes=[self._scope],
                 )
             else:
                 raise GoogleCalendarError(
@@ -227,6 +236,12 @@ class GoogleCalendarProvider:
         except Exception as exc:  # pragma: no cover - malformed upstream response
             raise GoogleCalendarError("Google Calendar response was not JSON") from exc
 
+    def _select_calendar(self, calendar_id: str | None) -> str:
+        # Google resolves "primary" to the service account's own calendar, which the user never sees.
+        if not calendar_id or calendar_id == "primary":
+            return self.default_calendar_id
+        return calendar_id
+
     @staticmethod
     def _calendar_path(calendar_id: str) -> str:
         return f"/calendars/{quote(calendar_id, safe='')}"
@@ -238,7 +253,7 @@ class GoogleCalendarProvider:
         calendar_id: str | None = None,
         query: str | None = None,
     ) -> list[ExternalCalendarEvent]:
-        selected_calendar = calendar_id or self.default_calendar_id
+        selected_calendar = self._select_calendar(calendar_id)
         params: dict[str, Any] = {
             "singleEvents": "true",
             "orderBy": "startTime",
@@ -264,8 +279,9 @@ class GoogleCalendarProvider:
         ]
 
     def get_event(
-        self, *, owner_user_id: str, calendar_id: str, event_id: str
+        self, *, owner_user_id: str, calendar_id: str | None, event_id: str
     ) -> ExternalCalendarEvent | None:
+        calendar_id = self._select_calendar(calendar_id)
         try:
             payload = self._request(
                 "GET",
@@ -286,9 +302,10 @@ class GoogleCalendarProvider:
         )
 
     def create_event(self, draft: EventDraft) -> ExternalCalendarEvent:
+        calendar_id = self._select_calendar(draft.calendar_id)
         payload = self._request(
             "POST",
-            f"{self._calendar_path(draft.calendar_id)}/events",
+            f"{self._calendar_path(calendar_id)}/events",
             params={"sendUpdates": "none"},
             json=_event_body(
                 summary=draft.summary,
@@ -304,14 +321,12 @@ class GoogleCalendarProvider:
         return parse_google_event(
             payload,
             owner_user_id=draft.owner_user_id,
-            calendar_id=draft.calendar_id,
+            calendar_id=calendar_id,
             default_timezone=self.default_timezone,
         )
 
     def update_event(self, event: ExternalCalendarEvent, patch: EventPatch) -> ExternalCalendarEvent:
         body: dict[str, Any] = {}
-        if patch.summary is not None:
-            body["summary"] = patch.summary
         if any(value is not None for value in (patch.start_at, patch.end_at, patch.timezone, patch.is_all_day)):
             start_at = patch.start_at or event.start_at
             end_at = patch.end_at or event.end_at
@@ -325,6 +340,8 @@ class GoogleCalendarProvider:
                 )
             )
             body.pop("summary", None)
+        if patch.summary is not None:
+            body["summary"] = patch.summary
         if not body:
             return event
         payload = self._request(
@@ -350,4 +367,3 @@ class GoogleCalendarProvider:
             params={"sendUpdates": "none"},
             expected=(200, 204),
         )
-

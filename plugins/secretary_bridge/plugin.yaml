@@ -1,0 +1,11 @@
+name: secretary_bridge
+version: 1.0.0
+description: "Policy-checked bridge to specialist Hermes Bot Chats via the official CLI."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "1.0.0"
+  hermes_release: "2026.9.24"
+  hermes_commit: "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"
+provides_tools:
+  - message_specialist

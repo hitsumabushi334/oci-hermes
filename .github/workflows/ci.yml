@@ -5,16 +5,9 @@ on:
     branches: [main, master]
   pull_request:
 
-defaults:
-  run:
-    working-directory: hermes-secretary-design
-
 jobs:
   linux-python:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: hermes-secretary-design
     steps:
       - uses: actions/checkout@v4
 
@@ -32,9 +25,6 @@ jobs:
 
   windows-python:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: hermes-secretary-design
     steps:
       - uses: actions/checkout@v4
 
@@ -54,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: hermes-secretary-design/cursor/provider-plugin/cursor/runtime
+        working-directory: cursor/provider-plugin/cursor/runtime
     steps:
       - uses: actions/checkout@v4
 
@@ -62,7 +52,7 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: hermes-secretary-design/cursor/provider-plugin/cursor/runtime/package-lock.json
+          cache-dependency-path: cursor/provider-plugin/cursor/runtime/package-lock.json
 
       - name: Install Node dependencies
         run: npm ci
@@ -72,9 +62,6 @@ jobs:
 
   deployment-static:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: hermes-secretary-design
     steps:
       - uses: actions/checkout@v4
 

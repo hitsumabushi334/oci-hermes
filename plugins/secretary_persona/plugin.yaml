@@ -1,0 +1,11 @@
+name: secretary_persona
+version: 1.0.0
+description: "Rewrite user-facing gateway replies in the Persona voice while preserving protected facts."
+author: Hermes Secretary
+kind: standalone
+compatibility:
+  hermes_version: "1.0.0"
+  hermes_release: "2026.9.24"
+  hermes_commit: "2e0157dd930767521e3f9ed1a7f61a7b59a0576d"
+provides_tools:
+  - persona_render

@@ -1,0 +1,42 @@
+[Unit]
+Description=OpenCodex local model provider
+After=network-online.target
+Wants=network-online.target
+# Install this unit system-wide at /etc/systemd/system/opencodex.service.
+# It is intentionally a system unit, not a per-user unit: Hermes can use a nologin shell.
+
+[Service]
+Type=simple
+User=opencodex
+Group=opencodex
+WorkingDirectory=/var/lib/opencodex
+Environment=OPENCODEX_HOME=/var/lib/opencodex
+Environment=OCX_SERVICE=1
+EnvironmentFile=-/etc/hermes-secretary/opencodex.env
+Environment=PATH=/opt/opencodex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/opt/opencodex/bin/ocx start --port 10100
+Restart=on-failure
+RestartSec=5s
+StartLimitIntervalSec=300
+StartLimitBurst=5
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=/etc/hermes-secretary
+StateDirectory=opencodex
+LogsDirectory=opencodex
+ReadWritePaths=/var/lib/opencodex /var/log/opencodex
+MemoryMax=2G
+TasksMax=256
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

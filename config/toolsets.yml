@@ -1,0 +1,406 @@
+schema_version: 3.0.0
+toolset_catalog:
+  clarify:
+    kind: hermes_builtin
+  # Hermes uses the existing memory toolset to expose external provider tools.
+  memory:
+    kind: hermes_builtin
+  session_search:
+    kind: hermes_builtin
+  todo:
+    kind: hermes_builtin
+  web:
+    kind: hermes_builtin
+  code_execution:
+    kind: hermes_builtin
+  kanban:
+    kind: hermes_builtin
+  moa:
+    kind: hermes_builtin
+    renderer_name: mixture_of_agents
+  discord_admin:
+    kind: hermes_builtin
+  secretary_bridge:
+    kind: hermes_plugin
+    plugin: secretary_bridge
+    tool_name: message_specialist
+  secretary_control_plane:
+    kind: hermes_plugin
+    plugin: secretary_control_plane
+  secretary_reference_read:
+    kind: hermes_plugin
+    plugin: secretary_shared_reference
+  secretary_current_datetime:
+    kind: hermes_plugin
+    plugin: secretary_time
+    default_timezone: Asia/Tokyo
+  secretary_calendar:
+    kind: hermes_plugin
+    plugin: secretary_calendar
+  secretary_mail:
+    kind: hermes_plugin
+    plugin: secretary_mail
+  gmail:
+    kind: hermes_connector
+    connector: gmail
+    tool_names:
+    - connectors__gmail__CREATE_EMAIL_DRAFT
+    - connectors__gmail__SEND_EMAIL
+    - connectors__gmail__FETCH_EMAILS
+    - connectors__gmail__GET_MESSAGE
+    - connectors__gmail__GET_PROFILE
+  secretary_research_browser:
+    kind: hermes_builtin
+    tool_name: browser
+  secretary_attachment_read:
+    kind: hermes_builtin
+    tool_name: attachments
+  secretary_artifact_workspace:
+    kind: hermes_plugin
+    plugin: secretary_artifacts
+    tool_names:
+    - artifact_register
+    - artifact_resolve
+    roots:
+    - /var/lib/hermes-secretary/artifacts
+  secretary_general_artifacts:
+    kind: hermes_plugin
+    plugin: secretary_artifacts
+    only_profiles: [general]
+    tool_names:
+    - create_text_artifact
+    - run_general_python_sandbox
+  secretary_librarian:
+    kind: hermes_plugin
+    plugin: secretary_librarian
+  secretary_delivery:
+    kind: hermes_builtin
+  secretary_ops:
+    kind: hermes_plugin
+    plugin: secretary_ops
+  secretary_pi:
+    kind: hermes_plugin
+    plugin: secretary_pi
+  secretary_router:
+    kind: hermes_plugin
+    plugin: secretary_router
+  secretary_escalation:
+    kind: hermes_plugin
+    plugin: secretary_escalation
+    only_profiles: [worker, calendar, mail, researcher, discussion, analysis, librarian, briefing]
+  # Reviewer-only fixed-argv `gh` tools (PR view/diff, comment review post).
+  # PR text is attacker-controlled, so the reviewer gets no shell.
+  secretary_github_review:
+    kind: hermes_plugin
+    plugin: secretary_github_review
+    only_profiles: [reviewer]
+  # Researcher-only read-only X / Reddit reads via opencli on the Bot Desktop browser.
+  # That browser holds the X / Reddit login, so the profile's generic browser and web
+  # tools are blocked from those sites; opencli attaches over CDP and is unaffected.
+  secretary_social_search:
+    kind: hermes_plugin
+    plugin: secretary_social_search
+    only_profiles: [researcher]
+    website_blocklist: [x.com, twitter.com, reddit.com, redd.it]
+profile_toolsets:
+  general:
+    allow:
+    - clarify
+    - memory
+    - session_search
+    - todo
+    - secretary_current_datetime
+    - secretary_bridge
+    - secretary_reference_read
+    - web
+    - code_execution
+    - secretary_general_artifacts
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - discord_admin
+    - moa
+    - secretary_control_plane
+    - secretary_calendar
+    - secretary_mail
+    - secretary_ops
+    credential_scopes:
+    - shared-reference-read
+  worker:
+    allow:
+    - secretary_escalation
+    - clarify
+    - memory
+    - session_search
+    - todo
+    - secretary_current_datetime
+    - kanban
+    - secretary_bridge
+    - secretary_reference_read
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - moa
+    - secretary_calendar
+    - secretary_mail
+    - secretary_ops
+    credential_scopes:
+    - shared-reference-read
+    - kanban
+  calendar:
+    allow:
+    - secretary_escalation
+    - clarify
+    - secretary_current_datetime
+    - secretary_calendar
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - moa
+    - secretary_mail
+    - secretary_bridge
+    - kanban
+    credential_scopes:
+    - google-calendar
+  mail:
+    allow:
+    - secretary_escalation
+    - clarify
+    - secretary_current_datetime
+    - secretary_mail
+    - gmail
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - moa
+    - secretary_calendar
+    - secretary_bridge
+    - kanban
+    credential_scopes:
+    - gmail
+  researcher:
+    allow:
+    - secretary_escalation
+    - secretary_current_datetime
+    - web
+    - secretary_research_browser
+    - secretary_social_search
+    - secretary_attachment_read
+    - secretary_reference_read
+    disabled_tools:
+    - terminal
+    - file
+    - discord_admin
+    - code_execution
+    - moa
+    - secretary_calendar
+    - secretary_mail
+    - secretary_ops
+    - secretary_bridge
+    - kanban
+    credential_scopes: []
+  discussion:
+    allow:
+    - secretary_escalation
+    - clarify
+    - secretary_current_datetime
+    - secretary_bridge
+    - secretary_reference_read
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - moa
+    - secretary_calendar
+    - secretary_mail
+    - kanban
+    credential_scopes:
+    - shared-reference-discussion
+  discussion_moa:
+    allow:
+    - moa
+    disabled_tools:
+    - clarify
+    - memory
+    - session_search
+    - todo
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - secretary_current_datetime
+    - secretary_bridge
+    - secretary_control_plane
+    - secretary_reference_read
+    - secretary_calendar
+    - secretary_mail
+    - secretary_research_browser
+    - secretary_attachment_read
+    - secretary_artifact_workspace
+    - secretary_librarian
+    - secretary_delivery
+    - secretary_ops
+    - kanban
+    credential_scopes:
+    - model-provider-only
+    plugins: []
+    mcp_servers: []
+    skills: []
+  analysis:
+    allow:
+    - secretary_escalation
+    - secretary_current_datetime
+    - code_execution
+    - secretary_artifact_workspace
+    disabled_tools:
+    - terminal
+    - browser
+    - web
+    - discord_admin
+    - moa
+    - secretary_calendar
+    - secretary_mail
+    - secretary_bridge
+    - kanban
+    credential_scopes:
+    - artifact-store
+  librarian:
+    allow:
+    - secretary_escalation
+    - secretary_current_datetime
+    - secretary_librarian
+    - secretary_reference_read
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - moa
+    - secretary_calendar
+    - secretary_mail
+    - secretary_bridge
+    - kanban
+    credential_scopes:
+    - obsidian-vault
+    - git-remote
+    - shared-reference-note
+  briefing:
+    allow:
+    - secretary_escalation
+    - secretary_current_datetime
+    - secretary_bridge
+    - secretary_reference_read
+    - secretary_delivery
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - moa
+    - secretary_calendar
+    - secretary_mail
+    - secretary_ops
+    - kanban
+    credential_scopes:
+    - shared-reference-read
+  ops:
+    allow:
+    - secretary_current_datetime
+    - secretary_ops
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - moa
+    - secretary_calendar
+    - secretary_mail
+    - secretary_bridge
+    - kanban
+    credential_scopes:
+    - observability-read
+    - supervisor-request
+  bot_admin:
+    allow:
+    - secretary_current_datetime
+    - secretary_control_plane
+    - session_search
+    - discord_admin
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - code_execution
+    - secretary_calendar
+    - secretary_mail
+    - secretary_ops
+    credential_scopes:
+    - control-plane-admin
+  pi:
+    allow:
+    - secretary_current_datetime
+    - code_execution
+    - session_search
+    - secretary_pi
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - moa
+    - secretary_control_plane
+    - secretary_calendar
+    - secretary_mail
+    - secretary_ops
+    credential_scopes: []
+  # PR reviewer: reads and posts only through the fixed-argv secretary_github_review
+  # tools; no terminal. Token scope: Contents:read + Pull requests:write.
+  reviewer:
+    allow:
+    - secretary_current_datetime
+    - secretary_github_review
+    disabled_tools:
+    - terminal
+    - file
+    - browser
+    - web
+    - discord_admin
+    - code_execution
+    - moa
+    - memory
+    - secretary_control_plane
+    - secretary_calendar
+    - secretary_mail
+    - secretary_ops
+    - secretary_bridge
+    - secretary_reference_read
+    - secretary_librarian
+    - secretary_pi
+    - kanban
+    credential_scopes:
+    - github-pr-review

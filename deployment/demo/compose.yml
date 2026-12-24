@@ -1,0 +1,15 @@
+name: oci-hermes-demo
+services:
+  calendar:
+    build:
+      context: ../..
+      dockerfile: deployment/demo/Dockerfile
+    image: oci-hermes-demo
+    init: true
+    environment:
+      CALENDAR_PROVIDER: ${DEMO_CALENDAR_PROVIDER:-fake}
+      GOOGLE_CALENDAR_ID: ${DEMO_CALENDAR_ID:-demo-calendar@example.com}
+      GOOGLE_SERVICE_ACCOUNT_FILE: /run/demo/google-service-account.json
+    volumes:
+      - ../..:/repo:ro
+      - ${DEMO_SERVICE_ACCOUNT_FILE:-./calendar-fixture.json}:/run/demo/google-service-account.json:ro

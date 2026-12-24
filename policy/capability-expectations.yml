@@ -1,0 +1,203 @@
+schema_version: 3.0.0
+profiles:
+  general:
+    expected_tools:
+      escalate_to_general: false
+      conversation: true
+      web: true
+      code_execution: true
+      create_text_artifact: true
+      run_general_python_sandbox: true
+      specialist_message: true
+      control_plane: false
+      calendar: false
+      gmail: false
+      browser: false
+      terminal: false
+      ops: false
+      business_credentials: false
+      host_root: false
+      docker_socket: false
+      moa: false
+      kanban: false
+  worker:
+    expected_tools:
+      escalate_to_general: true
+      kanban: true
+      time: true
+      specialist_message: true
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      terminal: false
+      ops: false
+      business_credentials: false
+      host_root: false
+      docker_socket: false
+      moa: false
+  calendar:
+    expected_tools:
+      escalate_to_general: true
+      calendar: true
+      time: true
+      terminal: false
+      gmail: false
+      browser: false
+      web: false
+      ops: false
+      business_credentials: true
+  mail:
+    expected_tools:
+      escalate_to_general: true
+      gmail: true
+      time: true
+      calendar: false
+      terminal: false
+      browser: false
+      web: false
+      ops: false
+      business_credentials: true
+  researcher:
+    expected_tools:
+      escalate_to_general: true
+      web: true
+      browser: true
+      calendar: false
+      gmail-send: false
+      ops: false
+      terminal: false
+      business_credentials: false
+      host_root: false
+  discussion:
+    expected_tools:
+      escalate_to_general: true
+      conversation: true
+      time: true
+      shared_reference: true
+      moa: false
+      specialist_message: true
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      terminal: false
+      ops: false
+      business_credentials: false
+      host_root: false
+  discussion_moa:
+    expected_tools:
+      moa: true
+      conversation: false
+      time: false
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      terminal: false
+      ops: false
+      business_credentials: false
+      shared_reference: false
+      specialist_message: false
+      recursive_moa: false
+  analysis:
+    expected_tools:
+      escalate_to_general: true
+      code_execution: true
+      artifact_workspace: true
+      time: true
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      terminal: false
+      ops: false
+      business_credentials: false
+      host_root: false
+  librarian:
+    expected_tools:
+      escalate_to_general: true
+      librarian: true
+      shared_reference: true
+      time: true
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      terminal: false
+      ops: false
+      business_credentials: false
+      host_root: false
+  briefing:
+    expected_tools:
+      escalate_to_general: true
+      time: true
+      specialist_message: true
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      terminal: false
+      ops: false
+      business_credentials: false
+      host_root: false
+  ops:
+    expected_tools:
+      ops: true
+      time: true
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      terminal: false
+      business_credentials: false
+      host_root: false
+  reviewer:
+    expected_tools:
+      time: true
+      terminal: false
+      calendar: false
+      gmail: false
+      browser: false
+      web: false
+      ops: false
+      moa: false
+      kanban: false
+      specialist_message: false
+      shared_reference: false
+      business_credentials: false
+      production_secrets: false
+      host_root: false
+      docker_socket: false
+  bot_admin:
+    expected_tools:
+      control_plane: true
+      calendar: false
+      gmail: false
+      terminal: false
+      source_write: false
+      browser: false
+      web: false
+      code_execution: false
+      ops: false
+      business_credentials: false
+      production_secrets: false
+      host_root: false
+      docker_socket: false
+      discord_admin: false
+  pi:
+    expected_tools:
+      code_execution: true
+      discord_admin: false
+      gmail: false
+      calendar: false
+      ops: false
+      production_secrets: false
+      terminal: false
+      source_write: false
+      browser: false
+      web: false
+      control_plane: false
+      business_credentials: false
+      host_root: false
+      docker_socket: false

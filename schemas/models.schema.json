@@ -1,0 +1,458 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-secretary.local/schemas/models.schema.json",
+  "title": "Hermes Secretary Model Policies",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "providers",
+    "model_aliases",
+    "profile_model_defaults",
+    "profile_model_overrides",
+    "moa_policies"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^3\\.0\\.[0-9]+$"
+    },
+    "providers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cursor",
+        "opencodex",
+        "opencode-go",
+        "claude-subscription-directsdk-experimental"
+      ],
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/cursorProvider"
+        },
+        "opencodex": {
+          "$ref": "#/$defs/opencodexProvider"
+        },
+        "opencode-go": {
+          "$ref": "#/$defs/opencodeGoProvider"
+        },
+        "claude-subscription-directsdk-experimental": {
+          "$ref": "#/$defs/claudeDirectSdkProvider"
+        }
+      }
+    },
+    "model_aliases": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/modelAlias"
+      }
+    },
+    "profile_model_defaults": {
+      "$ref": "#/$defs/profilePolicy"
+    },
+    "profile_model_overrides": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/profilePolicyOverride"
+      }
+    },
+    "moa_policies": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/moaPolicy"
+      }
+    },
+    "service_models": {
+      "type": "object",
+      "description": "Model policies for oci-hermes services that are not Hermes Profiles/Bots.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "default_alias"
+        ],
+        "properties": {
+          "default_alias": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+@[1-9][0-9]*$"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "cursorProvider": {
+      "type": "object",
+      "required": [
+        "type",
+        "enabled",
+        "plugin_name",
+        "api_mode",
+        "base_url",
+        "api_key_env",
+        "supports_vision",
+        "supports_native_tools",
+        "native_tools_via",
+        "model_catalog_path",
+        "dynamic_models",
+        "dynamic_model_classifications"
+      ],
+      "properties": {
+        "type": {
+          "const": "hermes_model_provider_plugin"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "plugin_name": {
+          "const": "cursor"
+        },
+        "api_mode": {
+          "const": "chat_completions"
+        },
+        "base_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api_key_env": {
+          "const": "HERMES_CURSOR_DIRECT_KEY"
+        },
+        "supports_vision": {
+          "const": false
+        },
+        "supports_native_tools": {
+          "const": true
+        },
+        "native_tools_via": {
+          "const": "hermes_openai_tool_loop"
+        },
+        "model_catalog_path": {
+          "const": "/v1/models"
+        },
+        "dynamic_models": {
+          "const": true
+        },
+        "dynamic_model_classifications": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/classification"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "opencodexProvider": {
+      "type": "object",
+      "required": [
+        "type",
+        "enabled",
+        "plugin_name",
+        "api_mode",
+        "base_url",
+        "health_url",
+        "api_key_env",
+        "auth_type",
+        "supports_vision",
+        "supports_native_tools"
+      ],
+      "properties": {
+        "type": {
+          "const": "hermes_model_provider_plugin"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "plugin_name": {
+          "const": "opencodex"
+        },
+        "api_mode": {
+          "const": "codex_responses"
+        },
+        "base_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "health_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api_key_env": {
+          "const": "HERMES_OPENCODEX_KEY"
+        },
+        "auth_type": {
+          "const": "api_key"
+        },
+        "supports_vision": {
+          "const": false
+        },
+        "supports_native_tools": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "opencodeGoProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "enabled",
+        "api_mode",
+        "base_url",
+        "api_key_env",
+        "auth_type",
+        "supports_vision",
+        "supports_native_tools"
+      ],
+      "properties": {
+        "type": {"const": "hermes_builtin"},
+        "enabled": {"const": true},
+        "api_mode": {"const": "chat_completions"},
+        "base_url": {"const": "https://opencode.ai/zen/go/v1"},
+        "api_key_env": {"const": "OPENCODE_GO_API_KEY"},
+        "auth_type": {"const": "api_key"},
+        "supports_vision": {"const": false},
+        "supports_native_tools": {"const": true}
+      }
+    },
+    "claudeDirectSdkProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "enabled",
+        "plugin_name",
+        "api_mode",
+        "base_url",
+        "auth_type",
+        "supports_vision",
+        "supports_native_tools"
+      ],
+      "properties": {
+        "type": {"const": "hermes_model_provider_plugin"},
+        "enabled": {"const": true},
+        "plugin_name": {"const": "claude-subscription-directsdk-experimental"},
+        "api_mode": {"const": "chat_completions"},
+        "base_url": {"const": "process://claude-subscription-directsdk-experimental"},
+        "auth_type": {"const": "external_process"},
+        "supports_vision": {"const": false},
+        "supports_native_tools": {"const": true}
+      }
+    },
+    "classification": {
+      "enum": [
+        "PUBLIC",
+        "INTERNAL",
+        "CONFIDENTIAL",
+        "RESTRICTED"
+      ]
+    },
+    "aliasName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$"
+    },
+    "modelAlias": {
+      "type": "object",
+      "required": [
+        "provider_id",
+        "upstream_model",
+        "allowed_classifications",
+        "capabilities",
+        "certified"
+      ],
+      "properties": {
+        "provider_id": {
+          "$ref": "#/$defs/modelProviderId"
+        },
+        "upstream_model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allowed_classifications": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/classification"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "text",
+              "tools",
+              "vision"
+            ]
+          }
+        },
+        "certified": {
+          "type": "boolean"
+        },
+        "certification_scope": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "profilePolicy": {
+      "type": "object",
+      "required": [
+        "default_alias",
+        "selectable_aliases"
+      ],
+      "properties": {
+        "default_alias": {
+          "$ref": "#/$defs/aliasName"
+        },
+        "selectable_aliases": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/aliasName"
+              },
+              {
+                "const": "cursor-model-*"
+              }
+            ]
+          }
+        },
+        "interactive_fallback": {
+          "enum": [
+            "explicit_user_confirmation",
+            "disabled"
+          ]
+        },
+        "scheduled_fallback_chain": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/aliasName"
+          }
+        },
+        "fallback_audit_required": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "profilePolicyOverride": {
+      "type": "object",
+      "properties": {
+        "default_alias": {
+          "$ref": "#/$defs/aliasName"
+        },
+        "selectable_aliases": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/aliasName"
+              },
+              {
+                "const": "cursor-model-*"
+              }
+            ]
+          }
+        },
+        "interactive_fallback": {
+          "enum": [
+            "explicit_user_confirmation",
+            "disabled"
+          ]
+        },
+        "scheduled_fallback_chain": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/aliasName"
+          }
+        },
+        "fallback_audit_required": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "moaPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "standard_moa",
+        "min_reference_models",
+        "max_reference_models",
+        "reference_model_aliases",
+        "aggregator_alias",
+        "max_turn_seconds",
+        "allowed_classifications",
+        "restricted_external_models"
+      ],
+      "properties": {
+        "profile_id": {
+          "type": "string"
+        },
+        "standard_moa": {
+          "const": true
+        },
+        "min_reference_models": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4
+        },
+        "max_reference_models": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4
+        },
+        "reference_model_aliases": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/aliasName"
+          }
+        },
+        "aggregator_alias": {
+          "$ref": "#/$defs/aliasName"
+        },
+        "max_turn_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 900
+        },
+        "allowed_classifications": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/classification"
+          }
+        },
+        "restricted_external_models": {
+          "const": true
+        }
+      }
+    },
+    "modelProviderId": {
+      "enum": [
+        "cursor",
+        "opencodex",
+        "opencode-go",
+        "claude-subscription-directsdk-experimental"
+      ]
+    }
+  }
+}

@@ -1,0 +1,4 @@
+*
+!versions.lock.yml
+!pyproject.toml
+!uv.lock

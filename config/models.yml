@@ -1,0 +1,217 @@
+schema_version: 3.0.0
+providers:
+  opencodex:
+    type: hermes_model_provider_plugin
+    plugin_name: opencodex
+    enabled: true
+    base_url: http://127.0.0.1:10100/v1
+    api_mode: codex_responses
+    health_url: http://127.0.0.1:10100/healthz
+    api_key_env: HERMES_OPENCODEX_KEY
+    auth_type: api_key
+    supports_vision: false
+    supports_native_tools: true
+  opencode-go:
+    type: hermes_builtin
+    enabled: true
+    base_url: https://opencode.ai/zen/go/v1
+    api_mode: chat_completions
+    api_key_env: OPENCODE_GO_API_KEY
+    auth_type: api_key
+    supports_vision: false
+    supports_native_tools: true
+  cursor:
+    type: hermes_model_provider_plugin
+    enabled: true
+    plugin_name: cursor
+    api_mode: chat_completions
+    base_url: http://127.0.0.1:8764/v1
+    api_key_env: HERMES_CURSOR_DIRECT_KEY
+    supports_vision: false
+    supports_native_tools: true
+    native_tools_via: hermes_openai_tool_loop
+    model_catalog_path: /v1/models
+    dynamic_models: true
+    dynamic_model_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+  claude-subscription-directsdk-experimental:
+    type: hermes_model_provider_plugin
+    enabled: true
+    plugin_name: claude-subscription-directsdk-experimental
+    api_mode: chat_completions
+    base_url: process://claude-subscription-directsdk-experimental
+    auth_type: external_process
+    supports_vision: false
+    supports_native_tools: true
+model_aliases:
+  claude-opus-5-5@1:
+    provider_id: claude-subscription-directsdk-experimental
+    upstream_model: claude-opus-5-5
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    - tools
+    certified: false
+  opencode-go-deepseek-v4-1-flash@1:
+    provider_id: opencodex
+    upstream_model: opencode-go/deepseek-v4.1-flash
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    - tools
+    certified: false
+  opencode-go-hy4-flash@1:
+    provider_id: opencodex
+    upstream_model: opencode-go/hy4-flash
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    certified: false
+  opencodex-default@1:
+    provider_id: opencodex
+    upstream_model: gpt-5.6-sol
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    - tools
+    certified: true
+  opencodex-reasoning@1:
+    provider_id: opencodex
+    upstream_model: gpt-5.6-sol
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    - tools
+    certified: true
+  cursor-model-composer-2-5@1:
+    provider_id: cursor
+    upstream_model: cursor-model-composer-2-5@1
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    - tools
+    certified: true
+    certification_scope: live-cursor-catalog
+  opencodex-gemini-flash@1:
+    provider_id: opencodex
+    upstream_model: gemini-3.8-flash
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    capabilities:
+    - text
+    - tools
+    certified: true
+profile_model_defaults:
+  default_alias: opencodex-default@1
+  selectable_aliases:
+  - opencodex-default@1
+  - opencodex-reasoning@1
+  - cursor-model-composer-2-5@1
+  - cursor-model-*
+  interactive_fallback: explicit_user_confirmation
+profile_model_overrides:
+  general:
+    default_alias: claude-opus-5-5@1
+    selectable_aliases:
+    - claude-opus-5-5@1
+    - opencodex-default@1
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+  researcher:
+    default_alias: opencode-go-deepseek-v4-1-flash@1
+    selectable_aliases:
+    - opencode-go-deepseek-v4-1-flash@1
+    - opencodex-default@1
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+  calendar:
+    default_alias: opencode-go-deepseek-v4-1-flash@1
+    selectable_aliases:
+    - opencode-go-deepseek-v4-1-flash@1
+    - opencodex-default@1
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+  bot_admin:
+    default_alias: opencodex-default@1
+    selectable_aliases:
+    - opencodex-default@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+  pi:
+    default_alias: opencodex-default@1
+    selectable_aliases:
+    - opencodex-default@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+  discussion:
+    default_alias: opencodex-reasoning@1
+    selectable_aliases:
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+  discussion_moa:
+    default_alias: opencodex-reasoning@1
+    selectable_aliases:
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+    interactive_fallback: disabled
+  briefing:
+    selectable_aliases:
+    - opencodex-default@1
+    - cursor-model-composer-2-5@1
+    - cursor-model-*
+    scheduled_fallback_chain:
+    - opencodex-default@1
+    fallback_audit_required: true
+# Model policies for oci-hermes services that are not Hermes Profiles/Bots.
+service_models:
+  persona:
+    default_alias: opencodex-gemini-flash@1
+  # Smart approvals guardian (auxiliary.approval); cheap/fast classifier.
+  approval_reviewer:
+    default_alias: opencodex-gemini-flash@1
+  dst:
+    default_alias: opencode-go-hy4-flash@1
+
+moa_policies:
+  discussion_moa:
+    profile_id: discussion_moa
+    standard_moa: true
+    min_reference_models: 2
+    max_reference_models: 4
+    reference_model_aliases:
+    - opencodex-reasoning@1
+    - cursor-model-composer-2-5@1
+    aggregator_alias: opencodex-reasoning@1
+    max_turn_seconds: 900
+    allowed_classifications:
+    - PUBLIC
+    - INTERNAL
+    - CONFIDENTIAL
+    restricted_external_models: true
