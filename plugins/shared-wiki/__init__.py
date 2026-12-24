@@ -7,7 +7,7 @@ import re
 import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -93,7 +93,7 @@ class WikiClient:
         except HTTPError as error:
             error.close()
             return {"status": "error", "http_status": error.code}
-        except (URLError, OSError, ValueError):
+        except (OSError, ValueError):
             pass
         return {"status": "unavailable"}
 
