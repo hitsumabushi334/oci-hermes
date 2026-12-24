@@ -437,7 +437,7 @@ def _handle(name: str, args: dict[str, Any], **kwargs: Any) -> str:
         if name == "librarian_sync":
             return _sync(arguments, **kwargs)
         return tool_error("unknown librarian operation", status="denied", success=False)
-    except (OSError, ValueError, TypeError, TimeoutError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         return tool_error(str(exc), status="denied", success=False)
     except Exception as exc:  # noqa: BLE001 - plugin boundary
         return tool_error(f"librarian tool failed: {type(exc).__name__}", status="denied", success=False)
