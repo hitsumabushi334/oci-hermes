@@ -60,7 +60,7 @@ def read_events(path: Path, job: str) -> list[dict[str, object]] | None:
     for line in data.splitlines():
         try:
             event = json.loads(line)
-        except (ValueError, UnicodeError):
+        except ValueError:
             return None
         if not isinstance(event, dict) or event.get("job_id") != job:
             return None
